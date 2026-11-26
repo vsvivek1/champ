@@ -3683,6 +3683,8 @@ function showBlockModal(what, blockers, ask, retry) {
       // button must say that, not the far number
       take.textContent = ask.kind == 'voloi'
         ? 'PROCEED ANYWAY — volume/OI say nobody is behind this move'
+        : ask.kind == 'runup'
+        ? `STILL PROCEED — 1/4 QUANTITY (ran ${ask.span}% in ${ask.bars} green bars)`
         : (ask.fallback
             ? `TAKE IT — stop moves to the ${ask.fallback.source} ${ask.fallback.level} (${ask.fallback.away}%)`
             : `TAKE IT ANYWAY — stop ${ask.away}% away`);
@@ -3690,6 +3692,9 @@ function showBlockModal(what, blockers, ask, retry) {
         hint.style.display = '';
         hint.textContent = ask.kind == 'voloi'
           ? 'a caution, not a block: the numbers above are the tape right now — proceeding is your call'
+          : ask.kind == 'runup'
+          ? `don't be in a hurry — the move already happened, wait for the retest. Proceeding takes ONE QUARTER of the quantity. `
+            + `asked at ₹${ask.premium}; valid ${ask.validSec}s and only within ${ask.bandPct}% of that price`
           : (ask.fallback
               ? `3-candle stop was ${ask.away}% away; confirming rests the SL at ${ask.fallback.stop} instead. `
               : '')

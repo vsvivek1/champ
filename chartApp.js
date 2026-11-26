@@ -570,6 +570,27 @@ function steepBar(tok, s) {
 }
 
 /*
+3-GREEN RUN-UP (26/11/2026). The last runupBars COMPLETED 1m bars, all
+green, and the span from the lowest low to the highest high across them
+past runupPct of that low. That is a move that already happened: the gate
+in noTradeChecks reads this and says "wait for the retest".
+*/
+function greenRunup(tok, s) {
+    const n = s.runupBars || 3;
+    const bars = minBarsFromSec(tok, n);
+    if (bars.length < n) return { ok: false, why: `only ${bars.length} completed 1m bars so far` };
+    const allGreen = bars.every(b => b.close > b.open);
+    const lo = Math.min(...bars.map(b => b.low));
+    const hi = Math.max(...bars.map(b => b.high));
+    const span = lo > 0 ? +((hi - lo) / lo * 100).toFixed(1) : 0;
+    return {
+        ok: true, runup: allGreen && span > (s.runupPct || 15),
+        allGreen, lo, hi, span, n,
+        from: bars[0].time, to: bars[bars.length - 1].time
+    };
+}
+
+/*
 HIGHER HIGHS -- the direction half of the momentum override.
 
 calcSpeed() says the option is moving fast. It does not say which way. A
@@ -2647,7 +2668,24 @@ const NO_TRADE_DEFAULTS = {
     blockSlow: true,
     slowMovePct: 5,           // the +% at least one window must show
     slowShortMin: 2,          // the quick window, minutes
-    slowLongMin: 10           // the patient window, minutes
+    slowLongMin: 10,          // the patient window, minutes
+
+    /*
+    3-GREEN RUN-UP GATE -- 26/11/2026, in the user's own words: "if after 3
+    continious green candles which from lowest to highest is more than 15%
+    warn me dont be in a hurry. u will get fucked, wait to retest. if i say
+    still proceed go with 1/4 the amount."
+
+    Three straight completed green 1m bars whose combined range (lowest low
+    to highest high) is past runupPct means the move already happened and a
+    buy here pays its top. Refused like slwide; a hand click may say STILL
+    PROCEED a second time and the order goes, cut to ONE QUARTER quantity.
+    Machines (autopilot, OI, triggers) are refused flat -- nobody is there
+    to say yes.
+    */
+    blockRunup: true,
+    runupBars: 3,             // consecutive completed green 1m candles
+    runupPct: 15              // low→high span across them, % of the low
 };
 
 function readNoTrade() {
@@ -2755,6 +2793,8 @@ const RULE_THEORY = {
 
     dayloss: 'A hard floor on the day. Position sizing protects you per trade; this protects you from the sequence. Any day can be recovered tomorrow, which is only true if there is capital left tomorrow.',
 
+    runup: 'THE 3-GREEN RUN-UP (26/11/2026), in the user\'s own words: "if after 3 continious green candles which from lowest to highest is more than 15% warn me dont be in a hurry. u will get fucked, wait to retest. if i say still proceed go with 1/4 the amount."\n\nThree straight green completed 1m bars spanning 15%+ from their lowest low to their highest high means the move you want to be in already happened. A buy here pays the top tick of someone else\'s trade: the stop is far below, the retest has not come, and the first pullback takes you out at a loss on a move you were RIGHT about. Waiting for the retest buys the same idea at a defended level instead of in open air.\n\nNever waived, and never softened by momentum -- a fast green tape is exactly the condition this gate exists to slow down.\n\nTHE ONE WAY PAST IT: a second click by hand. Machines (autopilot, OI signal, armed triggers) are refused flat. A hand click is refused once with the numbers on screen; clicking STILL PROCEED sends the same order back with a one-shot ticket and it goes through at ONE QUARTER of the quantity -- the yes buys a toe in the water, not the full position at the top.',
+
     streak: 'Three losses in a row is evidence the read is wrong, not that variance is unlucky. At a genuine 60% win rate three straight losses happen about 6% of the time; more often it means conditions changed and the setup stopped working.',
 
     cap: 'Every click costs brokerage, STT and a bid-ask crossing whatever the outcome. Those costs are linear in the number of trades while edge is not, so past some count the day is paying the broker to break even. The cap is a brake on the clicking, not on the opportunity.',
@@ -2836,7 +2876,7 @@ things that stop one bad afternoon becoming a bad month, and a setup is not
 allowed to vote on them.
 */
 const NEVER_WAIVED = ['dayloss', 'streak', 'cap', 'lock', 'guarded',
-    'open_count', 'same_symbol', 'premium', 'minprice', 'slwide'];
+    'open_count', 'same_symbol', 'premium', 'minprice', 'slwide', 'runup'];
 
 const WAIVED_BY_KIND = {
     speedgreen: ['chop', 'wrongway', 'steep', 'redcandle', 'dead', 'thin', 'lunch', 'late', 'open', 'impulse'],
@@ -3076,6 +3116,33 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
                     ? ` — buying after a ${sb.move}% bar means paying its last tick, and the ${CANDLE_COUNT}-candle low is now a long way under you`
                     : ' — normal breath for this strike'),
                 !fastMoving); // soft check when speed > 1.2x
+        }
+    }
+
+    /*
+    3-green run-up. Never softened by momentum -- momentum ON is exactly
+    the condition this gate exists to slow down.
+    */
+    if (!s.blockRunup) {
+        chk.push({ code: 'runup', label: `No ${s.runupBars || 3}-green-candle run-up`, ok: true, blocked: false, hard: false, detail: 'run-up gate switched off' });
+    } else if (!tradingsymbol) {
+        na('runup', `No ${s.runupBars}-green-candle run-up over ${s.runupPct}%`, 'n/a until a symbol is picked');
+    } else if (!stTok) {
+        na('runup', `No ${s.runupBars}-green-candle run-up over ${s.runupPct}%`, `n/a — ${tradingsymbol} is not a known option`);
+    } else {
+        const ru = greenRunup(stTok, s);
+        if (!ru.ok) {
+            na('runup', `No ${s.runupBars}-green-candle run-up over ${s.runupPct}%`, `n/a — ${ru.why}`);
+        } else {
+            add('runup', `Last ${ru.n} green candles ran under ${s.runupPct}%`,
+                ru.runup,
+                `${dayjs.unix(ru.from).format('HH:mm')}–${dayjs.unix(ru.to).format('HH:mm')}: `
+                + (ru.allGreen ? `${ru.n} green bars, ${ru.lo} → ${ru.hi} = ${ru.span}%` : `not ${ru.n} green bars in a row`)
+                + (ru.runup
+                    ? ` — DON'T BE IN A HURRY. You will get fucked buying this top: wait for the retest. STILL PROCEED takes 1/4 quantity`
+                    : ''));
+            if (ru.runup) Object.assign(chk[chk.length - 1],
+                { span: ru.span, limitPct: s.runupPct, bars: ru.n });
         }
     }
 
@@ -3426,6 +3493,18 @@ const slwideTickets = new Map();     // id -> { tradingsymbol, premium, away, st
 let slwideTicketSeq = 1;
 
 /*
+Run-up tickets (26/11/2026): the same one-shot shape, for the 3-green
+run-up gate. A confirmed ticket takes the trade at ONE QUARTER quantity.
+*/
+const runupTickets = new Map();      // id -> { tradingsymbol, premium, at }
+let runupTicketSeq = 1;
+
+function sweepRunupTickets(ttlSec) {
+    const cut = Date.now() - ttlSec * 1000;
+    for (const [id, t] of runupTickets) if (t.at < cut) runupTickets.delete(id);
+}
+
+/*
 A confirmed near-stop ticket arms this: the next fill on the token places
 its SL under the nearer low the user said yes to, instead of the 3-candle
 low. One entry, 3 minutes -- a yes about THIS bar's lows is not a yes about
@@ -3527,6 +3606,40 @@ function entryBlocked(res, opts) {
             away: wide.away, stop: wide.rawStop, limitPct: wide.limitPct,
             validSec: s.maxStopAskSec, bandPct: s.maxStopAskBand,
             fallback: wide.fallback || null
+        };
+    }
+
+    /*
+    THE RUN-UP QUESTION (26/11/2026). Same ticket machinery as slwide, by
+    hand only, and only when the run-up is the ONLY blocker. The confirmed
+    second click does NOT take full size: it sets quarterQty on the gate
+    result and the entry paths cut the quantity to 1/4. "if i say still
+    proceed go with 1/4 the amount."
+    */
+    const run = g.blockers.length == 1 && g.blockers[0].code == 'runup' ? g.blockers[0] : null;
+    if (run && o.confirmable) {
+        sweepRunupTickets(s.maxStopAskSec);
+        const t = o.confirm ? runupTickets.get(String(o.confirm)) : null;
+        if (t) runupTickets.delete(String(o.confirm));   // read once, destroy at once
+        const band = s.maxStopAskBand / 100;
+        const sameSym = t && t.tradingsymbol == o.tradingsymbol;
+        const samePx = t && o.premium > 0 && t.premium > 0
+            && Math.abs(o.premium - t.premium) <= t.premium * band;
+        if (t && sameSym && samePx) {
+            g.quarterQty = true;
+            g.quarterWhy = `${run.bars || 3}-green run-up of ${run.span}% confirmed by hand — 1/4 quantity`;
+            console.log(`⚠️ RUN-UP TAKEN BY HAND: ${o.tradingsymbol} @ ₹${o.premium} — `
+                + `${run.span}% in ${run.bars || 3} green bars, limit ${run.limitPct}% — QUARTER quantity`);
+            return false;
+        }
+        if (t) console.log(`↻ run-up ticket ${o.confirm} no longer fits `
+            + `(${t.tradingsymbol} @ ₹${t.premium} → ${o.tradingsymbol} @ ₹${o.premium}) — asking again`);
+        const id = `ru${runupTicketSeq++}`;
+        runupTickets.set(id, { tradingsymbol: o.tradingsymbol, premium: o.premium, at: Date.now() });
+        ask = {
+            id, kind: 'runup', tradingsymbol: o.tradingsymbol, premium: o.premium,
+            span: run.span, limitPct: run.limitPct, bars: run.bars || 3,
+            validSec: s.maxStopAskSec, bandPct: s.maxStopAskBand
         };
     }
 
@@ -6569,6 +6682,13 @@ async function main() {
                 qty = Math.max(lot, Math.floor(qty / 2 / lot) * lot);
                 console.log(`⚠️ ${tradingsymbol}: ${gateOpts.gate.halfWhy} — HALF quantity, ${was} → ${qty}`);
             }
+            // run-up confirmed by hand: the trade goes, at ONE QUARTER size
+            if (gateOpts.gate && gateOpts.gate.quarterQty) {
+                const lot = lotSizeByToken.get(Number(token)) || 1;
+                const was = qty;
+                qty = Math.max(lot, Math.floor(qty / 4 / lot) * lot);
+                console.log(`⚠️ ${tradingsymbol}: ${gateOpts.gate.quarterWhy} — ${was} → ${qty}`);
+            }
             // before the BUY: the guard sees the fill the moment it lands
             if (['target', 'sl'].includes(firstOrder)) setFirstOrderOverride(token, firstOrder);
             const orderIds = await placeOrderInFreezeChunks(kite, {
@@ -6659,6 +6779,12 @@ async function main() {
                     const was = qty;
                     qty = Math.max(lot, Math.floor(qty / 2 / lot) * lot);
                     console.log(`⚠️ ${tradingsymbol}: ${gateOpts.gate.halfWhy} — HALF quantity, ${was} → ${qty}`);
+                }
+                // run-up confirmed by hand: the trade goes, at ONE QUARTER size
+                if (gateOpts.gate && gateOpts.gate.quarterQty) {
+                    const was = qty;
+                    qty = Math.max(lot, Math.floor(qty / 4 / lot) * lot);
+                    console.log(`⚠️ ${tradingsymbol}: ${gateOpts.gate.quarterWhy} — ${was} → ${qty}`);
                 }
                 /*
                 Use the firstOrder setting from guardSettings (target or SL).
