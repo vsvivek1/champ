@@ -1342,6 +1342,17 @@ const GUARD_DEFAULTS = {
     per-entry choice; the app-side breach line is armed either way, and a
     refused target still falls back to an SL.
     */
+
+    /*
+    TIME STOP -- see maybeTimeStop. 1 minute in and not clearly positive:
+    half off. 2 minutes in and not green: all off. timeStop1Pct is what
+    "clearly positive" means -- at least this % above entry at the 1-minute
+    look; the 2-minute look is plain "above entry".
+    */
+    timeStop: true,
+    timeStop1Sec: 60,
+    timeStop1Pct: 1,
+    timeStop2Sec: 120
 };
 const PIVOT_WIN = 2;            // bars each side of a 1-min swing pivot
 const LEVEL_CLUSTER_PCT = 0.75; // pivots within this % of each other are one level
@@ -1611,6 +1622,8 @@ const EXIT_LABELS = {
     quick_sell: 'quick S50/S100',
     trigger_sell: 'price-trigger SELL',
     hard_enforce: 'squared off by the guard (entry past the walls)',
+    time_stop_half: 'time stop: not clear positive at 1 min — half off',
+    time_stop: 'time stop: not green at 2 min — all off',
     unknown: 'closed'
 };
 // the two that mean "you were stopped out" -> lockout
@@ -5377,6 +5390,120 @@ unless something actually changed. It never places or modifies anything --
 the only thing it can do is raise a question.
 --------------------------------------------------------------------- */
 const lockAskByToken = new Map();    // token -> { rung, lockPct, stop, ltp, entry, at, tradingsymbol }
+/*
+TIME STOP (26/11/2026), in the user's own words: "if i take a trade and
+even after 1 minute its not in clear positive SQUARE OFF HALF. and after
+two minutes if its not green (i mean rest of portion) square off
+completely."
+
+Two looks at the clock, each decided on the FIRST tick at or after its
+mark, then retired:
+
+  timeStop1Sec (60s)   LTP under entry + timeStop1Pct%  -> sell HALF.
+                       The resting SELL is MODIFIED down to half and made
+                       marketable (single-resting-order rule, never a
+                       second SELL). A 1-lot position cannot be halved, so
+                       it waits for the 2-minute look instead.
+  timeStop2Sec (120s)  LTP not above entry              -> exit all that
+                       is left, through exitAllLongs.
+
+A look that passes retires for good: a dip at 90s is the stop's business,
+not this watcher's. Positions rebuilt after a restart (ctx.partial) are
+skipped -- their clock started at the restart, not at the fill, and a
+stale clock would square off an hours-old position for no reason.
+*/
+async function maybeTimeStop(token, ltp) {
+    const t = Number(token);
+    const ctx = tradeCtxByToken.get(t);
+    if (!ctx || ctx.partial || ctx.tsDone || !(ctx.entry > 0)) return;
+    const age = (Date.now() - ctx.entryAt) / 1000;
+    if (age < 30) return;                        // cheap gate before the file read
+    const gs = readGuardSettings();
+    if (!gs.timeStop) { ctx.tsDone = true; return; }
+    const s1 = gs.timeStop1Sec || 60;
+    const s2 = gs.timeStop2Sec || 120;
+
+    // the 1-minute look -- only inside its own window, so a tick drought
+    // across both marks falls straight to the stricter 2-minute rule
+    if (!ctx.ts1 && age >= s1 && age < s2) {
+        ctx.ts1 = 'looking';                     // set before any await: one look, once
+        const clear = +(ctx.entry * (1 + (gs.timeStop1Pct != null ? gs.timeStop1Pct : 1) / 100)).toFixed(2);
+        if (ltp >= clear) {
+            ctx.ts1 = 'passed';
+            console.log(`⏱ time stop ${ctx.tradingsymbol}: ${Math.round(age)}s, LTP ${ltp} ≥ ${clear} — clear positive, half kept`);
+            return;
+        }
+        ctx.ts1 = 'half';
+        console.log(`⏱ TIME STOP ${ctx.tradingsymbol}: ${Math.round(age)}s in and LTP ${ltp} under ${clear} (entry ${ctx.entry}) — squaring off HALF`);
+        try { await timeStopHalf(t, ltp, ctx); }
+        catch (e) { console.log(e, `❌ time-stop half failed for ${ctx.tradingsymbol}`); }
+        return;
+    }
+
+    // the 2-minute look -- whatever is left must be green or it goes
+    if (!ctx.ts2 && age >= s2) {
+        ctx.ts2 = 'looking';
+        if (ltp > ctx.entry) {
+            ctx.ts2 = 'passed';
+            ctx.tsDone = true;
+            console.log(`⏱ time stop ${ctx.tradingsymbol}: ${Math.round(age)}s, LTP ${ltp} > entry ${ctx.entry} — green, position kept`);
+            return;
+        }
+        ctx.ts2 = 'exit';
+        ctx.tsDone = true;
+        console.log(`⏱ TIME STOP ${ctx.tradingsymbol}: ${Math.round(age)}s in and LTP ${ltp} not above entry ${ctx.entry} — squaring off COMPLETELY`);
+        try {
+            noteExitReason(t, 'time_stop', `${Math.round(age)}s after entry and LTP ${ltp} not above entry ${ctx.entry}`);
+            await exitAllLongs(ctx.tradingsymbol, 'time_stop');
+        } catch (e) { console.log(e, `❌ time-stop exit failed for ${ctx.tradingsymbol}`); }
+    }
+}
+
+/*
+The half square-off, S50's mechanics exactly: fresh positions and orders
+off the exchange, the resting SELL modified down to half the position and
+made marketable -- never a second SELL (Kite margin-checks that as a naked
+short). The remainder is briefly without a resting order after the fill;
+guardRefresh's safety net re-places the first order, same as after S50.
+*/
+async function timeStopHalf(token, ltp, ctx) {
+    const t = Number(token);
+    const [positions, orders] = await Promise.all([
+        kiteRetry(() => kite.getPositions()), kiteRetry(() => kite.getOrders())]);
+    const pos = (positions.net || []).find(x =>
+        Number(x.instrument_token) == t && x.quantity > 0);
+    if (!pos) { console.log(`⏱ time stop ${ctx.tradingsymbol}: no open position any more — nothing to halve`); return; }
+    const lot = lotSizeByToken.get(t) || 1;
+    if (pos.quantity <= lot) {
+        console.log(`⏱ time stop ${ctx.tradingsymbol}: one lot only — cannot halve, the 2-minute look decides`);
+        return;
+    }
+    let qty = Math.round(pos.quantity / 2 / lot) * lot;
+    qty = Math.min(Math.max(qty, lot), pos.quantity - lot);
+    noteExitReason(t, 'time_stop_half', `not clear positive after the 1-minute look — half off`);
+    const price = roundToTick((pos.last_price || ltp) * 0.97);
+    const resting = orders.filter(o =>
+        o.tradingsymbol == pos.tradingsymbol && o.transaction_type == "SELL" &&
+        RESTING_ORDER_STATUSES.includes(o.status));
+    let ids = [];
+    if (resting.length) {
+        const othersQty = resting.slice(1).reduce((s, o) => s + (o.quantity - (o.filled_quantity || 0)), 0);
+        qty = Math.min(qty, pos.quantity - othersQty);
+        if (qty < lot) { console.log(`⏱ time stop ${ctx.tradingsymbol}: resting chunks leave no room to split a half`); return; }
+        await kite.modifyOrder("regular", resting[0].order_id, { quantity: qty, order_type: "LIMIT", price, trigger_price: 0 });
+        ids = [resting[0].order_id];
+    } else {
+        ids = await placeOrderInFreezeChunks(kite, {
+            exchange: pos.exchange || 'NFO', tradingsymbol: pos.tradingsymbol,
+            transaction_type: "SELL", quantity: qty,
+            order_type: "LIMIT", price, product: pos.product || "NRML",
+            validity: "DAY", tag: "TIMESTOP"
+        }, lot);
+    }
+    console.log(`⏱ TIME STOP HALF: SELL ${qty}/${pos.quantity} ${pos.tradingsymbol} @ ${price} → ${ids.join(',')}`);
+    broadcast({ type: "time_stop", stage: 'half', tradingsymbol: pos.tradingsymbol, ltp, qty, price });
+}
+
 const lockRungByToken = new Map();   // token -> highest rung answered
 
 /* The rung a given gain has reached, or null below the first one. */
@@ -5959,6 +6086,9 @@ async function guardOnTick(token, ltp) {
     // AFTER maybeTrail on purpose: if the ladder has already carried the stop
     // past the rung, there is nothing left to ask and the rung retires silently
     maybeAskLock(token, ltp);
+
+    // the 1-minute / 2-minute not-green square-off
+    await maybeTimeStop(token, ltp);
 
     const level = breachLevelByToken.get(token);
     if (level == null || ltp > level) return;
@@ -6913,6 +7043,16 @@ async function main() {
         if (!(s.lockBehind < s.lockFrom)) {
             return res.status(400).json({ error: `lockBehind (${s.lockBehind}) must be under lockFrom (${s.lockFrom})` });
         }
+        if (req.body && req.body.timeStop != null) s.timeStop = !!req.body.timeStop;
+        for (const k of ['timeStop1Sec', 'timeStop2Sec', 'timeStop1Pct']) {
+            if (!(req.body && req.body[k] != null)) continue;
+            const v = Number(req.body[k]);
+            if (!(v >= 0) || !isFinite(v)) return res.status(400).json({ error: `${k} must be a number ≥ 0` });
+            s[k] = v;
+        }
+        if (!(s.timeStop1Sec < s.timeStop2Sec)) {
+            return res.status(400).json({ error: `timeStop1Sec (${s.timeStop1Sec}) must be under timeStop2Sec (${s.timeStop2Sec})` });
+        }
 
         try { fs.writeFileSync(GUARD_SETTINGS_FILE, JSON.stringify(s, null, 2)); }
         catch (e) { return res.status(500).json({ error: String(e.message || e) }); }
@@ -6921,7 +7061,8 @@ async function main() {
             + `${s.slMaxPct > 0 ? ` — capped at ${s.slMaxPct}% wide` : ' — uncapped'}`
             + `, partial ${s.partialPct}% at the resistance (${s.partialMode == 'app' ? 'app-side, stop covers the full lot' : 'resting LIMIT, stop covers the remainder only'})`
             + `, trail ${s.trail ? 'on' : 'off'}`
-            + `, lock ${s.lockAsk ? `ask from +${s.lockFrom}% every ${s.lockStep}%, stop ${s.lockBehind}% behind` : 'off'}`);
+            + `, lock ${s.lockAsk ? `ask from +${s.lockFrom}% every ${s.lockStep}%, stop ${s.lockBehind}% behind` : 'off'}`
+            + `, time stop ${s.timeStop ? `half at ${s.timeStop1Sec}s under +${s.timeStop1Pct}%, all at ${s.timeStop2Sec}s if not green` : 'off'}`);
         res.json(s);
     });
 
