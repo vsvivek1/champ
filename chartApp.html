@@ -2613,25 +2613,45 @@ function onTick(token, ltp, ts, vol, oi) {
 }
 
 /*
-Lower-low reversal buy alert. After a run of lower lows (each of the
-last 2 completed candles made a low below the one before it), the
-moment the live candle is green (ltp above its open) AND its low has
-held at or above the previous candle's low, it is no longer a lower
-low — sound a buy alert. Fires from the live ltp, so it does not wait
-for the candle to close. Once per candle; alert only, no order.
+Lower-low reversal buy alert. A run of lower lows, then ONE COMPLETED
+GREEN candle that did not make a lower low (its low held at or above
+the candle before it). A lower high on that candle is okay — only the
+low matters. Fires on the first tick after that green candle closes,
+then repeats every 30 seconds for 1 more minute while it still holds
+(at most 3 sounds: 0s, 30s, 60s). "Still holds" also means the live
+candle has not dropped back under the green candle's low. After the
+minute the same run stays quiet; a fresh lower-low run re-arms it.
+Alert only, no order.
 */
-let llRevFired = [0, 0, 0];      // per slot: candle time we last alerted on
+let llRev = [null, null, null];   // per slot: { firstAt, lastAt } of the running alert
 function checkLlReversal(slot, c) {
   const arr = candleData[slot];
-  if (arr.length < 4) return;
-  const p1 = arr[arr.length - 2], p2 = arr[arr.length - 3], p3 = arr[arr.length - 4];
-  if (!(p1.low < p2.low && p2.low < p3.low)) return;   // need a lower-low run
-  if (!(c.close > c.open && c.low >= p1.low)) return;  // green and holding above prev low
-  if (llRevFired[slot] == c.time) return;
-  llRevFired[slot] = c.time;
-  msg(`🟢 BUY ALERT ${slotName(slot)} @ ${fmt(c.close)}: lower-low run ended — green candle holding above ${fmt(p1.low)}`);
+  let hold = false, p1 = null;
+  if (arr.length >= 5) {
+    p1 = arr[arr.length - 2];     // the just-completed candle
+    const p2 = arr[arr.length - 3], p3 = arr[arr.length - 4], p4 = arr[arr.length - 5];
+    hold = p2.low < p3.low && p3.low < p4.low   // the lower-low run before it
+        && p1.close > p1.open                   // completed candle is green
+        && p1.low >= p2.low                     // and stopped the lower lows (lower high okay)
+        && c.low >= p1.low;                     // live candle has not broken back under it
+  }
+  const st = llRev[slot], now = Date.now();
+  if (!hold) {
+    // keep the state through a flicker; only forget once the window is over
+    if (st && now - st.firstAt > 65000) llRev[slot] = null;
+    return;
+  }
+  if (!st) { llRev[slot] = { firstAt: now, lastAt: now }; llRevFire(slot, c, p1, false); return; }
+  if (now - st.firstAt < 65000 && now - st.lastAt >= 30000) {
+    st.lastAt = now;
+    llRevFire(slot, c, p1, true);
+  }
+}
+function llRevFire(slot, c, p1, again) {
+  const tag = again ? ' (still holding)' : '';
+  msg(`🟢 BUY ALERT ${slotName(slot)} @ ${fmt(c.close)}: lower-low run ended — green candle closed ${fmt(p1.close)}, its low ${fmt(p1.low)} is holding${tag}`);
   beep(1480, 2);
-  phone(`🟢 BUY ALERT ${slotName(slot)}`, `lower-low run ended @ ${fmt(c.close)}, prev low ${fmt(p1.low)} held`, `llrev:${slot}:${c.time}`);
+  phone(`🟢 BUY ALERT ${slotName(slot)}`, `lower-low run ended @ ${fmt(c.close)}, green candle low ${fmt(p1.low)} holding${tag}`, `llrev:${slot}:${Date.now()}`);
 }
 
 // ---- live ticks ----

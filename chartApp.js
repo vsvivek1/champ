@@ -509,6 +509,31 @@ function movePctOver(tok, minutes) {
 }
 
 /*
+Day open per token, for the ABOVE-OPEN RELAX (27/11/2026): a strike
+trading above its own day open is already paying for itself, so the
+slow-mover lock and the red-candle veto stop BLOCKING and only warn.
+Filled from Kite's OHLC the first time a token is asked about each
+day; until the answer arrives the relax does not apply (the locks keep
+their old behaviour). A failed fetch is retried on the next check.
+*/
+const dayOpenByToken = new Map();   // token -> { day, open } (open null while fetching)
+function dayOpenOf(tok, tradingsymbol) {
+    tok = Number(tok);
+    const day = dayjs().format('YYYY-MM-DD');
+    const hit = dayOpenByToken.get(tok);
+    if (hit && hit.day == day) return hit.open;
+    if (!tradingsymbol || !kite) return null;
+    dayOpenByToken.set(tok, { day, open: null });
+    const key = `${exchangeOf(tok) || 'NFO'}:${tradingsymbol}`;
+    kite.getOHLC([key]).then(q => {
+        const o = q && q[key] && q[key].ohlc && q[key].ohlc.open;
+        if (o > 0) dayOpenByToken.set(tok, { day, open: o });
+        else dayOpenByToken.delete(tok);
+    }).catch(() => dayOpenByToken.delete(tok));
+    return null;
+}
+
+/*
 Completed 1-minute bars off our own tick buckets, newest last. breachFromSec
 only needs the lows; the steep-candle gate needs the whole bar, so this is
 the shared builder. The forming minute is NEVER included -- a gate that read
@@ -2936,6 +2961,16 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
     const momentum = speed != null && speed >= (s.momentumSpeed || 1.5) && hh.higher === true;
     const fastMoving = momentum || (speed && speed > speedThreshold);
 
+    /*
+    ABOVE-OPEN RELAX (27/11/2026, user's instruction): when the strike's
+    ltp is above its own day open, the slow-mover lock and the red-candle
+    veto stop blocking — the line still shows in the checklist with its
+    warning, so the alert is never lost.
+    */
+    const dOpen = stTok ? dayOpenOf(stTok, tradingsymbol) : null;
+    const ltpNow = stTok ? lastLtpByToken.get(Number(stTok)) : null;
+    const aboveOpen = dOpen != null && ltpNow != null && ltpNow > dOpen;
+
     const chk = [];
     const add = (code, label, failed, detail, hard = true) =>
         chk.push({ code, label, ok: !failed, blocked: !!failed && hard, hard, detail });
@@ -3117,8 +3152,9 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
                 `${dayjs.unix(bar.time).format('HH:mm')} bar: open ${bar.open} → ${bar.close} (${pct >= 0 ? '+' : ''}${pct}%)` +
                 (red
                     ? ' — this is a falling bar: the fill would land on the worst tick the minute has printed'
-                    : (bar.close == bar.open ? ' — flat' : ' — rising')),
-                !fastMoving); // soft check when speed > 1.2x
+                    : (bar.close == bar.open ? ' — flat' : ' — rising')) +
+                (red && aboveOpen ? ` — ⚠ but above day open ${dOpen}: veto relaxed, alert only` : ''),
+                !fastMoving && !aboveOpen); // soft when speed > 1.2x or the strike is above its day open
         }
     }
 
@@ -3242,7 +3278,9 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
             (noData
                 ? 'no tick history on this strike yet — cannot prove it is moving'
                 : `${shortMin}m ${pf(mS)}, ${longMin}m ${pf(mL)} — need ±${need}% in one of them`)
-            + (slow ? ' — 🔒 NOT taking this, you slow-moving sucker: the strike is crawling and theta is not' : ''));
+            + (slow ? ' — 🔒 NOT taking this, you slow-moving sucker: the strike is crawling and theta is not' : '')
+            + (slow && aboveOpen ? ` — ⚠ but above day open ${dOpen}: lock relaxed, alert only` : ''),
+            !aboveOpen);   // above its own day open the lock warns, does not block
     }
 
     const bare = unprotectedList();
