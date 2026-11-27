@@ -3785,25 +3785,40 @@ setInterval(greyBuys, 1000);
 The polite version of the server's 423: do not even send an entry the gate
 would refuse. Exits never call this.
 */
+/*
+Rules the server may let you overrule at 1/4 quantity — the mirror of its
+NEVER_WAIVED list. When every current blocker is OUTSIDE this list, the
+click is not stopped here: it goes to the server, whose 423 carries the
+BUY ANYWAY — 1/4 QUANTITY button. The money rules still stop right here.
+*/
+const NEVER_QUARTERED = ['dayloss', 'streak', 'cap', 'lock', 'guarded',
+  'open_count', 'same_symbol', 'premium', 'minprice', 'slwide', 'runup'];
+function serverMayOfferQuarter() {
+  if (lockedNow()) return false;
+  const bs = (gateState && gateState.blockers) || [];
+  return bs.length > 0 && bs.every(b => b.code && !NEVER_QUARTERED.includes(b.code));
+}
+
 function blockedByGate(what, slot) {
   /*
-  The red bar is a HARD refusal like the server's, not the soft
-  arm-and-click-again the dead chart gets -- so it is tested first and it
-  returns, rather than warning and falling through.
+  The red bar used to be a HARD page-side refusal. The server owns that
+  veto now (above-open relax + the 1/4 button), so a red bar only warns
+  here and the click goes through — the server answers with the modal
+  and, when allowed, the BUY ANYWAY — 1/4 QUANTITY question.
   */
   if (slot) {
     const rc = redCandleCheck(slot);
-    if (!rc.ok) {
-      msg(`⛔ ${what} blocked — ${rc.detail}`);
-      showBlockModal(what, [{ label: rc.label, detail: rc.detail }]);
-      return true;
-    }
+    if (!rc.ok) msg(`⚠ ${what}: ${rc.detail} — asking the server`);
   }
   if (!deadChartCheck().ok && !gateBlocked()) {
     msg(`⚠ ${what}: chart is dead (${deadChartCheck().detail}) — click again within 3s if you still want it`);
     // soft: the second click of the existing arm/confirm flow goes through
   }
   if (!gateBlocked()) return false;
+  if (serverMayOfferQuarter()) {
+    msg(`⚠ ${what}: gate says no (${gateReasons().join(' | ')}) — asking the server for the 1/4 option`);
+    return false;
+  }
   msg(`⛔ ${what} blocked — ${gateReasons().join(' | ')}`);
   showBlockModal(what, (gateState && gateState.blockers) || null);
   refreshGate();
@@ -3852,6 +3867,8 @@ function showBlockModal(what, blockers, ask, retry) {
       // button must say that, not the far number
       take.textContent = ask.kind == 'voloi'
         ? 'PROCEED ANYWAY — volume/OI say nobody is behind this move'
+        : ask.kind == 'quarter'
+        ? 'BUY ANYWAY — 1/4 QUANTITY'
         : ask.kind == 'runup'
         ? `STILL PROCEED — 1/4 QUANTITY (ran ${ask.span}% in ${ask.bars} green bars)`
         : (ask.fallback
@@ -3861,6 +3878,9 @@ function showBlockModal(what, blockers, ask, retry) {
         hint.style.display = '';
         hint.textContent = ask.kind == 'voloi'
           ? 'a caution, not a block: the numbers above are the tape right now — proceeding is your call'
+          : ask.kind == 'quarter'
+          ? `the rules above are tape opinions, so you may overrule them — at ONE QUARTER of the quantity. `
+            + `asked at ₹${ask.premium}; valid ${ask.validSec}s and only within ${ask.bandPct}% of that price`
           : ask.kind == 'runup'
           ? `don't be in a hurry — the move already happened, wait for the retest. Proceeding takes ONE QUARTER of the quantity. `
             + `asked at ₹${ask.premium}; valid ${ask.validSec}s and only within ${ask.bandPct}% of that price`
@@ -6337,15 +6357,25 @@ function armBuy() {
     if (blockedByGate('entry trigger')) { hideMenu(); return; }
     const fo = pickedFirstOrder();   // read before hideMenu wipes the menu
     hideMenu();
-    msg('setting entry trigger…');
-    const r = await fetch(BASE+'/api/trigger', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ index: cfg.index, action: 'buy', watch: 'option', direction: dir, level: c.price,
-        tradingsymbol: c.o.tradingsymbol, exchange: c.o.exchange, token: c.o.token, quantity: c.qty,
-        firstOrder: fo }) });
-    const d = await r.json();
-    msg(d.error ? ('❌ ' + d.error)
-      : `✅ trigger #${d.id} set: BUY ${c.qty} ${c.o.tradingsymbol} if its price ${dir == 'above' ? '≥' : '≤'} ${c.price.toFixed(2)}${foSuffix(fo)}`);
-    refreshTriggers();
+    // one send function, re-called at most once: the server's veto can be
+    // answered with BUY ANYWAY — 1/4 QUANTITY, and the confirmed trigger
+    // then fires at a quarter of the clicked quantity
+    let okQuarter = null;
+    const send = async () => {
+      msg('setting entry trigger…' + (okQuarter ? ' (veto overruled — 1/4 quantity on fire)' : ''));
+      const r = await fetch(BASE+'/api/trigger', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ index: cfg.index, action: 'buy', watch: 'option', direction: dir, level: c.price,
+          tradingsymbol: c.o.tradingsymbol, exchange: c.o.exchange, token: c.o.token, quantity: c.qty,
+          firstOrder: fo, confirmQuarter: okQuarter }) });
+      const d = await r.json();
+      const retry = (ans) => { if (okQuarter) return; okQuarter = ans; return send(); };
+      if (handled423(r, d, 'entry trigger', retry)) return;
+      msg(d.error ? ('❌ ' + d.error)
+        : `✅ trigger #${d.id} set: BUY ${c.qty} ${c.o.tradingsymbol} if its price ${dir == 'above' ? '≥' : '≤'} ${c.price.toFixed(2)}${foSuffix(fo)}`
+          + (d.trigger && d.trigger.quarter ? ' — fires at 1/4 quantity (veto overruled)' : ''));
+      refreshTriggers();
+    };
+    await send();
   };
 }
 

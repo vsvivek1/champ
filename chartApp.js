@@ -917,10 +917,17 @@ async function fireTrigger(trig, spotLtp) {
             // armed minutes ago, and the clock/streak/lock may have turned since
             const g = noTradeChecks({ premium: optLtp, tradingsymbol: trig.tradingsymbol });
             if (g.blocked) {
+                // a quarter-armed trigger already overruled a tape-opinion
+                // veto by hand; the same KIND of veto at fire time does not
+                // skip it. The money rules (NEVER_WAIVED) always do.
+                const soft = trig.quarter && g.blockers.every(b => !NEVER_WAIVED.includes(b.code));
                 const why = g.blockers.map(b => b.label).join(' | ');
-                console.log(`⛔ trigger #${trig.id} BUY ${trig.tradingsymbol} SKIPPED — ${why}`);
-                broadcast({ type: "trigger_failed", id: trig.id, error: `NO TRADE: ${why}` });
-                return;
+                if (!soft) {
+                    console.log(`⛔ trigger #${trig.id} BUY ${trig.tradingsymbol} SKIPPED — ${why}`);
+                    broadcast({ type: "trigger_failed", id: trig.id, error: `NO TRADE: ${why}` });
+                    return;
+                }
+                console.log(`⚠️ trigger #${trig.id} ${trig.tradingsymbol}: tape veto at fire time (${why}) — quarter-armed, firing anyway at 1/4`);
             }
             const price = roundToTick(optLtp * 1.02); // marketable LIMIT
             // chop warning: the trigger still fires, but at half size (min one lot)
@@ -929,6 +936,12 @@ async function fireTrigger(trig, spotLtp) {
                 const lot = lotSizeByToken.get(Number(trig.token)) || 1;
                 buyQty = Math.max(lot, Math.floor(buyQty / 2 / lot) * lot);
                 console.log(`⚠️ trigger #${trig.id} ${trig.tradingsymbol}: ${g.halfWhy} — HALF quantity, ${trig.quantity} → ${buyQty}`);
+            }
+            if (trig.quarter) {
+                const lot = lotSizeByToken.get(Number(trig.token)) || 1;
+                const was = buyQty;
+                buyQty = Math.max(lot, Math.floor(buyQty / 4 / lot) * lot);
+                console.log(`⚠️ trigger #${trig.id} ${trig.tradingsymbol}: armed through a veto — QUARTER quantity, ${was} → ${buyQty}`);
             }
             // must be on disk before the BUY: the fill can land immediately
             if (trig.firstOrder) setFirstOrderOverride(trig.token, trig.firstOrder);
@@ -3572,6 +3585,21 @@ function sweepRunupTickets(ttlSec) {
 }
 
 /*
+Quarter tickets (27/11/2026): a veto made ONLY of tape-opinion rules
+(nothing from NEVER_WAIVED) may be taken by hand at ONE QUARTER
+quantity. Same one-shot shape as slwide/runup. The money rules — day
+loss, streak, trade cap, lockout, naked position, premium floors —
+never get this button.
+*/
+const quarterTickets = new Map();    // id -> { tradingsymbol, premium, at, codes }
+let quarterTicketSeq = 1;
+
+function sweepQuarterTickets(ttlSec) {
+    const cut = Date.now() - ttlSec * 1000;
+    for (const [id, t] of quarterTickets) if (t.at < cut) quarterTickets.delete(id);
+}
+
+/*
 A confirmed near-stop ticket arms this: the next fill on the token places
 its SL under the nearer low the user said yes to, instead of the 3-candle
 low. One entry, 3 minutes -- a yes about THIS bar's lows is not a yes about
@@ -3629,7 +3657,10 @@ function entryBlocked(res, opts) {
     const wide = slwideOnly(g.blockers);
     let ask = null;
 
-    if (wide && o.confirmable && s.maxStopAsk) {
+    // quarterOnly (trigger arming): only the quarter question may be asked —
+    // a wide stop or run-up confirmed at arm time would be a yes to a price
+    // that no longer exists when the trigger fires
+    if (wide && o.confirmable && !o.quarterOnly && s.maxStopAsk) {
         sweepSlwideTickets(s.maxStopAskSec);
         const t = o.confirm ? slwideTickets.get(String(o.confirm)) : null;
         // read once, destroy at once: a ticket never gets a second chance
@@ -3684,7 +3715,7 @@ function entryBlocked(res, opts) {
     proceed go with 1/4 the amount."
     */
     const run = g.blockers.length == 1 && g.blockers[0].code == 'runup' ? g.blockers[0] : null;
-    if (run && o.confirmable) {
+    if (run && o.confirmable && !o.quarterOnly) {
         sweepRunupTickets(s.maxStopAskSec);
         const t = o.confirm ? runupTickets.get(String(o.confirm)) : null;
         if (t) runupTickets.delete(String(o.confirm));   // read once, destroy at once
@@ -3706,6 +3737,43 @@ function entryBlocked(res, opts) {
         ask = {
             id, kind: 'runup', tradingsymbol: o.tradingsymbol, premium: o.premium,
             span: run.span, limitPct: run.limitPct, bars: run.bars || 3,
+            validSec: s.maxStopAskSec, bandPct: s.maxStopAskBand
+        };
+    }
+
+    /*
+    THE QUARTER OPTION (27/11/2026, user's instruction). Any veto made
+    only of tape-opinion rules — nothing from NEVER_WAIVED in the list —
+    can still be taken by hand at ONE QUARTER quantity. The modal gets a
+    second button; the confirmed click rides the same one-shot ticket
+    machinery, and the entry paths cut the quantity to 1/4 exactly like
+    the run-up confirm does.
+    */
+    if (!ask && o.confirmable && g.blockers.length
+        && g.blockers.every(b => !NEVER_WAIVED.includes(b.code))) {
+        sweepQuarterTickets(s.maxStopAskSec);
+        const t = o.confirm ? quarterTickets.get(String(o.confirm)) : null;
+        if (t) quarterTickets.delete(String(o.confirm));   // read once, destroy at once
+        const band = s.maxStopAskBand / 100;
+        const sameSym = t && t.tradingsymbol == o.tradingsymbol;
+        const samePx = t && o.premium > 0 && t.premium > 0
+            && Math.abs(o.premium - t.premium) <= t.premium * band;
+        if (t && sameSym && samePx) {
+            g.quarterQty = true;
+            g.quarterWhy = `veto (${t.codes}) taken by hand — 1/4 quantity`;
+            console.log(`⚠️ VETO TAKEN BY HAND AT 1/4: ${o.tradingsymbol} @ ₹${o.premium} — ${t.codes}`);
+            return false;
+        }
+        if (t) console.log(`↻ quarter ticket ${o.confirm} no longer fits `
+            + `(${t.tradingsymbol} @ ₹${t.premium} → ${o.tradingsymbol} @ ₹${o.premium}) — asking again`);
+        const id = `qt${quarterTicketSeq++}`;
+        quarterTickets.set(id, {
+            tradingsymbol: o.tradingsymbol, premium: o.premium, at: Date.now(),
+            codes: g.blockers.map(b => b.code).join(', ')
+        });
+        ask = {
+            id, kind: 'quarter', tradingsymbol: o.tradingsymbol, premium: o.premium,
+            codes: g.blockers.map(b => b.label),
             validSec: s.maxStopAskSec, bandPct: s.maxStopAskBand
         };
     }
@@ -7780,11 +7848,18 @@ async function main() {
         if (act == 'buy' && qty <= 0) return res.status(400).json({ error: "quantity required for buy trigger" });
         /*
         Arming a BUY is an entry decision too -- gated now and again at fire
-        time. NOT confirmable: the second gate runs minutes later with nobody
-        watching, so a wide stop confirmed at arm time would be a yes to a
-        price that no longer exists. A wide stop simply cannot be armed.
+        time. The wide-stop question is NOT asked here: the second gate runs
+        minutes later with nobody watching, so a wide stop confirmed at arm
+        time would be a yes to a price that no longer exists. The QUARTER
+        question IS asked (27/11/2026, user's instruction): a tape-opinion
+        veto may be overruled by hand, and the trigger then carries a
+        quarter flag -- it fires at 1/4 quantity, and a fire-time veto of
+        the same tape-opinion kind no longer skips it.
         */
-        if (act == 'buy' && entryBlocked(res, { premium: wat == 'option' ? lvl : undefined, tradingsymbol })) return;
+        const gateOpts = { premium: wat == 'option' ? lvl : undefined, tradingsymbol,
+            confirmable: true, quarterOnly: true, confirm: req.body.confirmQuarter };
+        if (act == 'buy' && entryBlocked(res, gateOpts)) return;
+        const quarterArmed = act == 'buy' && !!(gateOpts.gate && gateOpts.gate.quarterQty);
         // 'exitall' spans every long, so there is no single option price to watch
         if (wat == 'option' && act == 'exitall') {
             return res.status(400).json({ error: "exitall can only be watched on the spot" });
@@ -7798,6 +7873,7 @@ async function main() {
             token: act == 'exitall' ? 0 : Number(token),
             quantity: qty, // sell/exitall use live position qty at fire time
             firstOrder: fo, // null = whatever guardSettings.json says at fill time
+            quarter: quarterArmed, // veto overruled at arm time: fire at 1/4 quantity
             created: new Date().toISOString()
         };
         spotTriggers.push(trig);
@@ -7805,7 +7881,8 @@ async function main() {
         subscribeTriggerTokens();
         const onWhat = wat == 'option' ? `${trig.tradingsymbol} price` : `${index} spot`;
         console.log(`🎯 trigger #${trig.id}: ${act.toUpperCase()} ${act == 'buy' ? qty + ' ' : ''}${trig.tradingsymbol} if ${onWhat} ${direction} ${lvl}` +
-            (fo ? ` → ${fo.toUpperCase()} first on fill` : ''));
+            (fo ? ` → ${fo.toUpperCase()} first on fill` : '') +
+            (trig.quarter ? ' — veto overruled at arm: fires at QUARTER quantity' : ''));
         res.json({ id: trig.id, trigger: trig });
     });
 
