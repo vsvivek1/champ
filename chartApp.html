@@ -3994,6 +3994,24 @@ function paintLock() {
         + 'Exits still work. Walk away from the keyboard.'
       : '';
   }
+  /*
+  The lock is painted ON the charts too — a big watermark with the time
+  still pending, ticking down every second. You cannot miss it while
+  staring at the candles, which is exactly where you stare.
+  */
+  const wmOn = left > 0;
+  for (const ch of charts) {
+    if (!ch) continue;
+    try {
+      ch.applyOptions({ watermark: {
+        visible: wmOn,
+        text: wmOn ? `🔒 LOCKED ${mmss(left)}` : '',
+        color: 'rgba(246,70,93,0.28)',
+        fontSize: 42,
+        horzAlign: 'center', vertAlign: 'center'
+      } });
+    } catch (e) { /* chart not built yet */ }
+  }
 }
 setInterval(paintLock, 1000);
 
