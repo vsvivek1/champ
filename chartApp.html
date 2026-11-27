@@ -43,6 +43,14 @@
   .chartbox h3 { position:absolute; z-index:5; top:6px; left:8px; font-size:12px; font-weight:600; color:var(--dim); }
   .chartbox h3 b { color:var(--text); }
   .chartbox .lp { position:absolute; z-index:5; top:6px; right:8px; font-size:13px; font-weight:700; }
+  /* the chart-filter curtain: drawn over an option chart that fails the
+     ticked header tests. The box keeps its place in the row, so the chart
+     comes straight back the moment the tests pass. Never in full view. */
+  .chartbox .cfc { display:none; }
+  .chartbox.cfhide .cfc { display:flex; position:absolute; inset:0; z-index:8;
+    background:var(--bg); align-items:center; justify-content:center;
+    text-align:center; color:var(--dim); font-size:13px; line-height:1.9; padding:12px; }
+  .chartbox.full .cfc { display:none; }
   .chartbox .ob { position:absolute; z-index:5; top:26px; right:8px; font-size:11px; font-weight:600; padding:2px 6px; border-radius:3px; }
   .ktlink { font-size:11px; font-weight:600; color:#f0b90b; text-decoration:none; margin-left:6px; }
   .ktlink:hover { text-decoration:underline; }
@@ -509,21 +517,29 @@
 
   /* ---- post-trade review: deliberately full-page and in the way. After a
      close you should be reading the verdict, not hunting the next entry. ---- */
-  #review, #analysis, #pnlView, #slwView, #rulesView, #theoryView, #autoView, #signalsView {
+  #review, #analysis, #pnlView, #slwView, #rulesView, #theoryView, #autoView, #signalsView, #scanView {
             position:fixed; inset:0; top:36px; z-index:90; background:rgba(10,12,18,.97);
             overflow:auto; padding:18px 20px 40px; display:none; }
-  #review.open, #analysis.open, #pnlView.open, #slwView.open, #rulesView.open, #theoryView.open, #autoView.open, #signalsView.open { display:block; }
-  #pnlView .rvClose, #slwView .rvClose, #rulesView .rvClose, #theoryView .rvClose, #autoView .rvClose, #signalsView .rvClose { position:absolute; top:14px; right:16px; }
+  #review.open, #analysis.open, #pnlView.open, #slwView.open, #rulesView.open, #theoryView.open, #autoView.open, #signalsView.open, #scanView.open { display:block; }
+  #pnlView .rvClose, #slwView .rvClose, #rulesView .rvClose, #theoryView .rvClose, #autoView .rvClose, #signalsView .rvClose, #scanView .rvClose { position:absolute; top:14px; right:16px; }
   #signalsView .pane { display:block; max-width:1100px; }
   #pnlView table { max-width:760px; }
   #slwView table { max-width:1050px; }
   #slwView .evt { font-size:11px; padding:2px 7px; border-radius:4px; background:rgba(255,255,255,.06); }
   #slwView .evt.refused { background:rgba(239,83,80,.15); color:var(--red); }
   #slwView .evt.taken { background:rgba(232,179,61,.15); color:var(--amber); }
-  #pnlView .rvTop, #slwView .rvTop, #rulesView .rvTop, #theoryView .rvTop, #autoView .rvTop, #signalsView .rvTop {
+  /* scanner: three lists side by side, each its own card */
+  #scanBody { display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:14px; max-width:1300px; }
+  #scanBody .scard { background:var(--panel); border:1px solid var(--border); border-radius:var(--radius); padding:10px 12px; }
+  #scanBody .scard h3 { font-size:13px; margin-bottom:2px; }
+  #scanBody .scard .note { color:var(--dim); font-size:11px; margin-bottom:8px; }
+  #scanBody td.sym, #scanBody th.sym { text-align:left; }
+  #scanBody td.sym { cursor:pointer; color:var(--accent); }
+  #scanBody td.sym:hover { text-decoration:underline; }
+  #pnlView .rvTop, #slwView .rvTop, #rulesView .rvTop, #theoryView .rvTop, #autoView .rvTop, #signalsView .rvTop, #scanView .rvTop {
             display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; margin-bottom:12px; }
-  #pnlView h2, #slwView h2, #rulesView h2, #theoryView h2, #autoView h2, #signalsView h2 { font-size:19px; }
-  #pnlView .sub, #slwView .sub, #rulesView .sub, #theoryView .sub, #autoView .sub, #signalsView .sub { color:var(--dim); font-size:12px; }
+  #pnlView h2, #slwView h2, #rulesView h2, #theoryView h2, #autoView h2, #signalsView h2, #scanView h2 { font-size:19px; }
+  #pnlView .sub, #slwView .sub, #rulesView .sub, #theoryView .sub, #autoView .sub, #signalsView .sub, #scanView .sub { color:var(--dim); font-size:12px; }
   #review .rvTop, #analysis .rvTop { display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; margin-bottom:12px; }
   #review h2, #analysis h2 { font-size:19px; }
   #review .big, #analysis .big { font-size:46px; font-weight:700; line-height:1.1; }
@@ -823,6 +839,7 @@
   <button class="ttab on" id="tabFloor">trading floor</button>
   <button class="ttab" id="tabAuto">auto run</button>
   <button class="ttab" id="tabSignals">signals</button>
+  <button class="ttab" id="tabScan">scanner</button>
   <span class="tsep"></span>
   <button class="ttab" id="tabAna">trade analysis</button>
   <button class="ttab" id="tabFail">failed days</button>
@@ -861,6 +878,19 @@
     <label><input type="checkbox" id="iVwap" checked> VWAP</label>
     <label title="The faint dashed R (resistance) and S (support) lines on the option charts -- the clustered swing pivots the stop trails up through. They are a map, not orders: untick to clear the chart. The guard still uses them server-side either way; hiding them changes nothing about where the stop goes."><input type="checkbox" id="iLvl" checked> R/S</label>
   </span>
+  <!-- the chart filter: curtain an option chart whose price is not where
+       the ticked tests want it. Display only — nothing here trades. -->
+  <span class="indsel" id="cfBox">
+    <label title="Master switch. ON = each option chart is covered by a curtain unless it passes the ticked tests below (all of them, or any one, per the all/any picker). The spot chart is never filtered. Display only — the guard and every order path ignore this."><input type="checkbox" id="cfOn"> filter</label>
+    <label title="LTP above the day's open"><input type="checkbox" id="cfOpen" checked> &gt;open</label>
+    <label title="LTP above the 20-bar moving average on that chart's timeframe"><input type="checkbox" id="cfMa20"> &gt;MA20</label>
+    <label title="LTP above the 50-bar moving average"><input type="checkbox" id="cfMa50"> &gt;MA50</label>
+    <label title="Average volume of the last 2 bars is at least 1.5× the average of the 10 bars before them — the tape is waking up"><input type="checkbox" id="cfVol"> vol×1.5</label>
+    <select id="cfMode" title="all = every ticked test must pass · any = one passing test is enough">
+      <option value="all">all</option>
+      <option value="any">any</option>
+    </select>
+  </span>
   <!-- exit knobs, saved the moment they change (no Save button up here):
        how much comes off at the resistance, and whether the stop trails
        itself or waits for the TRAIL button -->
@@ -871,9 +901,12 @@
       <option value="manual">manual</option>
     </select>
   </label>
+  <label title="Book the WHOLE position the moment it is up this % over entry, or this many rupees on the position — whichever hits first. Watched on every tick by the guard, sold through the normal exit path; the resting stop stays the only resting order. 0 in a box switches that test off. Applies to open and future positions the moment it is saved.">book
+    <input type="checkbox" id="gBookOn">
+    <input id="gBookPct" type="number" step="0.5" min="0" style="width:44px">% / ₹<input id="gBookRs" type="number" step="100" min="0" style="width:60px">
+  </label>
   <span id="spotLtp">—</span>
   <span id="rangeBadge" class="badge">—</span>
-  <span id="ydayTxt" style="color:var(--dim)"></span>
   <span id="expiryTxt" style="color:var(--dim)"></span>
   <span style="flex:1"></span>
   <span title="Unrealised NET P&L on the entries open right now, summed: (ltp - break-even) x qty per position, using the last tick. Break-even is the entry plus both legs' charges, so brokerage, STT, exchange, SEBI, GST and stamp duty are already out of this number. Counts every open F&O position, including strikes that are not on screen. Realised P&L is NOT in here - that is in Day P&L.">entry P&L (net): <span id="entryPnlAll">—</span></span>
@@ -960,8 +993,8 @@
 
 <div class="charts">
   <div class="chartbox"><h3 id="t0">SPOT</h3><div class="quick" id="qk0"></div><div class="tfbox" id="tfbox0"></div><div class="lp" id="lp0"></div><div class="fx" onclick="toggleFull(0)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c0"></div><div class="cm" id="cm0"></div></div>
-  <div class="chartbox"><h3 id="t1">CE</h3><div class="quick" id="qk1"></div><div class="tfbox" id="tfbox1"></div><div class="lp" id="lp1"></div><div class="ob" id="ob1"></div><div class="sd" id="sd1"></div><div class="pb" id="pb1"></div><div class="fx" onclick="toggleFull(1)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c1"></div><div class="cm" id="cm1"></div></div>
-  <div class="chartbox"><h3 id="t2">PE</h3><div class="quick" id="qk2"></div><div class="tfbox" id="tfbox2"></div><div class="lp" id="lp2"></div><div class="ob" id="ob2"></div><div class="sd" id="sd2"></div><div class="pb" id="pb2"></div><div class="fx" onclick="toggleFull(2)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c2"></div><div class="cm" id="cm2"></div></div>
+  <div class="chartbox"><h3 id="t1">CE</h3><div class="quick" id="qk1"></div><div class="tfbox" id="tfbox1"></div><div class="lp" id="lp1"></div><div class="ob" id="ob1"></div><div class="sd" id="sd1"></div><div class="pb" id="pb1"></div><div class="fx" onclick="toggleFull(1)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c1"></div><div class="cm" id="cm1"></div><div class="cfc" id="cfc1"></div></div>
+  <div class="chartbox"><h3 id="t2">PE</h3><div class="quick" id="qk2"></div><div class="tfbox" id="tfbox2"></div><div class="lp" id="lp2"></div><div class="ob" id="ob2"></div><div class="sd" id="sd2"></div><div class="pb" id="pb2"></div><div class="fx" onclick="toggleFull(2)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c2"></div><div class="cm" id="cm2"></div><div class="cfc" id="cfc2"></div></div>
 </div>
 
 <div id="ctxMenu"></div>
@@ -985,6 +1018,18 @@
 <div id="analysis"></div>
 <div id="pnlView"></div>
 <div id="slwView"></div>
+
+<!-- SCANNER: the strikes around the ATM, nearest expiry, sorted into three
+     lists — above their day open, above their MA20, and MA20 above MA50.
+     A read of the chain, not a control: clicking a symbol charts it. -->
+<div id="scanView">
+  <button class="sec rvClose" id="scanClose">✕ close (Esc)</button>
+  <div class="rvTop"><h2>Scanner</h2>
+    <span class="sub">CE + PE around the ATM, nearest expiry, off today's 1-minute candles — refreshed every minute while open</span>
+    <span id="scanAsOf" class="sub"></span>
+    <button id="scanRe" class="sec">refresh</button></div>
+  <div id="scanBody"><div class="empty">press refresh, or wait — the first read takes a few seconds</div></div>
+</div>
 
 <!-- RULES and THEORY used to be panel panes; same ids inside, so the CSS
      and the loaders did not move an inch. Only the wrapper is new. -->
@@ -1663,6 +1708,7 @@ async function loadSlot(slot) {
   applySignalMarkers(slot);      // B/S marks re-bucket to this chart's tf
   charts[slot].timeScale().fitContent();
   renderCommentary();
+  applyChartFilter();
 }
 
 /* How far a strike sits from the money, counted in strike steps.
@@ -1917,7 +1963,8 @@ async function load() {
     if (!bu.value || +bu.value == brkDefault.up) { bu.value = cfg.spot.yday.high; brkFired.up = false; }
     if (!bd.value || +bd.value == brkDefault.dn) { bd.value = cfg.spot.yday.low; brkFired.dn = false; }
     brkDefault = { up: cfg.spot.yday.high, dn: cfg.spot.yday.low };
-    document.getElementById('ydayTxt').textContent = `yday ${fmt(cfg.spot.yday.low)} – ${fmt(cfg.spot.yday.high)}`;
+    // no yday L–H text up here any more: the numbers already sit in the brk
+    // boxes and the badge says which side of the range spot is on
   }
 
   for (const [token, slot] of Object.entries(tokenSlot)) {
@@ -2067,6 +2114,85 @@ for (const id of ['iVol', 'iOi', 'iMa', 'iVwap']) {
 // the R/S ladder is drawn as price lines, not an indicator series, so it
 // repaints from the last positions snapshot instead of recomputeIndicators
 document.getElementById('iLvl').onchange = () => renderLevelLines(lastPositions);
+
+/* ---- the chart filter -------------------------------------------------
+Curtains an option chart whose price is not where the ticked tests say it
+should be: above the day open, above MA20, above MA50, or on a waking tape
+(last 2 bars' average volume ≥ 1.5× the 10 bars before them). all/any picks
+how the ticked tests vote. Display only; the spot chart, the full view and
+any chart with an OPEN POSITION are never curtained — hiding a live trade
+would be hiding the one thing that must stay watched. A test that cannot be
+computed yet (not enough bars) simply does not vote. */
+function cfState() {
+  return {
+    on: document.getElementById('cfOn').checked,
+    open: document.getElementById('cfOpen').checked,
+    ma20: document.getElementById('cfMa20').checked,
+    ma50: document.getElementById('cfMa50').checked,
+    vol: document.getElementById('cfVol').checked,
+    mode: document.getElementById('cfMode').value
+  };
+}
+function cfReads(slot) {
+  const arr = candleData[slot] || [];
+  const n = arr.length;
+  if (!n) return null;
+  const avg = k => { let s = 0; for (let i = n - k; i < n; i++) s += arr[i].close; return s / k; };
+  const r = { ltp: arr[n - 1].close, open: arr[0].open,
+              ma20: n >= 20 ? avg(20) : null, ma50: n >= 50 ? avg(50) : null, volX: null };
+  if (n >= 12) {
+    const v = arr.map(c => c.volume || 0);
+    const base = v.slice(n - 12, n - 2).reduce((s, x) => s + x, 0) / 10;
+    if (base > 0) r.volX = (v[n - 1] + v[n - 2]) / 2 / base;
+  }
+  return r;
+}
+function applyChartFilter() {
+  const f = cfState();
+  for (const slot of [1, 2]) {
+    const box = document.getElementById('c' + slot).parentElement;
+    const cur = document.getElementById('cfc' + slot);
+    let hide = false, html = '';
+    const r = f.on && !posBySlot[slot] ? cfReads(slot) : null;
+    if (r) {
+      const tests = [];
+      if (f.open) tests.push(['above open', r.ltp > r.open]);
+      if (f.ma20) tests.push(['above MA20', r.ma20 != null ? r.ltp > r.ma20 : null]);
+      if (f.ma50) tests.push(['above MA50', r.ma50 != null ? r.ltp > r.ma50 : null]);
+      if (f.vol) tests.push(['vol ×1.5', r.volX != null ? r.volX >= 1.5 : null]);
+      const known = tests.filter(t => t[1] != null);
+      if (known.length) {
+        hide = !(f.mode == 'any' ? known.some(t => t[1]) : known.every(t => t[1]));
+        if (hide) {
+          const name = document.getElementById('t' + slot).textContent.split(' ')[0];
+          html = `<div><b>${name}</b> — hidden by the filter<br>`
+            + tests.map(t => t[1] == null ? `· ${t[0]}: not enough bars yet`
+                                          : `${t[1] ? '✓' : '✗'} ${t[0]}`).join('<br>')
+            + `<br><span style="font-size:11px">comes back the moment it passes — or untick “filter” up top</span></div>`;
+        }
+      }
+    }
+    box.classList.toggle('cfhide', hide);
+    cur.innerHTML = html;
+  }
+}
+for (const id of ['cfOn', 'cfOpen', 'cfMa20', 'cfMa50', 'cfVol', 'cfMode']) {
+  document.getElementById(id).onchange = () => { saveCf(); applyChartFilter(); };
+}
+function saveCf() { try { localStorage.setItem('chartFilter', JSON.stringify(cfState())); } catch (e) {} }
+(function restoreCf() {
+  try {
+    const s = JSON.parse(localStorage.getItem('chartFilter') || 'null');
+    if (!s) return;
+    document.getElementById('cfOn').checked = !!s.on;
+    document.getElementById('cfOpen').checked = s.open !== false;
+    document.getElementById('cfMa20').checked = !!s.ma20;
+    document.getElementById('cfMa50').checked = !!s.ma50;
+    document.getElementById('cfVol').checked = !!s.vol;
+    if (['all', 'any'].includes(s.mode)) document.getElementById('cfMode').value = s.mode;
+  } catch (e) {}
+})();
+setInterval(applyChartFilter, 3000);   // live ticks keep candleData fresh; this keeps the verdict fresh
 
 /*
 Movement speed -- ONE definition shared by every chart (spot and both option
@@ -4025,7 +4151,7 @@ function anaHtml(a, failedOnly) {
     return h;
 }
 
-const TOP_TABS = { floor: 'tabFloor', auto: 'tabAuto', signals: 'tabSignals',
+const TOP_TABS = { floor: 'tabFloor', auto: 'tabAuto', signals: 'tabSignals', scan: 'tabScan',
                    analysis: 'tabAna', failed: 'tabFail', pnl: 'tabPnl',
                    review: 'tabReview', slw: 'tabSlw', rules: 'tabRules', theory: 'tabTheory' };
 function setTopTab(which) {
@@ -4035,7 +4161,7 @@ function setTopTab(which) {
 
 // one reading view at a time: whatever is open goes before the next opens
 function hideViews() {
-    for (const id of ['analysis', 'review', 'pnlView', 'slwView', 'rulesView', 'theoryView', 'autoView', 'signalsView'])
+    for (const id of ['analysis', 'review', 'pnlView', 'slwView', 'rulesView', 'theoryView', 'autoView', 'signalsView', 'scanView'])
         document.getElementById(id).classList.remove('open');
 }
 
@@ -4073,6 +4199,57 @@ function openSignals() {
     refreshSignals();
 }
 function closeSignals() { document.getElementById('signalsView').classList.remove('open'); setTopTab('floor'); }
+
+/* ---- the scanner tab: the chain around the ATM, sorted three ways ----
+   /api/scan reads today's 1-minute candles for every strike within a few
+   steps of the ATM (nearest expiry, CE and PE) and this just sorts the
+   rows: above the day open, above MA20, MA20 over MA50. The first read of
+   a fresh minute takes a few seconds — the server fetches under Kite's
+   rate limit — so the "as of" line says scanning… until it lands. */
+let scanBusy = false;
+async function loadScan() {
+    if (scanBusy) return;
+    scanBusy = true;
+    const body = document.getElementById('scanBody');
+    const asOf = document.getElementById('scanAsOf');
+    asOf.textContent = 'scanning…';
+    try {
+        const index = (cfg && !cfg.error && cfg.index) || document.getElementById('indexSel').value;
+        const d = await (await fetch(`${BASE}/api/scan?index=${index}`)).json();
+        if (d.error) { asOf.textContent = ''; body.innerHTML = `<div class="empty">❌ ${d.error}</div>`; return; }
+        asOf.textContent = `${d.index} · ATM ${d.atm} · exp ${d.expiry} · ±${d.steps} strikes`
+            + ` · as of ${new Date(d.at).toLocaleTimeString('en-IN', { hour12: false })}`;
+        const tbl = rows => !rows.length ? `<div class="empty">none right now</div>`
+            : `<table><thead><tr><th class="sym">symbol</th><th>LTP</th><th>open</th><th>MA20</th><th>MA50</th><th>vol×</th></tr></thead><tbody>`
+            + rows.map(r => `<tr><td class="sym" data-sym="${r.tradingsymbol}" title="click to chart it">${r.tradingsymbol}</td>`
+                + `<td>${fmt(r.ltp)}</td><td>${fmt(r.open)}</td>`
+                + `<td>${r.ma20 != null ? fmt(r.ma20) : '—'}</td><td>${r.ma50 != null ? fmt(r.ma50) : '—'}</td>`
+                + `<td>${r.volX != null ? r.volX.toFixed(1) : '—'}</td></tr>`).join('')
+            + `</tbody></table>`;
+        const card = (title, note, rows) =>
+            `<div class="scard"><h3>${title} <span class="sub">(${rows.length})</span></h3><div class="note">${note}</div>${tbl(rows)}</div>`;
+        body.innerHTML =
+            card('above open', 'LTP over the day’s first 1-minute open — green on the day', d.rows.filter(r => r.aboveOpen)) +
+            card('above MA20', 'LTP over the 20-minute average — the short trend is up', d.rows.filter(r => r.aboveMa20 === true)) +
+            card('MA20 above MA50', 'the 20-minute average over the 50 — the trend has structure, not just a pop', d.rows.filter(r => r.ma20AboveMa50 === true));
+        body.querySelectorAll('td.sym').forEach(el => el.onclick = () => { closeScan(); chartSym(el.dataset.sym); });
+    } catch (e) {
+        asOf.textContent = '';
+        body.innerHTML = `<div class="empty">❌ ${e}</div>`;
+    } finally { scanBusy = false; }
+}
+function openScan() {
+    hideViews();
+    document.getElementById('scanView').classList.add('open');
+    setTopTab('scan');
+    loadScan();
+}
+function closeScan() { document.getElementById('scanView').classList.remove('open'); setTopTab('floor'); }
+// refresh by hand any time; by itself every minute, but only while the tab is open
+document.getElementById('scanRe').onclick = loadScan;
+setInterval(() => {
+    if (document.getElementById('scanView').classList.contains('open')) loadScan();
+}, 60000);
 
 // the wide-stop log: every entry whose stop sat too far below, and what
 // happened to it -- refused, asked and waited, or taken anyway
@@ -4167,6 +4344,7 @@ async function openAna(failedOnly) {
 document.getElementById('tabFloor').onclick = () => { hideViews(); setTopTab('floor'); };
 document.getElementById('tabAuto').onclick = openAuto;
 document.getElementById('tabSignals').onclick = openSignals;
+document.getElementById('tabScan').onclick = openScan;
 document.getElementById('tabAna').onclick = () => openAna(false);
 document.getElementById('tabFail').onclick = () => openAna(true);
 document.getElementById('tabPnl').onclick = openPnl;
@@ -4178,6 +4356,7 @@ document.getElementById('rulesClose').onclick = closeRules;
 document.getElementById('theoryClose').onclick = closeTheory;
 document.getElementById('autoClose').onclick = closeAuto;
 document.getElementById('signalsClose').onclick = closeSignals;
+document.getElementById('scanClose').onclick = closeScan;
 
 document.addEventListener('keydown', e => {
   if (e.key != 'Escape') return;
@@ -4189,6 +4368,7 @@ document.addEventListener('keydown', e => {
   if (document.getElementById('theoryView').classList.contains('open')) closeTheory();
   if (document.getElementById('autoView').classList.contains('open')) closeAuto();
   if (document.getElementById('signalsView').classList.contains('open')) closeSignals();
+  if (document.getElementById('scanView').classList.contains('open')) closeScan();
 });
 refreshLock();
 
@@ -4691,6 +4871,9 @@ async function fetchGuardSettings() {
     if (s.partialPct > 0) document.getElementById('gPartialPct').value = s.partialPct;
     else if (!document.getElementById('gPartialPct').value) document.getElementById('gPartialPct').value = 50;
     document.getElementById('gTrail').value = s.trail === false ? 'manual' : 'auto';
+    document.getElementById('gBookOn').checked = s.bookTarget === true;
+    if (s.bookTargetPct != null) document.getElementById('gBookPct').value = s.bookTargetPct;
+    if (s.bookTargetRs != null) document.getElementById('gBookRs').value = s.bookTargetRs;
   } catch (e) { /* transient */ }
 }
 document.getElementById('gSave').onclick = async () => {
@@ -4739,6 +4922,18 @@ document.getElementById('gPartialPct').onchange = () => {
 document.getElementById('gTrail').onchange = () => patchGuard(
   { trail: document.getElementById('gTrail').value == 'auto' },
   d => d.trail === false ? 'trail MANUAL — move the stop with the TRAIL ↑ button' : 'trail AUTO — the stop climbs cleared resistances itself');
+/* the book-target knob: whole lot off at +% over entry or +₹ on the
+   position, whichever touches first. Saves itself like partial/trail. */
+const bookBody = () => ({
+  bookTarget: document.getElementById('gBookOn').checked,
+  bookTargetPct: parseFloat(document.getElementById('gBookPct').value) || 0,
+  bookTargetRs: parseFloat(document.getElementById('gBookRs').value) || 0
+});
+const sayBook = d => d.bookTarget
+  ? `book target ON: whole lot off at +${d.bookTargetPct}%${d.bookTargetRs > 0 ? ` or +₹${d.bookTargetRs}` : ''}, first touch wins`
+  : 'book target OFF: winners ride the trail and the lock ladder';
+for (const id of ['gBookOn', 'gBookPct', 'gBookRs'])
+  document.getElementById(id).onchange = () => patchGuard(bookBody(), sayBook);
 fetchGuardSettings();
 
 /* ======================================================================

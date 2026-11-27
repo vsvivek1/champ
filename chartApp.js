@@ -1352,7 +1352,20 @@ const GUARD_DEFAULTS = {
     timeStop: true,
     timeStop1Sec: 60,
     timeStop1Pct: 1,
-    timeStop2Sec: 120
+    timeStop2Sec: 120,
+
+    /*
+    BOOK TARGET -- see maybeBookTarget. When ON, the moment an open entry
+    is up bookTargetPct % over its fill (or bookTargetRs rupees on the
+    position, whichever hits first), the whole position is booked at
+    market through the normal exit path. Watched app-side on every tick,
+    so the resting SELL stays the one resting order (the stop); no second
+    exchange order is ever parked. 0 on either number switches that
+    number off; both 0 with bookTarget true books nothing.
+    */
+    bookTarget: false,
+    bookTargetPct: 5,
+    bookTargetRs: 0
 };
 const PIVOT_WIN = 2;            // bars each side of a 1-min swing pivot
 const LEVEL_CLUSTER_PCT = 0.75; // pivots within this % of each other are one level
@@ -1440,6 +1453,9 @@ function readGuardSettings() {
         if (!(s.lockFrom > 0 && s.lockFrom <= 200)) s.lockFrom = def.lockFrom;
         if (!(s.lockStep > 0 && s.lockStep <= 100)) s.lockStep = def.lockStep;
         if (!(s.lockBehind > 0 && s.lockBehind < s.lockFrom)) s.lockBehind = def.lockBehind;
+        s.bookTarget = s.bookTarget === true;
+        if (!(s.bookTargetPct >= 0 && s.bookTargetPct <= 200)) s.bookTargetPct = def.bookTargetPct;
+        if (!(s.bookTargetRs >= 0)) s.bookTargetRs = def.bookTargetRs;
         return s;
     } catch (e) {
         return def;
@@ -5460,6 +5476,40 @@ async function maybeTimeStop(token, ltp) {
 }
 
 /*
+BOOK TARGET (27/11/2026). "book if target is 5% or X rs": with bookTarget
+on, the first tick that puts the entry bookTargetPct % over its fill, or
+bookTargetRs rupees up on the position, books the WHOLE position through
+exitAllLongs -- the same marketable-LIMIT exit every other watcher uses.
+Watched app-side so the stop stays the only resting order; a number set
+to 0 is off, and whichever of the two hits first wins. One shot per
+entry: once booked (or once the exit path is running) it never re-fires.
+*/
+async function maybeBookTarget(token, ltp) {
+    const t = Number(token);
+    const ctx = tradeCtxByToken.get(t);
+    if (!ctx || ctx.booked || !(ctx.entry > 0) || !(ltp > 0)) return;
+    const gs = readGuardSettings();
+    if (!gs.bookTarget) return;
+    const gainPct = (ltp - ctx.entry) / ctx.entry * 100;
+    const gainRs = ctx.qty > 0 ? (ltp - ctx.entry) * ctx.qty : 0;
+    const pctHit = gs.bookTargetPct > 0 && gainPct >= gs.bookTargetPct;
+    const rsHit = gs.bookTargetRs > 0 && gainRs >= gs.bookTargetRs;
+    if (!pctHit && !rsHit) return;
+    ctx.booked = true;                       // set before any await: one book, once
+    const why = pctHit ? `+${gainPct.toFixed(1)}% ≥ book target ${gs.bookTargetPct}%`
+                       : `+₹${Math.round(gainRs)} ≥ book target ₹${gs.bookTargetRs}`;
+    console.log(`🎯 BOOK TARGET ${ctx.tradingsymbol}: LTP ${ltp} vs entry ${ctx.entry} — ${why} — booking the lot`);
+    try {
+        noteExitReason(t, 'book_target', why);
+        await exitAllLongs(ctx.tradingsymbol, 'book_target');
+        broadcast({ type: 'book_target', tradingsymbol: ctx.tradingsymbol, ltp, entry: ctx.entry, why });
+    } catch (e) {
+        ctx.booked = false;                  // the exit failed; let the next tick try again
+        console.log(e, `❌ book-target exit failed for ${ctx.tradingsymbol}`);
+    }
+}
+
+/*
 The half square-off, S50's mechanics exactly: fresh positions and orders
 off the exchange, the resting SELL modified down to half the position and
 made marketable -- never a second SELL (Kite margin-checks that as a naked
@@ -6090,6 +6140,9 @@ async function guardOnTick(token, ltp) {
     // the 1-minute / 2-minute not-green square-off
     await maybeTimeStop(token, ltp);
 
+    // book the lot the moment the +% or +₹ book target is touched
+    await maybeBookTarget(token, ltp);
+
     const level = breachLevelByToken.get(token);
     if (level == null || ltp > level) return;
 
@@ -6671,6 +6724,84 @@ async function main() {
     });
 
     /*
+    SCANNER (27/11/2026). One read over the strikes around the ATM --
+    nearest expiry, CE and PE, SCAN_STEPS strike steps each side -- so the
+    scanner tab can list which contracts are above their day open, above
+    their MA20, and whose MA20 sits above their MA50. Everything is
+    computed off today's 1-minute candles; Kite's historical API is rate
+    limited (~3 req/s), so candles are cached per token for SCAN_TTL_MS
+    and fetched 3 at a time. First call of a fresh minute takes a few
+    seconds; the page shows "scanning…" while it waits.
+    */
+    const SCAN_STEPS = 6;
+    const SCAN_TTL_MS = 55 * 1000;
+    const scanCandleCache = new Map();   // token -> { at, candles }
+    async function scanCandles(token) {
+        const hit = scanCandleCache.get(token);
+        if (hit && Date.now() - hit.at < SCAN_TTL_MS) return hit.candles;
+        const from = dayjs().subtract(7, 'day').hour(9).minute(0).second(0).format('YYYY-MM-DD HH:mm:ss');
+        const to = dayjs().format('YYYY-MM-DD HH:mm:ss');
+        const data = lastSession(await kite.getHistoricalData(token, 'minute', from, to));
+        scanCandleCache.set(token, { at: Date.now(), candles: data });
+        return data;
+    }
+    function scanRow(inst, candles) {
+        if (!candles || candles.length == 0) return null;
+        const closes = candles.map(c => c.close);
+        const n = closes.length;
+        const ma = k => n >= k ? +(closes.slice(n - k).reduce((s, v) => s + v, 0) / k).toFixed(2) : null;
+        const ma20 = ma(20), ma50 = ma(50);
+        const open = candles[0].open, ltp = closes[n - 1];
+        // last 2 completed-ish minutes vs the 10 minutes in front of them
+        let volX = null;
+        if (n >= 12) {
+            const vol = candles.map(c => c.volume || 0);
+            const recent = (vol[n - 1] + vol[n - 2]) / 2;
+            const base = vol.slice(n - 12, n - 2).reduce((s, v) => s + v, 0) / 10;
+            if (base > 0) volX = +(recent / base).toFixed(2);
+        }
+        return {
+            tradingsymbol: inst.tradingsymbol, strike: Number(inst.strike),
+            type: inst.instrument_type, token: Number(inst.instrument_token),
+            ltp, open, ma20, ma50, volX,
+            aboveOpen: ltp > open,
+            aboveMa20: ma20 != null ? ltp > ma20 : null,
+            ma20AboveMa50: (ma20 != null && ma50 != null) ? ma20 > ma50 : null
+        };
+    }
+    app.get('/api/scan', async (req, res) => {
+        try {
+            const indexKey = String(req.query.index || 'NIFTY').toUpperCase();
+            const idx = INDICES[indexKey];
+            if (!idx) return res.status(400).json({ error: 'index must be NIFTY or SENSEX' });
+            const ltpData = await kite.getLTP([idx.spotKey]);
+            const spot = ltpData[idx.spotKey].last_price;
+            const atm = Math.round(spot / idx.strikeStep) * idx.strikeStep;
+            const today = dayjs().startOf('day');
+            const chain = optionInstruments.filter(i =>
+                i.exchange == idx.optExchange && i.name == idx.optName &&
+                dayjs(i.expiry).isAfter(today.subtract(1, 'day')));
+            if (chain.length == 0) return res.status(500).json({ error: 'no option chain loaded' });
+            const expiry = chain.map(i => dayjs(i.expiry).format('YYYY-MM-DD')).sort()[0];
+            const picks = chain.filter(i =>
+                dayjs(i.expiry).format('YYYY-MM-DD') == expiry &&
+                Math.abs(Number(i.strike) - atm) <= SCAN_STEPS * idx.strikeStep)
+                .sort((a, b) => Number(a.strike) - Number(b.strike) || (a.instrument_type < b.instrument_type ? -1 : 1));
+            const rows = [];
+            for (let i = 0; i < picks.length; i += 3) {      // 3 at a time under the rate limit
+                const part = await Promise.all(picks.slice(i, i + 3).map(async inst => {
+                    try { return scanRow(inst, await scanCandles(Number(inst.instrument_token))); }
+                    catch (e) { return null; }
+                }));
+                rows.push(...part.filter(Boolean));
+            }
+            res.json({ index: indexKey, spot, atm, expiry, steps: SCAN_STEPS, at: Date.now(), rows });
+        } catch (e) {
+            res.status(500).json({ error: String(e.message || e) });
+        }
+    });
+
+    /*
     Positions + resting orders + P&L.
     - total: Kite's day P&L summed over all F&O positions (realised included)
     - per open long position: entry = last COMPLETE BUY fill of the day
@@ -7053,6 +7184,17 @@ async function main() {
         if (!(s.timeStop1Sec < s.timeStop2Sec)) {
             return res.status(400).json({ error: `timeStop1Sec (${s.timeStop1Sec}) must be under timeStop2Sec (${s.timeStop2Sec})` });
         }
+        if (req.body && req.body.bookTarget != null) s.bookTarget = !!req.body.bookTarget;
+        if (req.body && req.body.bookTargetPct != null) {
+            const v = Number(req.body.bookTargetPct);
+            if (!(v >= 0 && v <= 200)) return res.status(400).json({ error: "bookTargetPct must be 0 (off) to 200" });
+            s.bookTargetPct = v;
+        }
+        if (req.body && req.body.bookTargetRs != null) {
+            const v = Number(req.body.bookTargetRs);
+            if (!(v >= 0)) return res.status(400).json({ error: "bookTargetRs must be 0 (off) or a positive rupee amount" });
+            s.bookTargetRs = v;
+        }
 
         try { fs.writeFileSync(GUARD_SETTINGS_FILE, JSON.stringify(s, null, 2)); }
         catch (e) { return res.status(500).json({ error: String(e.message || e) }); }
@@ -7062,7 +7204,8 @@ async function main() {
             + `, partial ${s.partialPct}% at the resistance (${s.partialMode == 'app' ? 'app-side, stop covers the full lot' : 'resting LIMIT, stop covers the remainder only'})`
             + `, trail ${s.trail ? 'on' : 'off'}`
             + `, lock ${s.lockAsk ? `ask from +${s.lockFrom}% every ${s.lockStep}%, stop ${s.lockBehind}% behind` : 'off'}`
-            + `, time stop ${s.timeStop ? `half at ${s.timeStop1Sec}s under +${s.timeStop1Pct}%, all at ${s.timeStop2Sec}s if not green` : 'off'}`);
+            + `, time stop ${s.timeStop ? `half at ${s.timeStop1Sec}s under +${s.timeStop1Pct}%, all at ${s.timeStop2Sec}s if not green` : 'off'}`
+            + `, book target ${s.bookTarget ? `at +${s.bookTargetPct}%${s.bookTargetRs > 0 ? ` or +₹${s.bookTargetRs}` : ''}` : 'off'}`);
         res.json(s);
     });
 
@@ -7327,6 +7470,7 @@ async function main() {
                     partialPct: g.partialPct, partialMode: g.partialMode,
                     trail: g.trail, levelGapPct: g.levelGapPct, levelMaxPct: g.levelMaxPct,
                     firstOrder: g.firstOrder, targetPct: g.targetPct,
+                    bookTarget: g.bookTarget, bookTargetPct: g.bookTargetPct, bookTargetRs: g.bookTargetRs,
                     riskPctOfCapital: nt.riskPctOfCapital,
                     // the ask-to-lock ladder: rungs and the stop offered at each
                     lockAsk: g.lockAsk, lockFrom: g.lockFrom,
