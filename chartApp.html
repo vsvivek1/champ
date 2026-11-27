@@ -2609,6 +2609,29 @@ function onTick(token, ltp, ts, vol, oi) {
   lastCandle[slot] = c;
   series[slot].update(c);
   liveIndicatorTick(slot, c);
+  checkLlReversal(slot, c);
+}
+
+/*
+Lower-low reversal buy alert. After a run of lower lows (each of the
+last 2 completed candles made a low below the one before it), the
+moment the live candle is green (ltp above its open) AND its low has
+held at or above the previous candle's low, it is no longer a lower
+low — sound a buy alert. Fires from the live ltp, so it does not wait
+for the candle to close. Once per candle; alert only, no order.
+*/
+let llRevFired = [0, 0, 0];      // per slot: candle time we last alerted on
+function checkLlReversal(slot, c) {
+  const arr = candleData[slot];
+  if (arr.length < 4) return;
+  const p1 = arr[arr.length - 2], p2 = arr[arr.length - 3], p3 = arr[arr.length - 4];
+  if (!(p1.low < p2.low && p2.low < p3.low)) return;   // need a lower-low run
+  if (!(c.close > c.open && c.low >= p1.low)) return;  // green and holding above prev low
+  if (llRevFired[slot] == c.time) return;
+  llRevFired[slot] = c.time;
+  msg(`🟢 BUY ALERT ${slotName(slot)} @ ${fmt(c.close)}: lower-low run ended — green candle holding above ${fmt(p1.low)}`);
+  beep(1480, 2);
+  phone(`🟢 BUY ALERT ${slotName(slot)}`, `lower-low run ended @ ${fmt(c.close)}, prev low ${fmt(p1.low)} held`, `llrev:${slot}:${c.time}`);
 }
 
 // ---- live ticks ----
