@@ -1442,6 +1442,14 @@ const GUARD_DEFAULTS = {
     look; the 2-minute look is plain "above entry".
     */
     timeStop: true,
+    /*
+    The 60-second half is a separate switch from the 120-second all-off.
+    30/11/2026: on a breakout the first minute is often still red while
+    the move is building, so the half goes off and only a third of the
+    position rides the thing you waited for. Turning the half off while
+    keeping the 2-minute wall is a real setting, not a tweak.
+    */
+    timeStop1On: true,
     timeStop1Sec: 60,
     timeStop1Pct: 1,
     timeStop2Sec: 120,
@@ -1545,6 +1553,8 @@ function readGuardSettings() {
         if (!(s.lockFrom > 0 && s.lockFrom <= 200)) s.lockFrom = def.lockFrom;
         if (!(s.lockStep > 0 && s.lockStep <= 100)) s.lockStep = def.lockStep;
         if (!(s.lockBehind > 0 && s.lockBehind < s.lockFrom)) s.lockBehind = def.lockBehind;
+        s.timeStop = s.timeStop !== false;
+        s.timeStop1On = s.timeStop1On !== false;
         s.bookTarget = s.bookTarget === true;
         if (!(s.bookTargetPct >= 0 && s.bookTargetPct <= 200)) s.bookTargetPct = def.bookTargetPct;
         if (!(s.bookTargetRs >= 0)) s.bookTargetRs = def.bookTargetRs;
@@ -5613,7 +5623,7 @@ async function maybeTimeStop(token, ltp) {
 
     // the 1-minute look -- only inside its own window, so a tick drought
     // across both marks falls straight to the stricter 2-minute rule
-    if (!ctx.ts1 && age >= s1 && age < s2) {
+    if (gs.timeStop1On !== false && !ctx.ts1 && age >= s1 && age < s2) {
         ctx.ts1 = 'looking';                     // set before any await: one look, once
         const clear = +(ctx.entry * (1 + (gs.timeStop1Pct != null ? gs.timeStop1Pct : 1) / 100)).toFixed(2);
         if (ltp >= clear) {
@@ -7391,6 +7401,7 @@ async function main() {
             return res.status(400).json({ error: `lockBehind (${s.lockBehind}) must be under lockFrom (${s.lockFrom})` });
         }
         if (req.body && req.body.timeStop != null) s.timeStop = !!req.body.timeStop;
+        if (req.body && req.body.timeStop1On != null) s.timeStop1On = !!req.body.timeStop1On;
         for (const k of ['timeStop1Sec', 'timeStop2Sec', 'timeStop1Pct']) {
             if (!(req.body && req.body[k] != null)) continue;
             const v = Number(req.body[k]);
@@ -7420,9 +7431,127 @@ async function main() {
             + `, partial ${s.partialPct}% at the resistance (${s.partialMode == 'app' ? 'app-side, stop covers the full lot' : 'resting LIMIT, stop covers the remainder only'})`
             + `, trail ${s.trail ? 'on' : 'off'}`
             + `, lock ${s.lockAsk ? `ask from +${s.lockFrom}% every ${s.lockStep}%, stop ${s.lockBehind}% behind` : 'off'}`
-            + `, time stop ${s.timeStop ? `half at ${s.timeStop1Sec}s under +${s.timeStop1Pct}%, all at ${s.timeStop2Sec}s if not green` : 'off'}`
+            + `, time stop ${s.timeStop ? `${s.timeStop1On !== false ? `half at ${s.timeStop1Sec}s under +${s.timeStop1Pct}%, ` : 'half off, '}all at ${s.timeStop2Sec}s if not green` : 'off'}`
             + `, book target ${s.bookTarget ? `at +${s.bookTargetPct}%${s.bookTargetRs > 0 ? ` or +₹${s.bookTargetRs}` : ''}` : 'off'}`);
         res.json(s);
+    });
+
+    /*
+    THE EXIT BOARD.
+
+    Every way an open position can be closed, in ONE list, with the switch
+    that governs each one. It exists because the exits were spread over
+    guardSettings.json, noTrade.json and plain code constants, and there was
+    no single screen that said what would sell a position and what would
+    not. 30/11/2026: a 26250CE breakout ran +86% and was booked at +4%
+    because bookTarget was on and trail was off -- two settings, two files,
+    neither of them visible next to the other.
+
+    `order` is the order they are actually checked in on a tick
+    (onTick -> maybeTrail -> maybeTimeStop -> maybeBookTarget -> breach);
+    the ones past that run outside the tick path. `where` says which POST
+    edits it, and `fixed: true` means there is no switch on purpose -- the
+    breach stop and the resting SL are the guard itself.
+    */
+    app.get('/api/exits', (req, res) => {
+        const s = readGuardSettings();
+        const nt = readNoTrade();
+        const row = (o) => ({ fixed: false, where: 'guardSettings', ...o });
+        res.json({
+            at: new Date().toISOString(),
+            settings: s,
+            exits: [
+                row({
+                    id: 'partial', order: 1, name: 'partial at the resistance',
+                    on: s.partialPct > 0, num: [{ k: 'partialPct', v: s.partialPct, unit: '%', max: 99 }],
+                    sells: s.partialPct > 0 ? `${s.partialPct}% of the lot` : '—',
+                    when: 'price reaches the immediate resistance above entry',
+                    note: s.partialMode == 'app'
+                        ? 'app-side: the exchange SL still covers the whole lot'
+                        : 'rests as a real LIMIT; that half has no exchange-side stop',
+                }),
+                row({
+                    id: 'trail', order: 2, name: 'trail the stop up the ladder',
+                    on: s.trail === true, sells: 'nothing — moves the stop',
+                    when: 'price clears a resistance rung by the option\'s own 1-minute median range',
+                    note: 'the only exit that lets a winner run. Must be ON whenever book target is OFF, or nothing books the win',
+                }),
+                row({
+                    id: 'lockAsk', order: 3, name: 'ask me to lock profit',
+                    on: s.lockAsk === true,
+                    num: [{ k: 'lockFrom', v: s.lockFrom, unit: '% from', max: 200 },
+                          { k: 'lockStep', v: s.lockStep, unit: '% step', max: 100 },
+                          { k: 'lockBehind', v: s.lockBehind, unit: '% behind', max: 100 }],
+                    sells: 'nothing by itself — needs your click',
+                    when: `profit passes +${s.lockFrom}%, then every ${s.lockStep}%`,
+                    note: 'asked 28 times on 30/11/2026 and was ignored 28 times',
+                }),
+                row({
+                    id: 'timeStop1On', order: 4, name: 'time stop — half off',
+                    on: s.timeStop !== false && s.timeStop1On !== false,
+                    num: [{ k: 'timeStop1Sec', v: s.timeStop1Sec, unit: 's', max: 3600 },
+                          { k: 'timeStop1Pct', v: s.timeStop1Pct, unit: '%', max: 100 }],
+                    sells: 'half the position',
+                    when: `${s.timeStop1Sec}s after entry and price is under entry +${s.timeStop1Pct}%`,
+                    note: s.timeStop === false ? 'the time-stop master switch is off' : 'turn this off for breakouts: the first minute is often still red while the move builds',
+                }),
+                row({
+                    id: 'timeStop', order: 5, name: 'time stop — all off',
+                    on: s.timeStop !== false,
+                    num: [{ k: 'timeStop2Sec', v: s.timeStop2Sec, unit: 's', max: 3600 }],
+                    sells: 'everything left',
+                    when: `${s.timeStop2Sec}s after entry and price is not above entry`,
+                    note: 'master switch for both time stops. It passed the correct 15:08 entry on 30/11 and killed the one-minute-late entry — keep it on',
+                }),
+                row({
+                    id: 'bookTarget', order: 6, name: 'book target',
+                    on: s.bookTarget === true,
+                    num: [{ k: 'bookTargetPct', v: s.bookTargetPct, unit: '%', max: 200 },
+                          { k: 'bookTargetRs', v: s.bookTargetRs, unit: '₹', max: 1000000 }],
+                    sells: 'everything',
+                    when: `price touches +${s.bookTargetPct}%${s.bookTargetRs > 0 ? ` or the position is +₹${s.bookTargetRs}` : ''}, whichever first`,
+                    note: 'made +₹15,843 on 30/11 scalps — and capped the 26250CE breakout at +4% of an +86% move. On for scalping, off for breakouts',
+                }),
+                row({
+                    id: 'breach', order: 7, name: `breach of the ${CANDLE_COUNT}-candle low`,
+                    on: true, fixed: true,
+                    num: [{ k: 'slMaxPct', v: s.slMaxPct, unit: '% cap', max: 100 },
+                          { k: 'slPct', v: s.slPct, unit: '% floor', max: 50 }],
+                    sells: 'everything',
+                    when: `price touches the level (${s.slMode} mode)`,
+                    note: 'no switch, by design — this is the guard. Only how wide it sits is editable',
+                }),
+                row({
+                    id: 'restingSl', order: 8, where: null, fixed: true, on: s.firstOrder == 'sl',
+                    name: 'resting SL at the exchange',
+                    sells: 'everything',
+                    when: 'the trigger is touched — works even if this app is dead',
+                    note: s.firstOrder == 'sl'
+                        ? 'the only real safety net. Set by the on-fill choice, not here'
+                        : `on-fill choice is "target", so the resting order is a +${s.targetPct}% LIMIT and there is NO exchange-side stop`,
+                }),
+                row({
+                    id: 'hardEnforce', order: 9, where: 'noTrade', on: nt.hardEnforce !== false,
+                    name: 'hard enforce',
+                    num: [{ k: 'maxDayLoss', v: nt.maxDayLoss, unit: '₹ day loss', max: 1000000 }],
+                    sells: 'the whole symbol',
+                    when: `a position grows while the day loss is past ₹${Math.abs(nt.maxDayLoss)} or a lock is running`,
+                    note: 'catches buys made from the Kite app directly. 9 of these on 30/11, average hold 7 seconds',
+                }),
+                row({
+                    id: 'triggerSell', order: 10, where: null, fixed: true, on: true,
+                    name: 'price trigger lines', sells: 'what the line says',
+                    when: 'price crosses a trigger you drew on the chart',
+                    note: 'per line, on the chart — not a global switch',
+                }),
+                row({
+                    id: 'quickSell', order: 11, where: null, fixed: true, on: true,
+                    name: 'your own hands', sells: 'S25 / S50 / S100, or exit all',
+                    when: 'you click',
+                    note: 'always available and never blocked',
+                }),
+            ],
+        });
     });
 
     /*

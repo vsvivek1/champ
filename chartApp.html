@@ -517,11 +517,11 @@
 
   /* ---- post-trade review: deliberately full-page and in the way. After a
      close you should be reading the verdict, not hunting the next entry. ---- */
-  #review, #analysis, #pnlView, #slwView, #rulesView, #theoryView, #autoView, #signalsView, #scanView {
+  #review, #analysis, #pnlView, #slwView, #rulesView, #theoryView, #autoView, #signalsView, #scanView, #exitsView {
             position:fixed; inset:0; top:36px; z-index:90; background:rgba(10,12,18,.97);
             overflow:auto; padding:18px 20px 40px; display:none; }
-  #review.open, #analysis.open, #pnlView.open, #slwView.open, #rulesView.open, #theoryView.open, #autoView.open, #signalsView.open, #scanView.open { display:block; }
-  #pnlView .rvClose, #slwView .rvClose, #rulesView .rvClose, #theoryView .rvClose, #autoView .rvClose, #signalsView .rvClose, #scanView .rvClose { position:absolute; top:14px; right:16px; }
+  #review.open, #analysis.open, #pnlView.open, #slwView.open, #rulesView.open, #theoryView.open, #autoView.open, #signalsView.open, #scanView.open, #exitsView.open { display:block; }
+  #pnlView .rvClose, #slwView .rvClose, #rulesView .rvClose, #theoryView .rvClose, #autoView .rvClose, #signalsView .rvClose, #scanView .rvClose, #exitsView .rvClose { position:absolute; top:14px; right:16px; }
   #signalsView .pane { display:block; max-width:1100px; }
   #pnlView table { max-width:760px; }
   #slwView table { max-width:1050px; }
@@ -536,10 +536,10 @@
   #scanBody td.sym, #scanBody th.sym { text-align:left; }
   #scanBody td.sym { cursor:pointer; color:var(--accent); }
   #scanBody td.sym:hover { text-decoration:underline; }
-  #pnlView .rvTop, #slwView .rvTop, #rulesView .rvTop, #theoryView .rvTop, #autoView .rvTop, #signalsView .rvTop, #scanView .rvTop {
+  #pnlView .rvTop, #slwView .rvTop, #rulesView .rvTop, #theoryView .rvTop, #autoView .rvTop, #signalsView .rvTop, #scanView .rvTop, #exitsView .rvTop {
             display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; margin-bottom:12px; }
-  #pnlView h2, #slwView h2, #rulesView h2, #theoryView h2, #autoView h2, #signalsView h2, #scanView h2 { font-size:19px; }
-  #pnlView .sub, #slwView .sub, #rulesView .sub, #theoryView .sub, #autoView .sub, #signalsView .sub, #scanView .sub { color:var(--dim); font-size:12px; }
+  #pnlView h2, #slwView h2, #rulesView h2, #theoryView h2, #autoView h2, #signalsView h2, #scanView h2, #exitsView h2 { font-size:19px; }
+  #pnlView .sub, #slwView .sub, #rulesView .sub, #theoryView .sub, #autoView .sub, #signalsView .sub, #scanView .sub, #exitsView .sub { color:var(--dim); font-size:12px; }
   #review .rvTop, #analysis .rvTop { display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; margin-bottom:12px; }
   #review h2, #analysis h2 { font-size:19px; }
   #review .big, #analysis .big { font-size:46px; font-weight:700; line-height:1.1; }
@@ -827,6 +827,49 @@
   .cm::before { content:"CHART READ"; flex-basis:100%; font-size:9.5px; letter-spacing:.14em;
                 color:var(--dim); opacity:.75; }
   .cm:empty::before { content:none; } /* no label while the strip waits for candles */
+
+  /* THE EXIT BOARD -- every way a position can close, with its switch */
+  #exBoard { width:100%; border-collapse:collapse; font-size:13px; }
+  #exBoard th { text-align:left; padding:7px 9px; color:var(--dim); font-weight:600;
+                font-size:11px; text-transform:uppercase; letter-spacing:.04em;
+                border-bottom:1px solid var(--border); white-space:nowrap; }
+  #exBoard td { padding:9px; border-bottom:1px solid var(--border); vertical-align:top; }
+  #exBoard tr.off td { opacity:.5; }
+  #exBoard tr.fixed .exSw { cursor:default; }
+  #exBoard .exNo { color:var(--dim); font-variant-numeric:tabular-nums; width:22px; }
+  #exBoard .exName { font-weight:600; }
+  #exBoard .exSells { color:var(--amber); white-space:nowrap; }
+  #exBoard .exNote { color:var(--dim); font-size:11.5px; margin-top:3px; max-width:430px; line-height:1.45; }
+  #exBoard .exWhen { color:var(--text); max-width:300px; line-height:1.45; }
+  /* the switch itself */
+  .exSw { display:inline-flex; align-items:center; gap:7px; cursor:pointer;
+          border:none; background:none; padding:0; color:var(--text); font:inherit; }
+  .exSw i { width:34px; height:18px; border-radius:9px; background:var(--border);
+            position:relative; transition:background .14s ease; flex:none; }
+  .exSw i::after { content:''; position:absolute; top:2px; left:2px; width:14px; height:14px;
+                   border-radius:50%; background:var(--dim); transition:transform .14s ease, background .14s ease; }
+  .exSw.on i { background:rgba(45,189,133,.3); }
+  .exSw.on i::after { transform:translateX(16px); background:var(--green); }
+  .exSw b { font-size:11px; font-weight:600; color:var(--dim); width:22px; text-align:left; }
+  .exSw.on b { color:var(--green); }
+  .exSw.locked { opacity:.55; }
+  .exSw.locked i { background:rgba(79,140,255,.18); }
+  .exSw.locked i::after { background:var(--accent); }
+  /* the numbers that ride with each exit */
+  .exNums { display:flex; flex-wrap:wrap; gap:6px; margin-top:5px; }
+  .exNums label { display:inline-flex; align-items:center; gap:4px; color:var(--dim); font-size:11px; }
+  .exNums input { width:62px; background:var(--card); border:1px solid var(--border);
+                  color:var(--text); border-radius:4px; padding:3px 5px; font:inherit; font-size:12px; }
+  .exNums input:focus { outline:none; border-color:var(--accent); }
+  /* the two presets */
+  #exPresets { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:0 0 14px; }
+  #exPresets .pbtn { border:1px solid var(--border); background:var(--card); color:var(--text);
+                     border-radius:6px; padding:7px 13px; cursor:pointer; font:inherit; font-size:12.5px; }
+  #exPresets .pbtn:hover { border-color:var(--accent); }
+  #exPresets .pbtn b { display:block; font-size:11px; color:var(--dim); font-weight:400; margin-top:2px; }
+  #exMsg { font-size:12px; }
+  #exMsg.ok { color:var(--green); }
+  #exMsg.bad { color:var(--red); }
 </style>
 </head>
 <body>
@@ -847,6 +890,7 @@
   <button class="ttab" id="tabReview">last trade</button>
   <button class="ttab" id="tabSlw">SL wide log</button>
   <span class="tsep"></span>
+  <button class="ttab" id="tabExits">exits</button>
   <button class="ttab" id="tabRules">rules</button>
   <button class="ttab" id="tabTheory">theory</button>
   <span style="flex:1"></span>
@@ -1034,6 +1078,16 @@
 
 <!-- RULES and THEORY used to be panel panes; same ids inside, so the CSS
      and the loaders did not move an inch. Only the wrapper is new. -->
+<div id="exitsView">
+  <button class="sec rvClose" id="exitsClose">✕ close (Esc)</button>
+  <div class="rvTop"><h2>Exits</h2>
+    <span class="sub">every way an open position can be closed, in the order it is checked — the switches are live</span>
+    <span id="exMsg"></span>
+    <button id="exitsRe" class="sec">reload</button></div>
+  <div id="exPresets"></div>
+  <div id="exitsBody"><div class="empty">reading the exits…</div></div>
+</div>
+
 <div id="rulesView">
   <button class="sec rvClose" id="rulesClose">✕ close (Esc)</button>
   <div class="rvTop"><h2>Rules</h2>
@@ -4286,7 +4340,8 @@ function anaHtml(a, failedOnly) {
 
 const TOP_TABS = { floor: 'tabFloor', auto: 'tabAuto', signals: 'tabSignals', scan: 'tabScan',
                    analysis: 'tabAna', failed: 'tabFail', pnl: 'tabPnl',
-                   review: 'tabReview', slw: 'tabSlw', rules: 'tabRules', theory: 'tabTheory' };
+                   review: 'tabReview', slw: 'tabSlw', exits: 'tabExits',
+                   rules: 'tabRules', theory: 'tabTheory' };
 function setTopTab(which) {
     for (const [k, id] of Object.entries(TOP_TABS))
         document.getElementById(id).classList.toggle('on', k == which);
@@ -4294,9 +4349,148 @@ function setTopTab(which) {
 
 // one reading view at a time: whatever is open goes before the next opens
 function hideViews() {
-    for (const id of ['analysis', 'review', 'pnlView', 'slwView', 'rulesView', 'theoryView', 'autoView', 'signalsView', 'scanView'])
+    for (const id of ['analysis', 'review', 'pnlView', 'slwView', 'exitsView', 'rulesView', 'theoryView', 'autoView', 'signalsView', 'scanView'])
         document.getElementById(id).classList.remove('open');
 }
+
+/* ------------------------------------------------------------------
+THE EXIT BOARD
+
+One screen for every way an open position can close. It exists because
+the exits were spread over two settings files and some plain code, and
+nothing showed them side by side: on 30/11/2026 a 26250CE breakout ran
++86% and was booked at +4%, because bookTarget was on and trail was off.
+
+Each row renders straight from /api/exits, so the page never holds its
+own copy of what is on or off. A switch POSTs the one key it owns and
+re-reads the whole board from the reply -- so a change that the server
+rejects or clamps shows the server's value, not the click.
+------------------------------------------------------------------ */
+function exMsg(text, cls) {
+  const el = document.getElementById('exMsg');
+  el.textContent = text || '';
+  el.className = cls || '';
+  if (text && cls == 'ok') setTimeout(() => { if (el.textContent == text) { el.textContent = ''; el.className = ''; } }, 2500);
+}
+
+// which POST owns each key, so one writer can serve both files
+async function exSave(where, body) {
+  const url = where == 'noTrade' ? '/api/noTrade' : '/api/guardSettings';
+  exMsg('saving…', '');
+  try {
+    const r = await fetch(url, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const j = await r.json();
+    if (!r.ok) { exMsg(j.error || 'refused', 'bad'); await loadExits(); return false; }
+    exMsg('saved — applies to the next tick', 'ok');
+    await loadExits();
+    return true;
+  } catch (e) {
+    exMsg(String(e.message || e), 'bad');
+    return false;
+  }
+}
+
+function exitRowHtml(x) {
+  const cls = [x.on ? '' : 'off', x.fixed ? 'fixed' : ''].filter(Boolean).join(' ');
+  // a fixed row still shows its state, but the switch cannot be clicked
+  const sw = x.fixed
+    ? `<span class="exSw locked ${x.on ? 'on' : ''}" title="no switch, by design"><i></i><b>${x.on ? 'ON' : 'OFF'}</b></span>`
+    : `<button class="exSw ${x.on ? 'on' : ''}" data-ex="${x.id}" data-where="${x.where || ''}" data-on="${x.on ? 1 : 0}"><i></i><b>${x.on ? 'ON' : 'OFF'}</b></button>`;
+  const nums = (x.num || []).map(n =>
+    `<label>${n.unit} <input type="number" step="any" min="0" max="${n.max}" value="${n.v}"
+       data-numk="${n.k}" data-where="${x.where || 'guardSettings'}"></label>`).join('');
+  return `<tr class="${cls}">
+    <td class="exNo">${x.order}</td>
+    <td><div class="exName">${x.name}</div>
+        <div class="exNote">${x.note || ''}</div>
+        ${nums ? `<div class="exNums">${nums}</div>` : ''}</td>
+    <td class="exSells">${x.sells}</td>
+    <td class="exWhen">${x.when}</td>
+    <td>${sw}</td></tr>`;
+}
+
+/*
+The two presets. They are the only place the recommended numbers live, and
+each is ONE POST so a half-applied profile cannot happen: turning bookTarget
+off without turning trail on would leave a winner with no exit at all.
+*/
+const EXIT_PRESETS = {
+  scalp: {
+    label: 'scalp', hint: 'book at +4%, cut fast',
+    guardSettings: { bookTarget: true, bookTargetPct: 4, trail: false, timeStop: true, timeStop1On: true, timeStop2Sec: 120, slMaxPct: 8 },
+  },
+  breakout: {
+    label: 'breakout', hint: 'let it run, trail the stop',
+    guardSettings: { bookTarget: false, trail: true, timeStop: true, timeStop1On: false, timeStop2Sec: 180, slMaxPct: 12 },
+  },
+};
+
+function exPresetsHtml() {
+  return Object.entries(EXIT_PRESETS).map(([k, p]) =>
+    `<button class="pbtn" data-preset="${k}">${p.label}<b>${p.hint}</b></button>`).join('')
+    + `<span class="sub" style="margin-left:4px">one click sets book target, trail, both time stops and the stop cap together</span>`;
+}
+
+let exitsLoaded = false;
+async function loadExits() {
+  const body = document.getElementById('exitsBody');
+  try {
+    const d = await (await fetch('/api/exits')).json();
+    if (d.error) { body.innerHTML = `<div class="empty">${d.error}</div>`; return; }
+    const s = d.settings;
+    // the one-line warning that caught us on 30/11: nothing books the win
+    const orphan = s.bookTarget !== true && s.trail !== true;
+    body.innerHTML =
+      (orphan ? `<div class="hd" style="color:var(--red); margin-bottom:12px">
+          Book target is OFF and trail is OFF — no exit takes a profit. A winner can only
+          leave through the stop, the time stop or your own hand.</div>` : '')
+      + `<table id="exBoard"><thead><tr>
+            <th></th><th>exit</th><th>sells</th><th>fires when</th><th>switch</th>
+         </tr></thead><tbody>`
+      + d.exits.map(exitRowHtml).join('')
+      + `</tbody></table>
+         <div class="sub" style="margin-top:12px">Rows 1–7 need this app alive. Row 8 is the
+         only one that survives the app dying. Rows 10–11 are yours, not the guard's.</div>`;
+
+    for (const b of body.querySelectorAll('button.exSw')) {
+      b.onclick = () => exSave(b.dataset.where || 'guardSettings',
+                              { [b.dataset.ex]: b.dataset.on != '1' });
+    }
+    // commit a number on blur or Enter, never on every keystroke
+    for (const i of body.querySelectorAll('.exNums input')) {
+      const send = () => {
+        const v = Number(i.value);
+        if (!isFinite(v) || v < 0) { exMsg(`${i.dataset.numk} must be a number ≥ 0`, 'bad'); return; }
+        exSave(i.dataset.where, { [i.dataset.numk]: v });
+      };
+      i.onchange = send;
+      i.onkeydown = e => { if (e.key == 'Enter') { e.preventDefault(); i.blur(); } };
+    }
+    exitsLoaded = true;
+  } catch (e) {
+    body.innerHTML = `<div class="empty">could not read the exits: ${e.message || e}</div>`;
+  }
+}
+
+function openExits() {
+  hideViews();
+  document.getElementById('exitsView').classList.add('open');
+  setTopTab('exits');
+  const pr = document.getElementById('exPresets');
+  if (!pr.innerHTML) {
+    pr.innerHTML = exPresetsHtml();
+    for (const b of pr.querySelectorAll('button[data-preset]')) {
+      b.onclick = () => {
+        const p = EXIT_PRESETS[b.dataset.preset];
+        exSave('guardSettings', p.guardSettings).then(ok => { if (ok) exMsg(`${p.label} profile applied`, 'ok'); });
+      };
+    }
+  }
+  loadExits();   // always fresh: another tab or a hand edit may have changed the files
+}
+function closeExits() { document.getElementById('exitsView').classList.remove('open'); setTopTab('floor'); }
 
 // rules and theory render into their old #rulesBody / #theoryBody, so the
 // pane-era loaders run untouched -- only the wrapper opening is new
@@ -4483,8 +4677,11 @@ document.getElementById('tabFail').onclick = () => openAna(true);
 document.getElementById('tabPnl').onclick = openPnl;
 document.getElementById('tabReview').onclick = () => openReview(null);
 document.getElementById('tabSlw').onclick = openSlw;
+document.getElementById('tabExits').onclick = openExits;
 document.getElementById('tabRules').onclick = openRules;
 document.getElementById('tabTheory').onclick = openTheory;
+document.getElementById('exitsClose').onclick = closeExits;
+document.getElementById('exitsRe').onclick = loadExits;
 document.getElementById('rulesClose').onclick = closeRules;
 document.getElementById('theoryClose').onclick = closeTheory;
 document.getElementById('autoClose').onclick = closeAuto;
@@ -4497,6 +4694,7 @@ document.addEventListener('keydown', e => {
   if (document.getElementById('analysis').classList.contains('open')) closeAna();
   if (document.getElementById('pnlView').classList.contains('open')) closePnl();
   if (document.getElementById('slwView').classList.contains('open')) closeSlw();
+  if (document.getElementById('exitsView').classList.contains('open')) closeExits();
   if (document.getElementById('rulesView').classList.contains('open')) closeRules();
   if (document.getElementById('theoryView').classList.contains('open')) closeTheory();
   if (document.getElementById('autoView').classList.contains('open')) closeAuto();
