@@ -881,7 +881,7 @@
   <!-- the chart filter: curtain an option chart whose price is not where
        the ticked tests want it. Display only — nothing here trades. -->
   <span class="indsel" id="cfBox">
-    <label title="Master switch. ON = each option chart is covered by a curtain unless it passes the ticked tests below (all of them, or any one, per the all/any picker). The spot chart is never filtered. Display only — the guard and every order path ignore this."><input type="checkbox" id="cfOn"> filter</label>
+    <label title="Master switch, ON by default. ON = each option chart is covered by a curtain unless it passes the ticked tests below (all of them, or any one, per the all/any picker). The spot chart is never filtered. A chart with an open position is never curtained. Display only — the guard and every order path ignore this."><input type="checkbox" id="cfOn" checked> filter</label>
     <label title="LTP above the day's open"><input type="checkbox" id="cfOpen" checked> &gt;open</label>
     <label title="LTP above the 20-bar moving average on that chart's timeframe"><input type="checkbox" id="cfMa20"> &gt;MA20</label>
     <label title="LTP above the 50-bar moving average"><input type="checkbox" id="cfMa50"> &gt;MA50</label>
@@ -1289,7 +1289,7 @@ flat = slPct below entry, nothing else.">stop:
 
   <h4>B1 / B100 / B50 / S50 / S100 (top of each option chart)</h4>
   <div>Emergency buttons. <b class="g">B1</b> = BUY exactly ONE LOT at a marketable limit (LTP+2%) — the test size, for checking the whole path (order, fill, guard, resting SELL) with the least money on the line. <b class="g">B100/B50</b> = BUY using 100%/50% of available margin at the same marketable limit. <b class="r">S100</b> = dump the whole position now (resting order modified to LTP−3%, never a second order). <b class="r">S50</b> = sell half: the resting SELL's quantity is cut to half and made marketable; the guard re-covers the remaining half within 15s. First click arms (SURE?), second click within 3s fires — regardless of existing orders.</div>
-  <div>B1 is sized by lot count, the others by percent of margin. All of them pass the same gates, the same risk cap and the same guard — B1 is smaller, not looser. The chop and run-up half/quarter cuts can never take it below one lot.</div>
+  <div>B1 is sized by lot count, the others by percent of margin. B1 is also the one button the tape cannot argue with: chop, wrong-way, steep, red candle, slow mover, dead tape, lunch, late, impulse and the vol/OI caution all stand aside for it, and it never greys out. The money rules do NOT stand aside — day loss cap, loss streak, trade cap, exit lockout, an unguarded open position, the open-position limit, already holding the symbol, and the premium and price floors still refuse it, and a wide stop or a 3-green run-up still asks its second click. So B1 always lets you test the path; it does not let you out of the rules that stop one bad afternoon becoming a bad month.</div>
 
   <h4>Candle patterns (last completed candle)</h4>
   <div><i>doji</i> = open≈close, indecision.<br>
@@ -2180,12 +2180,25 @@ function applyChartFilter() {
 for (const id of ['cfOn', 'cfOpen', 'cfMa20', 'cfMa50', 'cfVol', 'cfMode']) {
   document.getElementById(id).onchange = () => { saveCf(); applyChartFilter(); };
 }
-function saveCf() { try { localStorage.setItem('chartFilter', JSON.stringify(cfState())); } catch (e) {} }
+/*
+30/11/2026: the filter starts ON, with >open ticked — the default view is
+the filtered one, so a strike that is not even above its own day open is
+behind a curtain until it is.
+
+The key moved to chartFilter2 on purpose. The state is saved per browser, so
+leaving it on chartFilter would have meant every browser that had already
+stored `on: false` kept the old default for ever and the change would look
+like it did nothing. One fresh start, then it remembers as before — untick
+`filter` and it stays unticked.
+*/
+const CF_KEY = 'chartFilter2';
+function saveCf() { try { localStorage.setItem(CF_KEY, JSON.stringify(cfState())); } catch (e) {} }
 (function restoreCf() {
   try {
-    const s = JSON.parse(localStorage.getItem('chartFilter') || 'null');
+    localStorage.removeItem('chartFilter');   // the pre-default key, never read again
+    const s = JSON.parse(localStorage.getItem(CF_KEY) || 'null');
     if (!s) return;
-    document.getElementById('cfOn').checked = !!s.on;
+    document.getElementById('cfOn').checked = s.on !== false;
     document.getElementById('cfOpen').checked = s.open !== false;
     document.getElementById('cfMa20').checked = !!s.ma20;
     document.getElementById('cfMa50').checked = !!s.ma50;
@@ -3427,7 +3440,9 @@ function greyBuys() {
   for (const b of document.querySelectorAll('button.qb')) {
     const slot = Number(b.dataset.slot || 0);
     const rc = slot ? redCandleCheck(slot) : { ok: true };
-    const stop = off || !rc.ok;
+    // B1 is the one-lot test press: it waives the tape rules server-side,
+    // so greying it here would hide a button that in fact still works
+    const stop = b.dataset.lots ? false : (off || !rc.ok);
     b.classList.toggle('locked', stop);
     b.title = stop
       ? ('NO TRADE: ' + [why, rc.ok ? '' : rc.detail].filter(Boolean).join(' | '))
@@ -4659,7 +4674,9 @@ async function quickAction(btn, slot, side, pct, lots) {
     return;
   }
   disarmQuick();
-  if (side == 'buy' && blockedByGate(tag, slot)) return;
+  // the B1 test press skips the page's own pre-check: the server waives the
+  // tape rules for it, so refusing here would block an order it would take
+  if (side == 'buy' && !lots && blockedByGate(tag, slot)) return;
   /*
   One send function, re-called at most once per question. Two questions can
   come back 423: the wide-stop ticket and the vol/OI caution (19/11/2026).
@@ -4711,7 +4728,10 @@ function buildQuick(el, slot, tag) {
     b.textContent = lots ? 'B' + lots : (side == 'buy' ? 'B' : 'S') + pct;
     // greyBuys() rewrites title on every gate change, so keep the hint
     // somewhere it can put back
-    if (lots) b.dataset.hint = b.title = lots + ' lot only — live test size';
+    if (lots) {
+      b.dataset.lots = lots;
+      b.dataset.hint = b.title = lots + ' lot only — live test size, tape rules waived';
+    }
     b.onclick = () => quickAction(b, slot, side, pct, lots);
     el.appendChild(b);
   }

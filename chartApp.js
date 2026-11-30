@@ -3463,13 +3463,24 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
     The waiver, applied last so it can only ever turn a block OFF and is
     visible on the row that it changed.
     */
-    const waived = [].concat(waive || []).filter(k => !NEVER_WAIVED.includes(k));
+    /*
+    waive '*' = every tape-opinion rule, whatever it turns out to be. The B1
+    test button uses it: a one-lot test of the order path should not be
+    argued with by the tape. NEVER_WAIVED still filters the list, so '*'
+    can never reach the money rules -- it is a shorthand for "all the
+    waivable ones", not a master key.
+    */
+    const waived = waive === '*'
+        ? chk.filter(c => !NEVER_WAIVED.includes(c.code)).map(c => c.code)
+        : [].concat(waive || []).filter(k => !NEVER_WAIVED.includes(k));
     if (waived.length) {
         for (const c of chk) {
             if (!c.blocked || !waived.includes(c.code)) continue;
             c.blocked = false;
             c.waived = true;
-            c.detail = (c.detail || '') + ' — WAIVED: this setup is defined by the thing this rule vetoes';
+            c.detail = (c.detail || '') + (waive === '*'
+                ? ' — WAIVED: one-lot test press, tape rules stand aside'
+                : ' — WAIVED: this setup is defined by the thing this rule vetoes');
         }
     }
 
@@ -7119,13 +7130,21 @@ async function main() {
             if (side == 'buy') {
                 // confirmable: a hand click, so a wide stop may be confirmed twice
                 const gateOpts = { premium: ltp, tradingsymbol, confirmable: true, confirm: confirmSlwide };
+                /*
+                B1 is a test of the path, not an opinion about the tape, so
+                it waives every tape-opinion rule. The money rules
+                (NEVER_WAIVED) still refuse it, and slwide/runup still ask
+                their two-click question -- a one-lot test is not a reason
+                to stop counting the day's losses.
+                */
+                if (byLots) gateOpts.waive = '*';
                 if (entryBlocked(res, gateOpts)) return;
                 /*
                 Volume + OI agreement (19/11/2026). A caution, not a gate
                 rule: answered 423 ONCE with the numbers, and the page's
                 PROCEED ANYWAY resends the same order with confirmVolOi.
                 */
-                if (!confirmVolOi) {
+                if (!confirmVolOi && !byLots) {
                     const vo = volOiAgree(token);
                     if (vo.caution) {
                         console.log(`⚠️ QUICK ${sizeLabel} ${tradingsymbol}: CAUTION — ${vo.why}`);
@@ -7137,6 +7156,9 @@ async function main() {
                         });
                     }
                     console.log(`✅ QUICK ${sizeLabel} ${tradingsymbol}: ${vo.why}`);
+                } else if (byLots) {
+                    const vo = volOiAgree(token);
+                    console.log(`🧪 QUICK ${sizeLabel} ${tradingsymbol}: one-lot test — vol/OI not asked (${vo.why})`);
                 } else {
                     console.log(`⚠️ QUICK ${sizeLabel} ${tradingsymbol}: vol/OI caution CONFIRMED by hand — proceeding`);
                 }
