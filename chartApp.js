@@ -10,7 +10,8 @@ MODES:
 - chartApp.js --live --i-mean-it      real trading (both flags required)
 
 UI mode:
-- Pick NIFTY or SENSEX: spot chart with yesterday's high/low, INSIDE/OUTSIDE badge
+- Pick the index (NIFTY SENSEX BANKNIFTY FINNIFTY MIDCPNIFTY BANKEX): spot chart
+  with yesterday's high/low, INSIDE/OUTSIDE badge
 - CE and PE n strikes away from spot (nearest expiry) charted alongside
 - Position panel: qty, entry, P&L, single resting SELL order, place/modify targets
 - Built-in GUARD: on BUY fill places resting SELL, freezes 3-candle breach level,
@@ -32,7 +33,7 @@ OPTIONS:
   --arm                     autopilot on (default after --watch)
   --cash N                  paper trading balance (default 200000)
   --port N                  HTTP port (default 3456 live, 3457 mock)
-  --index NIFTY|SENSEX      which index to trade
+  --index KEY               which index to trade (see INDICES; default NIFTY)
   --offset N                strike offset (default from autoTrade.json)
   --lots N                  max lots per trade
   --max N                   max trades per day
@@ -164,10 +165,61 @@ function dataFile(name) {
 const PORT = Number(process.env.CHART_PORT) || 3456;
 const TICK = 0.05;
 
+/*
+The indices that can be loaded. NIFTY and SENSEX carry their spot token in the
+table because those two are proven; the rest are left null on purpose and the
+token is looked up from Kite's own instrument dump at boot (resolveSpotTokens).
+A guessed index token is a silent wrong chart -- the dump cannot be wrong.
+An index whose token does not resolve is dropped from the table, so the page
+never offers something that would load a blank spot chart.
+
+Only NIFTY and SENSEX have weekly expiries. The other four are monthly, which
+needs no code: the nearest expiry is read off the instrument dump either way.
+*/
 const INDICES = {
     NIFTY: { spotKey: "NSE:NIFTY 50", spotToken: 256265, optName: "NIFTY", optExchange: "NFO", strikeStep: 50 },
     SENSEX: { spotKey: "BSE:SENSEX", spotToken: 265, optName: "SENSEX", optExchange: "BFO", strikeStep: 100 },
+    BANKNIFTY: { spotKey: "NSE:NIFTY BANK", spotToken: null, optName: "BANKNIFTY", optExchange: "NFO", strikeStep: 100 },
+    FINNIFTY: { spotKey: "NSE:NIFTY FIN SERVICE", spotToken: null, optName: "FINNIFTY", optExchange: "NFO", strikeStep: 50 },
+    MIDCPNIFTY: { spotKey: "NSE:NIFTY MID SELECT", spotToken: null, optName: "MIDCPNIFTY", optExchange: "NFO", strikeStep: 25 },
+    BANKEX: { spotKey: "BSE:BANKEX", spotToken: null, optName: "BANKEX", optExchange: "BFO", strikeStep: 100 },
 };
+
+function indexKeys() { return Object.keys(INDICES); }
+
+/*
+Fill in the spot tokens from the instrument dump and throw out any index this
+account cannot actually trade. Two things have to be true to keep an index:
+the spot instrument is in the dump (so the spot chart and yesterday's range
+work), and the option chain for it is in the dump (so there is something to
+buy). Called once at boot with the full dump.
+*/
+function resolveSpotTokens(all) {
+    const chains = new Set();
+    for (const i of optionInstruments) chains.add(i.exchange + '|' + i.name);
+
+    const spots = new Map();
+    for (const i of all) {
+        // index spot rows sit in segment INDICES on NSE/BSE, not in NFO/BFO
+        if (i.segment == 'INDICES') spots.set(i.exchange + ':' + i.tradingsymbol, Number(i.instrument_token));
+    }
+
+    const kept = [], dropped = [];
+    for (const [key, idx] of Object.entries(INDICES)) {
+        const tok = idx.spotToken || spots.get(idx.spotKey);
+        const hasChain = chains.has(idx.optExchange + '|' + idx.optName);
+        if (!tok || !hasChain) {
+            dropped.push(`${key} (${!tok ? 'no spot ' + idx.spotKey : 'no ' + idx.optName + ' chain'})`);
+            delete INDICES[key];
+            continue;
+        }
+        idx.spotToken = Number(tok);
+        INDEX_SPOT_TOKENS.add(Number(tok));
+        kept.push(`${key}:${tok}`);
+    }
+    console.log(`📊 indices: ${kept.join(' ')}`);
+    if (dropped.length) console.log(`   not offered: ${dropped.join(', ')}`);
+}
 
 const RESTING_ORDER_STATUSES = ["TRIGGER PENDING", "OPEN"];
 
@@ -1127,7 +1179,8 @@ async function premiumStrikes(indexKey, spot, expiry, lo, hi) {
 
 /*
 Auto-strike: OTM strike = spot ± 0.6 × spot × IV × √(D/365), rounded to the
-index's strike step (50 NIFTY / 100 SENSEX). + for CE, − for PE.
+index's own strike step (50 NIFTY, 100 SENSEX, 25 MIDCPNIFTY, and so on).
++ for CE, − for PE.
 D = calendar days to nearest expiry counting today as 1; 0.5 on expiry
 afternoon (≥12:00 IST). IV from India VIX, fallback 0.13.
 */
@@ -1166,7 +1219,7 @@ async function loadIndex(index, offsetArg) {
     const isAuto = String(offsetArg || '') == 'auto';
     const offset = isAuto ? 0 : (parseInt(offsetArg || '0', 10) || 0);
     const idx = INDICES[indexKey];
-    if (!idx) throw new Error("index must be NIFTY or SENSEX");
+    if (!idx) throw new Error("index must be one of " + indexKeys().join(', '));
 
     const ltpData = await kite.getLTP([idx.spotKey]);
     const spot = ltpData[idx.spotKey].last_price;
@@ -1223,7 +1276,8 @@ async function loadIndex(index, offsetArg) {
 
     return {
         index: indexKey,
-        spot: { token: idx.spotToken, ltp: spot, yday, inside: yday ? (spot <= yday.high && spot >= yday.low) : null },
+        // spotKey rides along so the page can build the Kite link for any index
+        spot: { token: idx.spotToken, ltp: spot, yday, key: idx.spotKey, inside: yday ? (spot <= yday.high && spot >= yday.low) : null },
         auto,
         atm: opts.atm,          // the ATM at Load; the chart recomputes it live from spot
         step: idx.strikeStep,   // so the chart can count strikes away without hardcoding it
@@ -2056,7 +2110,8 @@ noTrade.json. The numbers broadcast every 30s so the chart can show chop
 BUILDING, instead of only refusing the click after the fact.
 --------------------------------------------------------------------- */
 
-const INDEX_SPOT_TOKENS = new Set(Object.values(INDICES).map(i => Number(i.spotToken)));
+// filtered, because an index waiting for resolveSpotTokens still has a null here
+const INDEX_SPOT_TOKENS = new Set(Object.values(INDICES).map(i => Number(i.spotToken)).filter(Boolean));
 const spotSeries = new Map();     // index spot token -> [{ min, px }]
 const SPOT_SERIES_MAX = 400;      // a full session of minutes, plus slack
 const spotSeeded = new Set();
@@ -6576,6 +6631,7 @@ async function main() {
         }
     }
     console.log(`Loaded ${optionInstruments.length} option instruments`);
+    resolveSpotTokens(all);
 
     loadTriggers();
 
@@ -6732,9 +6788,20 @@ async function main() {
             res.json(out);
         } catch (e) {
             console.log(e, "❌ /api/setup");
-            res.status(/must be NIFTY|could not resolve/.test(String(e.message)) ? 400 : 500)
+            res.status(/index must be|could not resolve/.test(String(e.message)) ? 400 : 500)
                 .json({ error: String(e.message || e) });
         }
+    });
+
+    /*
+    What the index picker is allowed to show. Served from INDICES after
+    resolveSpotTokens has pruned it, so an index this account cannot trade
+    never reaches the dropdown.
+    */
+    app.get('/api/indices', (req, res) => {
+        res.json(Object.entries(INDICES).map(([key, i]) => ({
+            key, step: i.strikeStep, exchange: i.optExchange, spotKey: i.spotKey,
+        })));
     });
 
     /*
@@ -6890,7 +6957,7 @@ async function main() {
         try {
             const indexKey = String(req.query.index || 'NIFTY').toUpperCase();
             const idx = INDICES[indexKey];
-            if (!idx) return res.status(400).json({ error: 'index must be NIFTY or SENSEX' });
+            if (!idx) return res.status(400).json({ error: 'index must be one of ' + indexKeys().join(', ') });
             const ltpData = await kite.getLTP([idx.spotKey]);
             const spot = ltpData[idx.spotKey].last_price;
             const atm = Math.round(spot / idx.strikeStep) * idx.strikeStep;
