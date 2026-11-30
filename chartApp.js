@@ -7086,14 +7086,27 @@ async function main() {
     stacked). S50 = shrink THE resting SELL to half the position and make
     it marketable — the fill leaves the remainder briefly naked until
     the guard's safety net re-places its target (within 15s).
+
+    B1 = BUY exactly ONE LOT, for a live test of the whole path (order →
+    fill → guard → resting SELL) at the smallest size the exchange allows.
+    It is sized by `lots`, NOT by `pct`, on purpose: a percent and a lot
+    count are different units and a sentinel pct (1 meaning "one lot")
+    would be read as 1% of margin by the next person. Everything else is
+    the same order as B50/B100 — same gates, same risk cap, same guard.
     */
     app.post('/api/quick', async (req, res) => {
         try {
-            const { tradingsymbol, exchange, token, side, pct, firstOrder, confirmSlwide, confirmVolOi } = req.body;
+            const { tradingsymbol, exchange, token, side, pct, lots, firstOrder, confirmSlwide, confirmVolOi } = req.body;
             const p = Number(pct);
-            if (!tradingsymbol || !exchange || !token || !['buy', 'sell'].includes(side) || ![50, 100].includes(p)) {
-                return res.status(400).json({ error: "tradingsymbol, exchange, token, side buy|sell, pct 50|100 required" });
+            // lot-sized buys only: there is no "sell N lots" button to serve
+            const nLots = parseInt(lots, 10);
+            const byLots = side == 'buy' && nLots > 0;
+            if (!tradingsymbol || !exchange || !token || !['buy', 'sell'].includes(side)
+                || (!byLots && ![50, 100].includes(p))) {
+                return res.status(400).json({ error: "tradingsymbol, exchange, token, side buy|sell, and pct 50|100 or lots>=1 (buy only) required" });
             }
+            // what the logs and the 423 tickets call this press
+            const sizeLabel = byLots ? `B${nLots}LOT` : `${side == 'buy' ? 'B' : 'S'}${p}`;
             const lot = lotSizeByToken.get(Number(token)) || 1;
             let ltp = lastLtpByToken.get(Number(token));
             if (!ltp) {
@@ -7115,7 +7128,7 @@ async function main() {
                 if (!confirmVolOi) {
                     const vo = volOiAgree(token);
                     if (vo.caution) {
-                        console.log(`⚠️ QUICK B${p} ${tradingsymbol}: CAUTION — ${vo.why}`);
+                        console.log(`⚠️ QUICK ${sizeLabel} ${tradingsymbol}: CAUTION — ${vo.why}`);
                         return res.status(423).json({
                             error: `⚠️ CAUTION on ${tradingsymbol}: volume/OI not confirming`,
                             blockers: [{ code: 'voloi', label: 'Volume + OI not confirming the move', detail: vo.why }],
@@ -7123,16 +7136,24 @@ async function main() {
                             autoRun: autoRunState(),
                         });
                     }
-                    console.log(`✅ QUICK B${p} ${tradingsymbol}: ${vo.why}`);
+                    console.log(`✅ QUICK ${sizeLabel} ${tradingsymbol}: ${vo.why}`);
                 } else {
-                    console.log(`⚠️ QUICK B${p} ${tradingsymbol}: vol/OI caution CONFIRMED by hand — proceeding`);
+                    console.log(`⚠️ QUICK ${sizeLabel} ${tradingsymbol}: vol/OI caution CONFIRMED by hand — proceeding`);
                 }
                 const m = await kite.getMargins();
                 const cash = (m.equity && m.equity.available && m.equity.available.live_balance != null)
                     ? m.equity.available.live_balance : (m.equity ? m.equity.net : 0);
                 const price = roundToTick(ltp * 1.02);
-                let qty = Math.floor((cash * p / 100) / price / lot) * lot;
-                if (qty < lot) return res.status(400).json({ error: `margin too low for 1 lot (cash ${Math.round(cash)}, lot ~${Math.round(price * lot)})` });
+                let qty;
+                if (byLots) {
+                    // an exact lot count: no margin maths, just check it fits
+                    qty = nLots * lot;
+                    const need = price * qty;
+                    if (need > cash) return res.status(400).json({ error: `margin too low for ${nLots} lot (need ~${Math.round(need)}, cash ${Math.round(cash)})` });
+                } else {
+                    qty = Math.floor((cash * p / 100) / price / lot) * lot;
+                    if (qty < lot) return res.status(400).json({ error: `margin too low for 1 lot (cash ${Math.round(cash)}, lot ~${Math.round(price * lot)})` });
+                }
                 /*
                 The margin buttons say how much you CAN buy; the risk cap says
                 how much you may LOSE. The smaller of the two wins.
@@ -7166,9 +7187,9 @@ async function main() {
                     order_type: "LIMIT", price, product: "NRML", validity: "DAY", tag: "QUICKB"
                 }, lot);
                 const risk = await riskPreview({ price, quantity: qty, firstOrder: effFirst, token });
-                console.log(`⚡ QUICK B${p}: BUY ${qty} ${tradingsymbol} @ ${price} → ${ids.join(',')}`
+                console.log(`⚡ QUICK ${sizeLabel}: BUY ${qty} ${tradingsymbol} @ ${price} → ${ids.join(',')}`
                     + (risk.risk != null ? ` — risk ₹${risk.risk} (stop ${risk.stop})` : ` — NO stop: ₹${risk.premium} premium at risk`));
-                return res.json({ side, pct: p, qty, price, order_ids: ids, risk });
+                return res.json({ side, pct: byLots ? null : p, lots: byLots ? nLots : null, label: sizeLabel, qty, price, order_ids: ids, risk });
             }
 
             if (p == 100) {

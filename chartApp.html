@@ -1287,8 +1287,9 @@ flat = slPct below entry, nothing else.">stop:
   <b>positions stale — …retrying</b>, /api/position is failing (Kite aborted the call or rate-limited the reload
   burst): the rows stay put, they are just not live, and it retries every 1.2s until it gets through.</div>
 
-  <h4>B100 / B50 / S50 / S100 (top of each option chart)</h4>
-  <div>Emergency buttons. <b class="g">B100/B50</b> = BUY using 100%/50% of available margin at a marketable limit (LTP+2%). <b class="r">S100</b> = dump the whole position now (resting order modified to LTP−3%, never a second order). <b class="r">S50</b> = sell half: the resting SELL's quantity is cut to half and made marketable; the guard re-covers the remaining half within 15s. First click arms (SURE?), second click within 3s fires — regardless of existing orders.</div>
+  <h4>B1 / B100 / B50 / S50 / S100 (top of each option chart)</h4>
+  <div>Emergency buttons. <b class="g">B1</b> = BUY exactly ONE LOT at a marketable limit (LTP+2%) — the test size, for checking the whole path (order, fill, guard, resting SELL) with the least money on the line. <b class="g">B100/B50</b> = BUY using 100%/50% of available margin at the same marketable limit. <b class="r">S100</b> = dump the whole position now (resting order modified to LTP−3%, never a second order). <b class="r">S50</b> = sell half: the resting SELL's quantity is cut to half and made marketable; the guard re-covers the remaining half within 15s. First click arms (SURE?), second click within 3s fires — regardless of existing orders.</div>
+  <div>B1 is sized by lot count, the others by percent of margin. All of them pass the same gates, the same risk cap and the same guard — B1 is smaller, not looser. The chop and run-up half/quarter cuts can never take it below one lot.</div>
 
   <h4>Candle patterns (last completed candle)</h4>
   <div><i>doji</i> = open≈close, indecision.<br>
@@ -3430,7 +3431,7 @@ function greyBuys() {
     b.classList.toggle('locked', stop);
     b.title = stop
       ? ('NO TRADE: ' + [why, rc.ok ? '' : rc.detail].filter(Boolean).join(' | '))
-      : '';
+      : (b.dataset.hint || '');
   }
 }
 
@@ -4595,21 +4596,21 @@ function armLabel(btn, txt) {
 }
 
 let quickRiskSeq = 0;
-async function quickRisk(o, px, qty, pct) {
+async function quickRisk(o, px, qty, label) {
   if (!(px > 0) || !(qty > 0) || !o || !o.token) return;
   const my = ++quickRiskSeq;
   try {
     const r = await (await fetch(BASE + `/api/risk?price=${px}&quantity=${qty}&token=${o.token}`)).json();
     if (my != quickRiskSeq || !quickArmed || r.error) return;   // disarmed, or superseded
     // the big box carries the number; #msg just says what is armed
-    paintRiskFromServer(r, { price: px, qty, label: `B${pct} ${o.tradingsymbol} @ ~${px.toFixed(2)} ×${qty}` });
+    paintRiskFromServer(r, { price: px, qty, label: `${label} ${o.tradingsymbol} @ ~${px.toFixed(2)} ×${qty}` });
     const net = r.riskNet != null ? Math.abs(r.riskNet) : r.risk;
     const line = r.firstOrder != 'sl' ? `NO stop rests — ${inr(r.premium)} at risk`
       : (net != null ? `max loss ${inr(net)} (stop ${(+r.stop).toFixed(2)}, −${r.riskPct}%)`
         : `max loss UNKNOWN — ${r.note || 'no level yet'}`);
     armLabel(quickArmed.btn, r.firstOrder != 'sl' ? `SURE? −${inr(r.premium)} ALL`
       : (net != null ? `SURE? −${inr(net)}` : 'SURE? LOSS ?'));
-    msg(`B${pct} ${o.tradingsymbol} @ ~${px.toFixed(2)} ×${qty} — ${line} — click again to send`);
+    msg(`${label} ${o.tradingsymbol} @ ~${px.toFixed(2)} ×${qty} — ${line} — click again to send`);
   } catch (e) { /* the pending line stays on screen */ }
 }
 
@@ -4622,9 +4623,15 @@ function disarmQuick() {
   // sit there looking like it still applies to the next one
   clearRisk();
 }
-async function quickAction(btn, slot, side, pct) {
+/*
+`lots` is the B1 path: an exact lot count instead of a % of margin. Passing
+it keeps the two units apart on the page the same way the server does, so
+the armed line, the risk box and the order all agree on one quantity.
+*/
+async function quickAction(btn, slot, side, pct, lots) {
   const o = cfg && (slot == 1 ? cfg.ce : cfg.pe);
   if (!o) { msg('❌ load charts first'); return; }
+  const tag = lots ? `B${lots}LOT` : (side == 'buy' ? 'B' : 'S') + pct;
   if (!(quickArmed && quickArmed.btn === btn)) {
     disarmQuick();
     quickArmed = { btn, label: btn.textContent };
@@ -4632,27 +4639,27 @@ async function quickAction(btn, slot, side, pct) {
     btn.textContent = 'SURE?';
     if (side == 'buy') {
       const px = lastLtp[slot];
-      const q = resolveQty(o, px);
-      msg(`B${pct} ${o.tradingsymbol} @ ~${px ? px.toFixed(2) : '?'} ×${q}${riskText(px, q, null)} — click again to send`);
+      const q = lots ? lots * o.lot_size : resolveQty(o, px);
+      msg(`${tag} ${o.tradingsymbol} @ ~${px ? px.toFixed(2) : '?'} ×${q}${riskText(px, q, null)} — click again to send`);
       // the band first so the box is never empty while the fetch runs,
       // then quickRisk overwrites it with the server's exact stop
       const band = (px > 0 && q > 0) ? riskOf(px, q, null) : null;
       if (band) paintRisk({
           loss: band.sl ? (band.risk != null ? band.risk : null) : band.premium,
           kind: band.sl ? 'armed' : 'nostop',
-          detail: band.sl ? `B${pct} ${o.tradingsymbol} ×${q} — asking the server for the exact stop…`
-                          : `B${pct} ${o.tradingsymbol} ×${q} — target first, no stop will rest`
+          detail: band.sl ? `${tag} ${o.tradingsymbol} ×${q} — asking the server for the exact stop…`
+                          : `${tag} ${o.tradingsymbol} ×${q} — target first, no stop will rest`
       });
       armLabel(btn, !band ? 'SURE? …'
         : (band.sl ? (band.risk != null ? `SURE? ~−${inr(band.risk)}` : 'SURE? …')
                    : `SURE? −${inr(band.premium)} ALL`));
-      quickRisk(o, px, q, pct);     // replaces the line with the real rupee loss
+      quickRisk(o, px, q, tag);     // replaces the line with the real rupee loss
     }
     quickTimer = setTimeout(disarmQuick, 3000);
     return;
   }
   disarmQuick();
-  if (side == 'buy' && blockedByGate(`B${pct}`, slot)) return;
+  if (side == 'buy' && blockedByGate(tag, slot)) return;
   /*
   One send function, re-called at most once per question. Two questions can
   come back 423: the wide-stop ticket and the vol/OI caution (19/11/2026).
@@ -4662,13 +4669,14 @@ async function quickAction(btn, slot, side, pct) {
   */
   let okWide = null, okVolOi = false;
   const send = async () => {
-    msg(`⚡ ${side.toUpperCase()} ${pct}% ${o.tradingsymbol} …`
+    msg(`⚡ ${side.toUpperCase()} ${lots ? lots + ' lot' : pct + '%'} ${o.tradingsymbol} …`
       + (okWide ? ' (wide stop, confirmed)' : '')
       + (okVolOi ? ' (vol/OI caution, proceeding)' : ''));
     try {
       const r = await fetch(BASE+'/api/quick', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tradingsymbol: o.tradingsymbol, exchange: o.exchange, token: o.token, side, pct,
+        body: JSON.stringify({ tradingsymbol: o.tradingsymbol, exchange: o.exchange, token: o.token, side,
+          ...(lots ? { lots } : { pct }),
           confirmSlwide: okWide, confirmVolOi: okVolOi })
       });
       const j = await r.json();
@@ -4677,10 +4685,10 @@ async function quickAction(btn, slot, side, pct) {
         else { if (okWide) return; okWide = ans; }
         return send();
       };
-      if (handled423(r, j, `B${pct}`, retry)) return;
+      if (handled423(r, j, tag, retry)) return;
       if (!r.ok) { msg('❌ ' + (j.error || ('HTTP ' + r.status))); return; }
       const rk = j.risk;
-      msg(`✅ ${side == 'buy' ? 'B' : 'S'}${pct}: ${side.toUpperCase()} ${j.qty} ${o.tradingsymbol} @ ${j.price}`
+      msg(`✅ ${tag}: ${side.toUpperCase()} ${j.qty} ${o.tradingsymbol} @ ${j.price}`
         + (rk ? (rk.risk != null
             ? ` — risk ₹${rk.risk.toLocaleString('en-IN')} (stop ${rk.stop})`
             : ` — NO stop resting, ₹${rk.premium.toLocaleString('en-IN')} at risk`) : ''));
@@ -4689,14 +4697,22 @@ async function quickAction(btn, slot, side, pct) {
   };
   await send();
 }
+/*
+B1 sits first, before B100/B50: it is the smallest press on the row and the
+one to reach for when testing the live path, so it should not be next to the
+sells where a slip costs a position. Its size is a lot count, not a percent.
+*/
 function buildQuick(el, slot, tag) {
   if (tag) { const t = document.createElement('i'); t.textContent = tag; el.appendChild(t); }
-  for (const [side, pct] of [['buy', 100], ['buy', 50], ['sell', 50], ['sell', 100]]) {
+  for (const [side, pct, lots] of [['buy', null, 1], ['buy', 100], ['buy', 50], ['sell', 50], ['sell', 100]]) {
     const b = document.createElement('button');
     b.className = side == 'buy' ? 'qb' : 'qs';
     b.dataset.slot = slot;   // greyBuys() needs to know whose candle to read
-    b.textContent = (side == 'buy' ? 'B' : 'S') + pct;
-    b.onclick = () => quickAction(b, slot, side, pct);
+    b.textContent = lots ? 'B' + lots : (side == 'buy' ? 'B' : 'S') + pct;
+    // greyBuys() rewrites title on every gate change, so keep the hint
+    // somewhere it can put back
+    if (lots) b.dataset.hint = b.title = lots + ' lot only — live test size';
+    b.onclick = () => quickAction(b, slot, side, pct, lots);
     el.appendChild(b);
   }
 }
