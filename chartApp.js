@@ -438,6 +438,7 @@ setInterval(() => {
     } catch (e) { console.log('⚠️ tick log write failed —', e.message || e); }
 }, 5000);
 
+const IST_OFFSET_SEC = 19800;         // IST is UTC +5:30
 const SEC_BUCKET = 5, SEC_CAP = 5400; // 5400 × 5s = 7.5h
 const secCandles = new Map();  // token -> [{time,open,high,low,close,volume,oi}]
 const secVolBase = new Map();  // token -> day volume attributed to closed buckets
@@ -501,21 +502,55 @@ exists so the ADVISORY stops -- setup alerts, /api/levels, the risk preview
 support the order will never use. The forming minute is excluded: a retest
 of a low the live bar itself just printed is not a breach.
 */
-function breachFromSec(tok, count) {
+/*
+Bars of any timeframe are anchored to 09:15 IST, the way the exchange (and
+Kite's historical data) counts them -- not to the epoch, or a 3-minute bar
+here would not be the same bar the frozen level came from.
+*/
+function sessionAnchor(t) {
+    const istMidnight = Math.floor((t + IST_OFFSET_SEC) / 86400) * 86400 - IST_OFFSET_SEC;
+    return istMidnight + 9 * 3600 + 15 * 60;
+}
+
+function breachFromSec(tok, count, tfMin = 1) {
     const arr = secCandles.get(Number(tok));
     if (!arr || !arr.length) return null;
-    const cur = Math.floor(Date.now() / 1000 / 60) * 60;
-    const lowByMin = new Map();
+    const size = tfMin * 60;
+    const nowSec = Math.floor(Date.now() / 1000);
+    const anchor = sessionAnchor(nowSec);
+    const barOf = t => anchor + Math.floor((t - anchor) / size) * size;
+    const cur = barOf(nowSec);
+    const lowByBar = new Map();
     for (const c of arr) {
-        const m = Math.floor(c.time / 60) * 60;
+        const m = barOf(c.time);
         if (m >= cur) continue;                       // the forming bar is not completed
-        const prev = lowByMin.get(m);
-        if (prev == null || c.low < prev) lowByMin.set(m, c.low);
+        const prev = lowByBar.get(m);
+        if (prev == null || c.low < prev) lowByBar.set(m, c.low);
     }
-    if (!lowByMin.size) return null;
-    const mins = [...lowByMin.keys()].sort((a, b) => a - b).slice(-count);
-    const low = Math.min(...mins.map(m => lowByMin.get(m)));
+    if (!lowByBar.size) return null;
+    const bars = [...lowByBar.keys()].sort((a, b) => a - b).slice(-count);
+    /*
+    A wide bar we only caught the tail of would read a low that never
+    happened, so it does not count. The 1-minute case keeps the old
+    behaviour: a part-minute low is close enough, and returning nothing
+    there would leave the preview with no level at all for three minutes
+    after a fresh subscribe.
+    */
+    if (tfMin > 1 && arr[0].time > bars[0]) return null;
+    const low = Math.min(...bars.map(m => lowByBar.get(m)));
     return Number.isFinite(low) ? low : null;
+}
+
+/*
+The ADVISORY breach level off our own buckets, on whatever basis the setting
+says, so a preview quotes the number the SL will really rest at. Falls back
+to the 1-minute level when the wider bar is not fully in our data yet --
+same fallback computeBreachLevel() makes at entry.
+*/
+function breachNow(tok) {
+    const b = slBasisOf(readGuardSettings());
+    const wide = breachFromSec(tok, b.count, b.min);
+    return wide != null ? wide : breachFromSec(tok, CANDLE_COUNT, 1);
 }
 
 /*
@@ -1338,6 +1373,24 @@ buy (duplicate SELL -> margin rejection). `pm2 delete simpleGuard`.
 
 const GUARD_REFRESH_MS = 15000;    // positions/orders/level refresh
 const CANDLE_COUNT = 3;            // completed candles forming the breach level
+
+/*
+WHICH CANDLE THE STOP HIDES UNDER -- a setting, not a constant any more
+(user, 01/12/2026: "SL has to be a setting of below hourly candle or 3
+minute candle below").
+
+Only the SOURCE of the breach level changes. Everything after it is the
+same: the stop is one tick under the level, the max-width cap still applies,
+and the line the per-tick watcher uses is that same number, so a position
+still carries exactly ONE stop.
+*/
+const SL_BASIS = {
+    '1m3': { tf: 'minute',   min: 1,  count: CANDLE_COUNT, label: `${CANDLE_COUNT}-candle low` },
+    '3m':  { tf: '3minute',  min: 3,  count: 1, label: '3-minute candle low' },
+    '1h':  { tf: '60minute', min: 60, count: 1, label: 'hourly candle low' },
+};
+function slBasisOf(s) { return SL_BASIS[(s || {}).slBasis] || SL_BASIS['1m3']; }
+function breachLabel(s) { return slBasisOf(s || readGuardSettings()).label; }
 const TARGET_ORDER_TAG = 'TGT50PCT';
 const OPTION_EXCHANGES = ['NFO', 'BFO'];
 const FIRST_ORDER_TTL_MIN = 15;
@@ -1410,6 +1463,20 @@ const GUARD_DEFAULTS = {
 
     */
     slMode: 'breach',
+    /*
+    WHICH CANDLE THE BREACH LEVEL COMES FROM -- see SL_BASIS above.
+
+      '1m3'  min low of the last 3 completed 1-minute candles (the old
+             behaviour, and still the default)
+      '3m'   the low of the last completed 3-minute candle
+      '1h'   the low of the last completed hourly candle
+
+    A wide candle has no completed bar in the first minutes of the session.
+    Yesterday's bar is not a stop for an option whose premium has moved
+    overnight, so in that window the level falls back to the 1-minute one
+    and says so in the log.
+    */
+    slBasis: '1m3',
     /*
     MAXIMUM STOP WIDTH -- back on the user's instruction of 06/11/2026.
 
@@ -1551,6 +1618,7 @@ function readGuardSettings() {
         if (!(s.levelGapPct >= 0 && s.levelGapPct <= 50)) s.levelGapPct = def.levelGapPct;
         if (!(s.levelMaxPct > 0 && s.levelMaxPct <= 300)) s.levelMaxPct = def.levelMaxPct;
         if (!['level', 'pct', 'breach'].includes(s.slMode)) s.slMode = def.slMode;
+        if (!SL_BASIS[s.slBasis]) s.slBasis = def.slBasis;
         // 0 = cap off. Anything tighter than the slPct floor is not a cap, so drop it
         if (!(s.slMaxPct === 0 || (s.slMaxPct > s.slPct && s.slMaxPct <= 100))) s.slMaxPct = def.slMaxPct;
         if (!['app', 'exchange'].includes(s.partialMode)) s.partialMode = def.partialMode;
@@ -3411,7 +3479,7 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
                 `${dayjs.unix(sb.bar.time).format('HH:mm')} bar: ${sb.bar.open} → ${sb.bar.close} = ${sb.move}% ${sb.dir}, `
                 + `median body ${sb.median}% over ${sb.n} bars = ${sb.mult}x`
                 + (sb.steep
-                    ? ` — buying after a ${sb.move}% bar means paying its last tick, and the ${CANDLE_COUNT}-candle low is now a long way under you`
+                    ? ` — buying after a ${sb.move}% bar means paying its last tick, and the ${breachLabel()} is now a long way under you`
                     : ' — normal breath for this strike'),
                 !fastMoving); // soft check when speed > 1.2x
         }
@@ -3589,7 +3657,7 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
     if (premium > 0 && s.maxStopPct > 0) {
         const gset = readGuardSettings();
         const frozen = stTok
-            ? (breachLevelByToken.get(Number(stTok)) ?? breachFromSec(stTok, CANDLE_COUNT))
+            ? (breachLevelByToken.get(Number(stTok)) ?? breachNow(stTok))
             : null;
         const ps = plannedStop(premium, null, gset, frozen);
         // the level the candles actually gave, before slMaxPct touched it
@@ -3607,7 +3675,7 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
             add('slwide', `Stop within ${s.maxStopPct}% of entry`,
                 away > s.maxStopPct,
                 `stop ${raw} is ${away}% under ₹${premium}`
-                    + (ps.capped ? ` (the raw ${CANDLE_COUNT}-candle level; slMaxPct would have shown ${ps.stop})` : '')
+                    + (ps.capped ? ` (the raw ${breachLabel(gset)}; slMaxPct would have shown ${ps.stop})` : '')
                     + ` — limit ${s.maxStopPct}%`
                     + (away > s.maxStopPct
                         ? '. The entry is too far from its own invalidation level: refused, not resized'
@@ -4468,7 +4536,7 @@ async function placeFirstOrderInner({ instrument_token, tradingsymbol, exchange,
         breachSymbolByToken.set(t, tradingsymbol);
         saveBreachOverride(t, planned.line);   // else applyBreachOverrides() puts the raw low back
         writeGuardState();
-        console.log(`📏 ${tradingsymbol}: ${CANDLE_COUNT}-candle low ${planned.rawLevel} is too far`
+        console.log(`📏 ${tradingsymbol}: ${breachLabel(s)} ${planned.rawLevel} is too far`
             + ` (stop would be ${planned.rawStop}) — breach line capped to ${planned.line}, stop ${planned.stop}`);
     }
 
@@ -4553,7 +4621,7 @@ async function placeFirstOrderInner({ instrument_token, tradingsymbol, exchange,
             sayRisk() reports the whole premium, not a stop distance.
             */
             const ids = res ? await send('scalp', quantity, res.price) : await send('target', quantity);
-            console.log(`⚡ ${tradingsymbol}: TARGET FIRST (per-entry) — ${res ? `whole lot at the resistance ${res.price}` : `+${s.targetPct}% LIMIT, no resistance found`}; the ${CANDLE_COUNT}-candle line is the only stop until the next guard refresh`);
+            console.log(`⚡ ${tradingsymbol}: TARGET FIRST (per-entry) — ${res ? `whole lot at the resistance ${res.price}` : `+${s.targetPct}% LIMIT, no resistance found`}; the ${breachLabel(s)} line is the only stop until the next guard refresh`);
             sayRisk(null, res ? 'scalp' : 'target');
             armTrail(instrument_token, tradingsymbol, { entry: buyPrice, levels, partial: null, support: sup, trail: s.trail, slIds: [] });
             markProtected(instrument_token);
@@ -4704,7 +4772,7 @@ async function riskPreview({ price, quantity, firstOrder, token }) {
         known = false;
     }
     const breach = Number(token) > 0
-        ? (breachLevelByToken.get(Number(token)) != null ? breachLevelByToken.get(Number(token)) : breachFromSec(token, CANDLE_COUNT))
+        ? (breachLevelByToken.get(Number(token)) != null ? breachLevelByToken.get(Number(token)) : breachNow(token))
         : null;
     if (s.slMode == 'breach' && !(breach > 0)) known = false;
     const { stop, why } = plannedStop(price, levels, s, breach);
@@ -4748,7 +4816,7 @@ async function riskPreview({ price, quantity, firstOrder, token }) {
         // cached page that still reads these fields renders nothing, not a lie.
         worstStop: null, worstRisk: null, worstPct: null,
         note: known ? why : (s.slMode == 'breach'
-            ? `no ${CANDLE_COUNT} completed 1m candles on this token yet — the stop would fall back to a flat ${s.slPct}%`
+            ? `no completed ${breachLabel(s)} on this token yet — the stop would fall back to a flat ${s.slPct}%`
             : `no support located yet — the stop lands a tick under the immediate support, floor ${s.slPct}%`)
     };
 }
@@ -5140,7 +5208,7 @@ async function checkSetups(token, ltp) {
         if (fired != null && min - fired < cfg.cooldownMin) continue;
         setupLastFire.set(key, min);
 
-        const ps = plannedStop(ltp, lv, gset, breachFromSec(token, CANDLE_COUNT));
+        const ps = plannedStop(ltp, lv, gset, breachNow(token));
         const res = pickResistance(lv, ltp, gset, null);
         const target = res ? res.price : null;
         const rr = (target && ps.stop < ltp) ? +((target - ltp) / (ltp - ps.stop)).toFixed(2) : null;
@@ -5345,7 +5413,7 @@ async function checkOiSignal(token, ltp, oi) {
     try {
         const s = readGuardSettings();
         const lv = await computeLevels(token);
-        const ps = plannedStop(ltp, lv, s, breachFromSec(token, CANDLE_COUNT));
+        const ps = plannedStop(ltp, lv, s, breachNow(token));
         stop = ps.stop; why = ps.why;
         const res = pickResistance(lv, ltp, s, null);
         target = res ? res.price : null;
@@ -5529,16 +5597,16 @@ function plannedStop(entry, levels, s, breach) {
     */
     if (s.slMode == 'breach' && breach > 0) {
         const raw = roundDownToTick(breach - TICK);
-        if (raw <= 0) return { stop: tight, why: `${CANDLE_COUNT}-candle low ${breach} is one tick off zero — flat ${s.slPct}%` };
+        if (raw <= 0) return { stop: tight, why: `${breachLabel(s)} ${breach} is one tick off zero — flat ${s.slPct}%` };
         const pct = ((entry - raw) / entry * 100).toFixed(1);
         if (cap && raw < cap.stop) {
             return { stop: cap.stop, line: cap.line, capped: true, rawStop: raw, rawLevel: breach,
-                why: `${CANDLE_COUNT}-candle low ${breach} is ${pct}% under entry — capped at ${cap.pct}%,`
+                why: `${breachLabel(s)} ${breach} is ${pct}% under entry — capped at ${cap.pct}%,`
                     + ` stop ${cap.stop} (one tick under ${cap.line})` };
         }
-        return { stop: raw, why: `one tick under the ${CANDLE_COUNT}-candle low ${breach} (${pct}% under entry)` };
+        return { stop: raw, why: `one tick under the ${breachLabel(s)} ${breach} (${pct}% under entry)` };
     }
-    if (s.slMode == 'breach') return { stop: tight, why: `no ${CANDLE_COUNT}-candle low yet — flat ${s.slPct}%` };
+    if (s.slMode == 'breach') return { stop: tight, why: `no ${breachLabel(s)} yet — flat ${s.slPct}%` };
     if (s.slMode != 'level') return { stop: tight, why: `flat ${s.slPct}% under entry` };
     const sup = pickSupport(levels, entry);
     if (!sup) return { stop: tight, why: `no support found below entry — flat ${s.slPct}%` };
@@ -5611,7 +5679,7 @@ function riskCappedQty({ price, lot, token, qty, cash }) {
     if (!(pct > 0)) return { qty, capped: false, why: 'risk sizing off (riskPctOfCapital 0)' };
     if (!(cash > 0)) return { qty, capped: false, why: 'no cash balance to size against' };
     const g = readGuardSettings();
-    const frozen = token ? (breachLevelByToken.get(Number(token)) ?? breachFromSec(token, CANDLE_COUNT)) : null;
+    const frozen = token ? (breachLevelByToken.get(Number(token)) ?? breachNow(token)) : null;
     const { stop } = plannedStop(price, null, g, frozen);
     if (!(stop > 0) || !(stop < price)) return { qty, capped: false, why: 'no usable stop to size against' };
     const per = price - stop;
@@ -6212,28 +6280,47 @@ async function liftStopAfterPartial(token, fillPrice, leftQty) {
 }
 
 /*
-Breach level: min low of the last CANDLE_COUNT COMPLETED 1-min candles.
-The live forming candle is excluded -- including it would be
-self-referential (a retest of a low the live candle itself just made would
-read as a breach).
+Breach level: min low of the last COMPLETED candles of the configured basis
+(slBasis -- 3 one-minute bars, one 3-minute bar, or one hourly bar). The live
+forming candle is always excluded -- including it would be self-referential
+(a retest of a low the live candle itself just made would read as a breach).
+
+TODAY only. A level off yesterday's bar is meaningless for an option whose
+premium gapped overnight, so when the wider basis has no completed bar yet
+the 1-minute level is used instead and the log says so.
 */
-async function computeBreachLevel(instrument_token) {
+async function levelFromCandles(instrument_token, b) {
 
-    const from = dayjs().subtract(30, 'minute').format('YYYY-MM-DD HH:mm:ss');
-    const to = dayjs().format('YYYY-MM-DD HH:mm:ss');
+    const FMT = 'YYYY-MM-DD HH:mm:ss';
+    const now = dayjs();
+    const span = Math.max(30, b.min * (b.count + 2));
+    let from = now.subtract(span, 'minute');
+    if (from.isBefore(now.startOf('day'))) from = now.startOf('day');
 
-    const candles = await kiteRetry(() => kite.getHistoricalData(Number(instrument_token), 'minute', from, to));
+    const candles = await kiteRetry(() => kite.getHistoricalData(
+        Number(instrument_token), b.tf, from.format(FMT), now.format(FMT)));
     if (!candles || candles.length == 0) return null;
 
-    const currentMinuteStart = dayjs().startOf('minute');
-    const completed = candles.filter(c => dayjs(c.date).isBefore(currentMinuteStart));
+    // a bar counts only once its whole span is in the past
+    const completed = candles.filter(c => !dayjs(c.date).add(b.min, 'minute').isAfter(now));
 
     // first minutes of the session: nothing completed yet -- no level rather
     // than Math.min() of an empty list (+Infinity would never breach)
-    const reference = completed.slice(-CANDLE_COUNT);
+    const reference = completed.slice(-b.count);
     if (reference.length == 0) return null;
 
     return Math.min(...reference.map(c => c.low));
+}
+
+async function computeBreachLevel(instrument_token) {
+
+    const b = slBasisOf(readGuardSettings());
+    const level = await levelFromCandles(instrument_token, b);
+    if (level != null || b.min == 1) return level;
+
+    const fb = await levelFromCandles(instrument_token, SL_BASIS['1m3']);
+    if (fb != null) console.log(`📏 no completed ${b.label} today yet — falling back to the ${SL_BASIS['1m3'].label} ${fb}`);
+    return fb;
 }
 
 async function freezeBreachLevel(token, tradingsymbol) {
@@ -6519,7 +6606,7 @@ async function guardOnTick(token, ltp) {
     const restingOrders = guardRestingByToken.get(token) || [];
 
     // the SELL fill will look like any other LIMIT fill, so say now what caused it
-    noteExitReason(token, 'guard_breach', `LTP ${ltp} broke the ${CANDLE_COUNT}-candle low ${level}`);
+    noteExitReason(token, 'guard_breach', `LTP ${ltp} broke the ${breachLabel()} ${level}`);
 
     const exitPrice = roundDownToTick(ltp * 0.9);
 
@@ -6532,7 +6619,7 @@ async function guardOnTick(token, ltp) {
                     price: exitPrice,
                     trigger_price: 0, // the resting order may be an SL now
                 });
-                console.log(`🚨 Exit: modified order ${order.order_id} for ${position.tradingsymbol} into marketable LIMIT at ${exitPrice} (LTP ${ltp} broke ${CANDLE_COUNT}-candle low ${level})`);
+                console.log(`🚨 Exit: modified order ${order.order_id} for ${position.tradingsymbol} into marketable LIMIT at ${exitPrice} (LTP ${ltp} broke the ${breachLabel()} ${level})`);
             }
         } else {
             // nothing resting to modify -> place the exit outright
@@ -6547,7 +6634,7 @@ async function guardOnTick(token, ltp) {
                 validity: "DAY",
                 tag: TARGET_ORDER_TAG
             }, lotSizeByToken.get(Number(token)));
-            console.log(`🚨 Exit: ${position.tradingsymbol} had NO resting SELL — placed a fresh marketable LIMIT ${Math.abs(position.quantity)} @ ${exitPrice} (LTP ${ltp} broke ${CANDLE_COUNT}-candle low ${level}) → ${ids.join(',')}`);
+            console.log(`🚨 Exit: ${position.tradingsymbol} had NO resting SELL — placed a fresh marketable LIMIT ${Math.abs(position.quantity)} @ ${exitPrice} (LTP ${ltp} broke the ${breachLabel()} ${level}) → ${ids.join(',')}`);
         }
 
         broadcast({ type: "guard_exit", tradingsymbol: position.tradingsymbol, ltp, level, price: exitPrice });
@@ -7539,7 +7626,24 @@ async function main() {
     */
     // candleCount is not a setting (it is a code constant) but the page has to
     // name the level correctly in the risk line, so it ships with the reply
-    app.get('/api/guardSettings', (req, res) => res.json({ ...readGuardSettings(), candleCount: CANDLE_COUNT }));
+    app.get('/api/guardSettings', (req, res) => { const gs = readGuardSettings(); res.json({ ...gs, candleCount: CANDLE_COUNT, basisLabel: breachLabel(gs) }); });
+
+    /*
+    Where the stop would hide right now, on EVERY basis, off the same Kite
+    candles the frozen level is cut from. Read-only -- it is how to check a
+    basis before switching the setting to it.
+    */
+    app.get('/api/breach', async (req, res) => {
+        const token = Number(req.query.token);
+        if (!(token > 0)) return res.status(400).json({ error: 'token required' });
+        try {
+            const out = {};
+            for (const [k, b] of Object.entries(SL_BASIS)) {
+                out[k] = { label: b.label, level: await levelFromCandles(token, b) };
+            }
+            res.json({ token, using: readGuardSettings().slBasis, kite: out, ticks: breachNow(token) });
+        } catch (e) { res.status(500).json({ error: String(e.message || e) }); }
+    });
     app.post('/api/guardSettings', (req, res) => {
         const { firstOrder, targetPct, slPct } = req.body || {};
         const s = readGuardSettings();
@@ -7571,6 +7675,10 @@ async function main() {
         if (slMode != null) {
             if (!['level', 'pct', 'breach'].includes(slMode)) return res.status(400).json({ error: "slMode must be 'breach', 'level' or 'pct'" });
             s.slMode = slMode;
+        }
+        if (req.body && req.body.slBasis != null) {
+            if (!SL_BASIS[req.body.slBasis]) return res.status(400).json({ error: `slBasis must be one of ${Object.keys(SL_BASIS).join(', ')}` });
+            s.slBasis = req.body.slBasis;
         }
         if (levelGapPct != null) {
             const v = Number(levelGapPct);
@@ -7627,14 +7735,14 @@ async function main() {
         try { fs.writeFileSync(GUARD_SETTINGS_FILE, JSON.stringify(s, null, 2)); }
         catch (e) { return res.status(500).json({ error: String(e.message || e) }); }
         console.log(`⚙️ guardSettings: on fill → ${s.firstOrder}`
-            + `, stop ${s.slMode == 'breach' ? `one tick under the ${CANDLE_COUNT}-candle low` : s.slMode == 'level' ? `a tick under the support (floor ${s.slPct}%)` : `${s.slPct}% flat`}`
+            + `, stop ${s.slMode == 'breach' ? `one tick under the ${breachLabel(s)}` : s.slMode == 'level' ? `a tick under the support (floor ${s.slPct}%)` : `${s.slPct}% flat`}`
             + `${s.slMaxPct > 0 ? ` — capped at ${s.slMaxPct}% wide` : ' — uncapped'}`
             + `, partial ${s.partialPct}% at the resistance (${s.partialMode == 'app' ? 'app-side, stop covers the full lot' : 'resting LIMIT, stop covers the remainder only'})`
             + `, trail ${s.trail ? 'on' : 'off'}`
             + `, lock ${s.lockAsk ? `ask from +${s.lockFrom}% every ${s.lockStep}%, stop ${s.lockBehind}% behind` : 'off'}`
             + `, time stop ${s.timeStop ? `${s.timeStop1On !== false ? `half at ${s.timeStop1Sec}s under +${s.timeStop1Pct}%, ` : 'half off, '}all at ${s.timeStop2Sec}s if not green` : 'off'}`
             + `, book target ${s.bookTarget ? `at +${s.bookTargetPct}%${s.bookTargetRs > 0 ? ` or +₹${s.bookTargetRs}` : ''}` : 'off'}`);
-        res.json(s);
+        res.json({ ...s, basisLabel: breachLabel(s) });
     });
 
     /*
@@ -7714,7 +7822,7 @@ async function main() {
                     note: 'made +₹15,843 on 30/11 scalps — and capped the 26250CE breakout at +4% of an +86% move. On for scalping, off for breakouts',
                 }),
                 row({
-                    id: 'breach', order: 7, name: `breach of the ${CANDLE_COUNT}-candle low`,
+                    id: 'breach', order: 7, name: `breach of the ${breachLabel(s)}`,
                     on: true, fixed: true,
                     num: [{ k: 'slMaxPct', v: s.slMaxPct, unit: '% cap', max: 100 },
                           { k: 'slPct', v: s.slPct, unit: '% floor', max: 50 }],
@@ -8010,6 +8118,7 @@ async function main() {
             res.json({
                 asOf: dayjs().format('YYYY-MM-DD HH:mm:ss'),
                 candleCount: CANDLE_COUNT,
+                basisLabel: breachLabel(g),
                 autoRun,
                 stop: {
                     mode: g.slMode, slPct: g.slPct, slMaxPct: g.slMaxPct,
@@ -8196,7 +8305,7 @@ async function main() {
                 const s = readGuardSettings();
                 const px = Number(req.query.price) || null;
                 const r = px ? pickResistance(lv, px, s, null) : null;
-                const st = px ? plannedStop(px, lv, s, breachFromSec(token, CANDLE_COUNT)) : null;
+                const st = px ? plannedStop(px, lv, s, breachNow(token)) : null;
                 return res.json({ token, live: false, levels: lv,
                     resistance: r, support: px ? pickSupport(lv, px) : null,
                     plannedStop: st,
@@ -8430,7 +8539,7 @@ async function main() {
     guardRefresh();
     setInterval(guardRefresh, GUARD_REFRESH_MS);
     const gsb = readGuardSettings();
-    console.log(`🛡 built-in guard armed (refresh ${GUARD_REFRESH_MS / 1000}s, breach = ${CANDLE_COUNT}-candle low, on fill → ${gsb.firstOrder}`
+    console.log(`🛡 built-in guard armed (refresh ${GUARD_REFRESH_MS / 1000}s, breach = ${breachLabel(gsb)}, on fill → ${gsb.firstOrder}`
         + `, resting SL = ${gsb.slMode == 'breach' ? `the breach level − 1 tick (ONE stop)` : gsb.slMode == 'level' ? `a tick under the support (floor ${gsb.slPct}%)` : `flat ${gsb.slPct}%`}${gsb.slMaxPct > 0 ? `, max width ${gsb.slMaxPct}%` : ', NO max-width cap'})`);
 
     /*

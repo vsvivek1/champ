@@ -12,13 +12,15 @@
   "levelGapPct": 2,
   "levelMaxPct": 60,
   "slMode": "breach",
+  "slBasis": "1m3",
   "slMaxPct": 25,
-  "timeStop": true,
+  "timeStop": false,
+  "timeStop1On": true,
   "timeStop1Sec": 60,
   "timeStop1Pct": 1,
   "timeStop2Sec": 120,
   "bookTarget": false,
-  "bookTargetPct": 5,
+  "bookTargetPct": 4,
   "bookTargetRs": 0,
   "scalpGreenTarget": true
 }

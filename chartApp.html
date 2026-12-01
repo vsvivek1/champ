@@ -1205,9 +1205,19 @@ support = a tick under the immediate clustered support, floor slPct.
 A stop too far for your rupee risk means cut the SIZE, not the stop — the quantity is cut first. The max-width box is only for the rare bar whose low no sane size fits under.
 flat = slPct below entry, nothing else.">stop:
           <select id="gSlMode" style="width:148px">
-            <option value="breach">3-candle low − 1 tick</option>
+            <option value="breach">candle low − 1 tick</option>
             <option value="level">support (fenced)</option>
             <option value="pct">flat −SL%</option>
+          </select>
+        </label>
+        <label title="WHICH candle the stop hides under, in 'candle low' mode. Only the source of the level changes: the stop is still one tick under it, the max-width cap still applies, and the line the app watches is the same number, so the position carries exactly ONE stop.
+3 × 1-minute = the lowest low of the last three completed 1-minute candles (the old behaviour).
+3-minute = the low of the last completed 3-minute candle.
+hourly = the low of the last completed hourly candle. Early in the session, before any hourly candle has completed today, the level falls back to the 1-minute one — yesterday's candle is not a stop for today's premium.">candle:
+          <select id="gSlBasis" style="width:132px">
+            <option value="1m3">3 × 1-minute</option>
+            <option value="3m">3-minute</option>
+            <option value="1h">hourly</option>
           </select>
         </label>
         <button id="gSave" class="sec">Save</button>
@@ -5327,6 +5337,7 @@ async function fetchGuardSettings() {
     document.getElementById('gSlPct').value = s.slPct;
     document.getElementById('gSlMaxPct').value = s.slMaxPct != null ? s.slMaxPct : 0;
     if (s.slMode) document.getElementById('gSlMode').value = s.slMode;
+    if (s.slBasis) document.getElementById('gSlBasis').value = s.slBasis;
     document.getElementById('gPartialOn').checked = s.partialPct > 0;
     if (s.partialPct > 0) document.getElementById('gPartialPct').value = s.partialPct;
     else if (!document.getElementById('gPartialPct').value) document.getElementById('gPartialPct').value = 50;
@@ -5343,6 +5354,7 @@ document.getElementById('gSave').onclick = async () => {
     slPct: parseFloat(document.getElementById('gSlPct').value),
     slMaxPct: parseFloat(document.getElementById('gSlMaxPct').value),
     slMode: document.getElementById('gSlMode').value,
+    slBasis: document.getElementById('gSlBasis').value,
     // unticked = 0 = no partial; the % box keeps its number for when it comes back on
     partialPct: document.getElementById('gPartialOn').checked ? parseFloat(document.getElementById('gPartialPct').value) : 0,
     trail: document.getElementById('gTrail').value == 'auto'
@@ -5351,7 +5363,7 @@ document.getElementById('gSave').onclick = async () => {
   const d = await r.json();
   if (!d.error) { guardCfg = d; updateTgtHint(); }
   msg(d.error ? ('❌ ' + d.error)
-    : `✅ on fill: stop = ${d.slMode == 'breach' ? `the ${guardCfg.candleCount || 3}-candle low − 1 tick`
+    : `✅ on fill: stop = ${d.slMode == 'breach' ? `the ${d.basisLabel || '3-candle low'} − 1 tick`
         : d.slMode == 'level' ? `a tick under the support, floor -${d.slPct}%`
         : `flat -${d.slPct}%`}`
       + `${d.slMaxPct > 0 ? `, capped at -${d.slMaxPct}%` : ', uncapped'}`
@@ -5447,6 +5459,7 @@ async function loadRules() {
   const out = [];
   const st = d.stop || {}, nt = d.noTrade || {}, cf = d.confidence || {}, ap = d.autopilot || {};
   const cc = d.candleCount || 3;
+  const bl = d.basisLabel || (cc + '-candle low');   // which candle the stop hides under
 
   /* 0. what this page even is -- the first thing a new reader needs */
   out.push(`<div class="rintro"><b>What this page is.</b> The app trades by written rules. `
@@ -5505,12 +5518,12 @@ async function loadRules() {
     'The moment a buy fills, one sell order rests at the exchange. The app watches the same line the exchange order rests under, so the two can never disagree.',
     rGrid([
       rCard('stop mode', st.mode,
-        st.mode == 'breach' ? `the stop sits one tick under the lowest point of the last ${cc} candles, frozen at entry`
+        st.mode == 'breach' ? `the stop sits one tick under the ${bl}, frozen at entry`
           : st.mode == 'level' ? 'the stop sits a tick under the nearest support' : 'the stop sits a flat % under the buy price'),
       rCard('tightest stop allowed', st.slPct + '%',
         'a stop closer than this is inside normal shake, so it is never used'),
       rCard('widest stop allowed', st.slMaxPct > 0 ? st.slMaxPct + '%' : 'no cap',
-        st.slMaxPct > 0 ? `if the ${cc}-candle low is further away than this, the stop is capped here and the watched line moves with the cap`
+        st.slMaxPct > 0 ? `if the ${bl} is further away than this, the stop is capped here and the watched line moves with the cap`
           : 'the low decides, however far it is'),
       rCard('risk per trade', st.riskPctOfCapital + '% of capital',
         'the stop is never moved to fit this — the QUANTITY is cut instead'),
