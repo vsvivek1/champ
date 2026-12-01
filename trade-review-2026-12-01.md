@@ -5,21 +5,35 @@ and `chartApp-error.log`. chartApp is stopped since 14:30.
 
 ## The day in numbers
 
+Real day loss: **about -₹1.6 lakh** (Kite's own day P&L). The snapshot taken at
+14:40, just before the shutdown, already read **-₹1,17,116** with 4,000
+SENSEX26D0386500CE still open and four 1,000-lot stops resting at trigger 31.5.
+
+`tradeLog.json` only accounts for **-₹63,460** of that. This gap is app bug 1
+below, not a second opinion on the day: the log holds 102 rows for today, but
+only 42 have a known entry price. The other 60 lost their entry when the
+process restarted, so they carry no `net` and cannot be totalled. Roughly
+**₹96,000 of real loss is money the log cannot explain.**
+
 | Item | Value |
 |---|---|
-| Real trades logged | 42 |
-| Net | **-₹63,460** |
-| Wins / losses | 14 (+₹1,65,750) / 28 (-₹2,29,210) |
-| Win rate | 33% |
+| Day P&L (Kite, the real number) | **about -₹1.6 lakh** |
+| P&L at 14:40 snapshot | -₹1,17,116 |
+| Of that, accounted for in tradeLog | -₹63,460 over 42 legs |
+| Rows with the entry price lost to a restart | 60 of 102 |
+| Wins / losses among the 42 | 14 (+₹1,65,750) / 28 (-₹2,29,210) |
+| Win rate (of the 42) | 33% |
 | Average win / loss | +₹11,839 / -₹8,186 |
-| Charges | ₹12,993 |
-| Before 13:00 | 29 trades, -₹10,690 |
-| After 13:00 | 13 trades, **-₹52,769** |
+| Charges (42 legs only, real total is higher) | ₹12,993 |
+| Before 13:00 / after 13:00 (42 legs) | -₹10,690 / **-₹52,769** |
 | Median hold | 3.3 min |
 | Trades held under 1 minute | 13, together **-₹54,967** |
 | Biggest premium at stake in one trade | ₹5,02,290 |
 
-Exit reason tells the whole story:
+Every number below that comes from tradeLog describes those 42 legs only. The
+shape of the day is right; the totals are a floor, not the full damage.
+
+Exit reason, across the 42 legs:
 
 | Exit reason | Trades | Net |
 |---|---|---|
@@ -46,14 +60,15 @@ added the same symbol-day total 60 times over.
 
 Effect:
 
-- The app believed the day was **-₹14.5 lakh**. Real net: **-₹63,460**.
+- The app believed the day was **-₹14.5 lakh**. Real day P&L: about **-₹1.6 lakh**.
 - It reported streaks like "45 straight losses" and "16 losses in a row".
 - 122 lock decisions fired, almost all "max 30 min cool-off", on false data.
 - The trade counter was inflated the same way, so "max 8 trades a day" was hit
   by noon and 188 setups were printed as BLOCKED.
 
 This is the worst app bug of the day. Every brake in the app was reacting to a
-loss that did not exist.
+loss nine times bigger than the real one, and at the same time the log could
+not even total the real one.
 
 ### 2. A crash loop before and during the session
 3,868 process starts today. `chartApp-error.log` is full of
