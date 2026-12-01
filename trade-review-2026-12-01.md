@@ -210,6 +210,32 @@ gated by the lockout, so the clicking continued anyway. The lock data was wrong
 
 ---
 
+## Why no brake worked: every entry came from outside the app
+
+Checked the afternoon window in the log:
+
+- **Zero** quick-buy presses in the app (`QUICK B50 / B100 / B1LOT`): not one.
+- 10 "bought from outside / no resting SELL" events.
+- The 14:40 snapshot tags the open position `"tag":"tfc_tv","manual":true`.
+
+So the orders were placed straight in Kite, not through chartApp. The app's
+money rules did fire — 61 lockout blocks, 16 "max 8 trades a day", 1 "day loss
+under ₹3000" — but they only gate `/api/quick`, which was never used. The app
+spent the day shouting at a door nobody was walking through.
+
+`hardEnforce` is the one rule that reaches an outside position: it squares off
+any position that grows while the day-loss limit is breached or a lock is
+running. **It is set to `false` in `noTrade.json`.** With it on, and with the
+day P&L fixed (app bug 1), every afternoon entry today would have been dumped
+within 60 seconds.
+
+A software brake inside chartApp cannot stop trading done in Kite. Only two
+things can: `hardEnforce` squaring the position off after the fact, or
+deactivating the F&O segment at Zerodha, which is a Console account setting and
+has to be your own hand.
+
+---
+
 ## What to fix first
 
 | Priority | Fix | Side |
