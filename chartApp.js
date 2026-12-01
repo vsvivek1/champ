@@ -7030,6 +7030,16 @@ async function main() {
     - per open long position: entry = last COMPLETE BUY fill of the day
       (NOT Kite's blended average_price), entryPnl = (ltp - entry) * qty
     */
+    /*
+    Every BUY this app sends carries a tag. A position whose own BUY has
+    none of them was taken somewhere else -- the Kite app, the web
+    terminal, a phone -- so the page can say "manual" next to it and offer
+    to put it on a chart. A position with no COMPLETE BUY in today's order
+    book at all (carried over, or filled before a restart of the terminal)
+    is counted manual too: it did not come from here today either.
+    */
+    const APP_BUY_TAGS = ['CHARTAPP', 'SPOTTRIG', 'QUICKB', 'OISIG'];
+
     app.get('/api/position', async (req, res) => {
         try {
             const [positions, orders] = await kiteRetry(() =>
@@ -7066,6 +7076,11 @@ async function main() {
                 out.push({
                     tradingsymbol: p.tradingsymbol, exchange: p.exchange, token: Number(p.instrument_token),
                     quantity: p.quantity, entry, ltp,
+                    // where it came from: the app's own tag, or a hand trade elsewhere
+                    tag: lastBuy ? (lastBuy.tag || '') : '',
+                    manual: !(lastBuy && APP_BUY_TAGS.includes(lastBuy.tag)),
+                    instrument_type: (instByToken.get(Number(p.instrument_token)) || {}).instrument_type || '',
+                    strike: Number((instByToken.get(Number(p.instrument_token)) || {}).strike) || null,
                     // When that BUY filled -- the page anchors its OI-since-entry
                     // baseline here, so a reload does not re-baseline to "now".
                     // The SDK hands back a Date, so normalise to ISO rather than

@@ -101,6 +101,17 @@
   #guardTxt.off { color:var(--red); font-weight:bold; }
   #nakedAlert { display:none; background:var(--red); color:#fff; font-weight:bold;
     padding:6px 10px; border-radius:4px; margin-top:6px; animation:nkblink 1s step-end infinite; }
+  /* HELD BUT NOT CHARTED -- a hand trade in the Kite app, or any strike this
+     page is not drawing. Amber, not red: nothing is wrong, something is just
+     invisible until it is picked. */
+  #manualBar { display:none; background:#2a2208; border:1px solid #7a6414; color:#ffd54f;
+    padding:6px 10px; border-radius:4px; margin-top:6px; font-size:12px;
+    display:none; gap:6px; align-items:center; flex-wrap:wrap; }
+  #manualBar button { background:#3a2f0a; border:1px solid #f0b90b; color:#f0b90b;
+    border-radius:3px; padding:2px 7px; cursor:pointer; font-size:12px; }
+  #manualBar button:hover { background:#4d3e0d; }
+  #manualBar i { color:#ffab40; font-style:normal; font-weight:bold; }
+  .mtag { background:#4d3e0d; color:#ffd54f; border-radius:3px; padding:0 4px; font-size:10px; }
   #oiSigBar { background:#102a1a; border:1px solid #1f5c38; color:#9fe8bf; padding:5px 8px;
     font-size:12px; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
   #oiSigBar .live { color:#ffb74d; font-weight:bold; }
@@ -1136,6 +1147,7 @@
   <div id="gateBar" class="ok">checking the no-trade rules…</div>
   <div id="gatePanel2"></div>
   <div id="nakedAlert"></div>
+  <div id="manualBar"></div>
   <div id="oiAlert"></div>
   <div id="lockAsk"></div>
   <div id="regBar" class="cold">index regime — waiting for ticks…</div>
@@ -3025,6 +3037,9 @@ function renderPositions(d, stale) {
     // highest R level under the price. Works with trail auto OR manual.
     const trailBtn = p.quantity > 0
       ? ` <button class="exitrow" style="border-color:#26a69a;color:#26a69a" onclick="manualTrail(${p.token}, '${p.tradingsymbol}')">TRAIL ↑</button>` : '';
+    // not charted: one click puts it on its CE/PE chart, lines and buttons too
+    const chartBtn = p.quantity > 0 && !slotForSymbol(p.tradingsymbol)
+      ? ` <button class="exitrow" style="border-color:#f0b90b;color:#f0b90b" onclick="chartSym('${p.tradingsymbol}')">CHART</button>` : '';
     // % gain since entry vs % at the SL (resting SL trigger, else the guard line)
     let pctCell = '—';
     slPartByToken[p.token] = '';
@@ -3075,12 +3090,12 @@ function renderPositions(d, stale) {
       : fmt(p.entry);
     // ltp / % / entry P&L carry ids: updateLiveEntries() re-prices them per tick
     tb.insertAdjacentHTML('beforeend',
-      `<tr><td>${p.tradingsymbol}</td><td>${p.quantity}</td><td>${entryCell}</td><td id="tl${p.token}">${fmt(liveLtp(p))}</td>` +
+      `<tr><td>${p.tradingsymbol}${p.manual ? ' <span class="mtag" title="BUY was not sent by this app">manual</span>' : ''}</td><td>${p.quantity}</td><td>${entryCell}</td><td id="tl${p.token}">${fmt(liveLtp(p))}</td>` +
       `<td id="tp${p.token}">${pctCell}</td>` +
       `<td id="te${p.token}" class="${pnlClass(p.netEntryPnl != null ? p.netEntryPnl : p.entryPnl)}">${fmt(p.netEntryPnl != null ? p.netEntryPnl : p.entryPnl)}</td>` +
       `<td class="${pnlClass(p.dayPnl)}">${fmt(p.dayPnl)}</td>` +
       `<td${riskCell.bad ? ' class="naked"' : ''}>${riskCell.html}</td>` +
-      `<td${isNaked ? ' class="naked"' : ''}>${resting}</td><td>${exitBtn}${trailBtn}</td></tr>`);
+      `<td${isNaked ? ' class="naked"' : ''}>${resting}</td><td>${exitBtn}${trailBtn}${chartBtn}</td></tr>`);
     if (p.quantity > 0) {
       sel.insertAdjacentHTML('beforeend', `<option value="${p.tradingsymbol}|${p.exchange}">${p.tradingsymbol}</option>`);
     }
@@ -3090,6 +3105,7 @@ function renderPositions(d, stale) {
   updateLiveEntries();
   if (stale) nakedBefore = new Set(naked);   // a cached snapshot must not beep
   renderNakedAlert(naked);
+  renderManualBar(d.positions, stale);
   renderOrderLines(d.positions);
   renderEntryLines(d.positions);
   renderLevelLines(d.positions);
@@ -3368,6 +3384,47 @@ function renderNakedAlert(naked) {
   }
   nakedBefore = new Set(naked);
 }
+/*
+HELD BUT NOT ON A CHART. A position taken by hand somewhere else -- the
+Kite app, the web terminal, the phone -- lands in the table and nowhere
+else: no candles, no entry/stop lines, and the buy/sell buttons under the
+charts belong to other symbols. The same is true of any strike this page
+simply is not charting right now.
+
+So the bar names every one of them and puts the chosen one on its CE or PE
+chart in one click. More than one held off-chart = more than one chip, and
+which one is watched becomes a choice instead of whatever Load picked. A
+hand trade that was not there a moment ago also beeps once and goes to the
+phone, because it is the one position nothing on this page was watching.
+*/
+let manualBefore = new Set();
+function renderManualBar(positions, stale) {
+  const el = document.getElementById('manualBar');
+  const off = (positions || []).filter(p => p.quantity > 0 && !slotForSymbol(p.tradingsymbol));
+  if (!off.length) { el.style.display = 'none'; el.innerHTML = ''; manualBefore = new Set(); return; }
+  const chips = off.map(p => {
+    const pct = p.entry > 0 ? (liveLtp(p) - p.entry) / p.entry * 100 : null;
+    const pctTxt = pct == null ? '' :
+      ` <span class="${pnlClass(pct)}">${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%</span>`;
+    return `<button onclick="chartSym('${p.tradingsymbol}')" title="put ${p.tradingsymbol} on its CE/PE chart">`
+      + `${p.tradingsymbol} ×${p.quantity}${pctTxt}${p.manual ? ' <i>manual</i>' : ''}</button>`;
+  }).join(' ');
+  el.innerHTML = `<b>${off.length} held ${off.length > 1 ? 'positions' : 'position'} not on a chart</b>`
+    + `${off.length > 1 ? ' — pick the one to watch:' : ' — click to chart it:'} ${chips}`;
+  el.style.display = 'flex';
+  if (stale) { manualBefore = new Set(off.map(p => p.tradingsymbol)); return; }
+  const fresh = off.filter(p => p.manual && !manualBefore.has(p.tradingsymbol));
+  if (fresh.length) {
+    beep(880, 2);
+    for (const p of fresh) {
+      msg(`🖐 manual position seen: ${p.tradingsymbol} ×${p.quantity} @ ${fmt(p.entry)} — not on a chart, click it in the amber bar`);
+      phone(`🖐 Manual position: ${p.tradingsymbol}`,
+        `${p.quantity} @ ${fmt(p.entry)} — taken outside this app, not on a chart`, `manual:${p.tradingsymbol}`);
+    }
+  }
+  manualBefore = new Set(off.map(p => p.tradingsymbol));
+}
+
 /* Send a page alert to the phone too (server: /api/phoneAlert -> FCM).
    key groups repeats; the server drops the same key within a minute, so
    several open tabs don't send it several times. */
