@@ -1771,6 +1771,8 @@ async function loadSlot(slot) {
   volBase[slot] = candles.slice(0, -1).reduce((s, c) => s + (c.volume || 0), 0);
   lastCandle[slot] = candles.length ? candles[candles.length - 1] : null;
   dayOpen[slot] = candles.length ? candles[0].open : null;
+  dayLineKey[slot] = null;        // force a redraw: the whole series was replaced
+  renderDayLines(slot);
   if (candles.length) { lastLtp[slot] = candles[candles.length - 1].close; updateOb(slot, lastLtp[slot]); }
   cmHold[slot] = 0;               // a tf change invalidates any pinned historical note
   recomputeIndicators(slot);
@@ -2712,6 +2714,7 @@ function onTick(token, ltp, ts, vol, oi) {
   }
   lastCandle[slot] = c;
   series[slot].update(c);
+  renderDayLines(slot);
   liveIndicatorTick(slot, c);
   checkLlReversal(slot, c);
 }
@@ -3216,6 +3219,43 @@ function renderLevelLines(positions) {
       }) });
     }
   }
+}
+
+/*
+The three fat lines every chart is read against: today's OPEN, and the day's
+HIGH and LOW as they stand right now. Thick and solid on purpose -- the thin
+dashed lines are orders and the level map, these are the session frame.
+High green, low red, open grey. They move with the ticks.
+*/
+let dayLines = [[], [], []];
+let dayLineKey = [null, null, null];
+function dayStats(slot) {
+  const arr = candleData[slot] || [];
+  if (!arr.length) return null;
+  const DAY = 86400;
+  // candle times are IST-shifted, so this buckets by IST midnight. Intraday
+  // tfs already hold one session; 1h and day tfs hold many, so keep the last.
+  const dayStart = Math.floor(arr[arr.length - 1].time / DAY) * DAY;
+  const today = arr.filter(c => c.time >= dayStart);
+  if (!today.length) return null;
+  let high = -Infinity, low = Infinity;
+  for (const c of today) { high = Math.max(high, c.high); low = Math.min(low, c.low); }
+  return { open: today[0].open, high, low };
+}
+function renderDayLines(slot) {
+  const d = dayStats(slot);
+  const key = d ? `${d.open}|${d.high}|${d.low}` : '';
+  if (key == dayLineKey[slot]) return;         // nothing moved: leave them alone
+  dayLineKey[slot] = key;
+  for (const l of dayLines[slot]) { try { series[slot].removePriceLine(l); } catch (e) {} }
+  dayLines[slot] = [];
+  if (!d) return;
+  dayLines[slot].push(series[slot].createPriceLine({
+    price: d.high, color: '#26a69a', lineWidth: 3, lineStyle: 0, title: 'DAY H' }));
+  dayLines[slot].push(series[slot].createPriceLine({
+    price: d.low, color: '#ef5350', lineWidth: 3, lineStyle: 0, title: 'DAY L' }));
+  dayLines[slot].push(series[slot].createPriceLine({
+    price: d.open, color: '#b0bec5', lineWidth: 3, lineStyle: 0, title: 'OPEN' }));
 }
 
 function nearestOrderLine(slot, y) {
