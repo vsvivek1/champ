@@ -311,7 +311,8 @@ function broadcast(obj) {
 function phoneAlertFor(obj) {
     if (obj.type == 'trigger_fired') {
         alertPhone(`⚡ Trigger #${obj.id} fired`,
-            `${String(obj.action).toUpperCase()} ${obj.tradingsymbol} at level ${obj.level}`);
+            `${String(obj.action).toUpperCase()} ${obj.tradingsymbol} at level ${obj.level}`
+            + (obj.warn ? ` — ⚠ over a warning: ${obj.warn}` : ''));
     } else if (obj.type == 'trigger_failed') {
         alertPhone(`❌ Trigger #${obj.id} failed`, obj.error || 'order failed');
     }
@@ -934,6 +935,7 @@ async function fireTrigger(trig, spotLtp) {
             optLtp = q[key].last_price;
         }
         let orderIds = [];
+        let fireWarn = null;   // level buy: the rules that said no but did not stop it
         if (trig.action == 'sell') {
             /*
             Exit the open long position. Single-resting-order rule: if a SELL
@@ -965,21 +967,21 @@ async function fireTrigger(trig, spotLtp) {
             }
             console.log(`⚡ trigger #${trig.id} fired at ${firedAt}: SELL ${trig.tradingsymbol} @ ${sellPrice} → ${orderIds.join(',')}`);
         } else {
-            // the gate has to stop a parked trigger from entering too: it was
-            // armed minutes ago, and the clock/streak/lock may have turned since
+            // the gate still runs at fire time -- it was armed minutes ago and
+            // the clock/streak/lock may have turned since. For a level buy it
+            // only WARNS; the account rules (LEVEL_HARD) still skip the fire.
             const g = noTradeChecks({ premium: optLtp, tradingsymbol: trig.tradingsymbol });
             if (g.blocked) {
-                // a quarter-armed trigger already overruled a tape-opinion
-                // veto by hand; the same KIND of veto at fire time does not
-                // skip it. The money rules (NEVER_WAIVED) always do.
-                const soft = trig.quarter && g.blockers.every(b => !NEVER_WAIVED.includes(b.code));
+                const hard = levelHardBlockers(g);
                 const why = g.blockers.map(b => b.label).join(' | ');
-                if (!soft) {
-                    console.log(`⛔ trigger #${trig.id} BUY ${trig.tradingsymbol} SKIPPED — ${why}`);
-                    broadcast({ type: "trigger_failed", id: trig.id, error: `NO TRADE: ${why}` });
+                if (hard.length) {
+                    const hardWhy = hard.map(b => b.label).join(' | ');
+                    console.log(`⛔ trigger #${trig.id} BUY ${trig.tradingsymbol} SKIPPED — ${hardWhy}`);
+                    broadcast({ type: "trigger_failed", id: trig.id, error: `NO TRADE: ${hardWhy}` });
                     return;
                 }
-                console.log(`⚠️ trigger #${trig.id} ${trig.tradingsymbol}: tape veto at fire time (${why}) — quarter-armed, firing anyway at 1/4`);
+                fireWarn = why;
+                console.log(`⚠️ trigger #${trig.id} ${trig.tradingsymbol}: fired OVER A WARNING — ${why} (level buy: warn only)`);
             }
             const price = roundToTick(optLtp * 1.02); // marketable LIMIT
             // chop warning: the trigger still fires, but at half size (min one lot)
@@ -1010,7 +1012,7 @@ async function fireTrigger(trig, spotLtp) {
             }, lotSizeByToken.get(Number(trig.token)));
             console.log(`⚡ trigger #${trig.id} fired at ${firedAt}: BUY ${buyQty} ${trig.tradingsymbol} @ ${price} → ${orderIds.join(',')}`);
         }
-        broadcast({ type: "trigger_fired", id: trig.id, action: trig.action, tradingsymbol: trig.tradingsymbol, level: trig.level, order_ids: orderIds });
+        broadcast({ type: "trigger_fired", id: trig.id, action: trig.action, tradingsymbol: trig.tradingsymbol, level: trig.level, order_ids: orderIds, warn: fireWarn });
     } catch (e) {
         console.log(e, `❌ trigger #${trig.id} order failed`);
         broadcast({ type: "trigger_failed", id: trig.id, error: String(e.message || e) });
@@ -3009,6 +3011,33 @@ allowed to vote on them.
 */
 const NEVER_WAIVED = ['dayloss', 'streak', 'cap', 'lock', 'guarded',
     'open_count', 'same_symbol', 'premium', 'minprice', 'slwide', 'runup'];
+
+/*
+A LEVEL BUY ONLY WARNS (01/12/2026, user's instruction: "for level buy just
+warn and no vetos").
+
+A level buy is a BUY parked on a price -- clicked on the chart as an entry
+trigger, or armed as a spot-level BUY trigger. The level IS the decision:
+it was chosen by hand off the structure on the screen, and the tape rules
+have no better opinion about that price than the person who picked it. So
+for these two paths every tape-opinion rule, plus the wide-stop and run-up
+questions, is downgraded to a WARNING: the trigger arms, the trigger fires,
+and the reason is logged, broadcast and sent to the phone.
+
+What still refuses is the account, not the entry: the day loss cap, the
+losing streak, the capital cap, the lock, an already-guarded symbol, the
+open-position count, the same symbol twice, and the premium/min-price
+limits. None of those are an opinion about the level -- they are about how
+much money and how many positions are allowed to be at risk at all, and a
+level buy cannot be allowed to walk past them.
+*/
+const LEVEL_HARD = ['dayloss', 'streak', 'cap', 'lock', 'guarded',
+    'open_count', 'same_symbol', 'premium', 'minprice'];
+
+// the blockers a level buy must still obey; [] = nothing hard, only warnings
+function levelHardBlockers(g) {
+    return (g && g.blocked ? g.blockers : []).filter(b => LEVEL_HARD.includes(b.code));
+}
 
 const WAIVED_BY_KIND = {
     speedgreen: ['chop', 'wrongway', 'steep', 'redcandle', 'dead', 'thin', 'lunch', 'late', 'open', 'impulse'],
@@ -8095,10 +8124,26 @@ async function main() {
         quarter flag -- it fires at 1/4 quantity, and a fire-time veto of
         the same tape-opinion kind no longer skips it.
         */
-        const gateOpts = { premium: wat == 'option' ? lvl : undefined, tradingsymbol,
-            confirmable: true, quarterOnly: true, confirm: req.body.confirmQuarter };
-        if (act == 'buy' && entryBlocked(res, gateOpts)) return;
-        const quarterArmed = act == 'buy' && !!(gateOpts.gate && gateOpts.gate.quarterQty);
+        let armWarn = null;
+        if (act == 'buy') {
+            const g = noTradeChecks({ premium: wat == 'option' ? lvl : undefined, tradingsymbol });
+            const hard = levelHardBlockers(g);
+            if (hard.length) {
+                console.log(`⛔ level BUY trigger refused: ${hard.map(b => `${b.label} — ${b.detail}`).join(' | ')}`);
+                return res.status(423).json({
+                    error: `⛔ NO TRADE: ${hard.map(b => b.label).join(' | ')}`,
+                    blockers: hard, lock: g.lock, autoRun: autoRunState()
+                });
+            }
+            if (g.blocked) {
+                armWarn = g.blockers.map(b => b.label).join(' | ');
+                console.log(`⚠️ level BUY trigger armed OVER A WARNING — `
+                    + g.blockers.map(b => `${b.label} — ${b.detail}`).join(' | '));
+            }
+        }
+        // no quarter question any more on this path: a level buy is not vetoed,
+        // so there is nothing to overrule and nothing to pay 3/4 of the size for
+        const quarterArmed = false;
         // 'exitall' spans every long, so there is no single option price to watch
         if (wat == 'option' && act == 'exitall') {
             return res.status(400).json({ error: "exitall can only be watched on the spot" });
@@ -8112,7 +8157,8 @@ async function main() {
             token: act == 'exitall' ? 0 : Number(token),
             quantity: qty, // sell/exitall use live position qty at fire time
             firstOrder: fo, // null = whatever guardSettings.json says at fill time
-            quarter: quarterArmed, // veto overruled at arm time: fire at 1/4 quantity
+            quarter: quarterArmed, // kept for triggers restored from disk; always false now
+            warn: armWarn, // rules that said no at arm time -- warning only, it still armed
             created: new Date().toISOString()
         };
         spotTriggers.push(trig);
@@ -8121,8 +8167,9 @@ async function main() {
         const onWhat = wat == 'option' ? `${trig.tradingsymbol} price` : `${index} spot`;
         console.log(`🎯 trigger #${trig.id}: ${act.toUpperCase()} ${act == 'buy' ? qty + ' ' : ''}${trig.tradingsymbol} if ${onWhat} ${direction} ${lvl}` +
             (fo ? ` → ${fo.toUpperCase()} first on fill` : '') +
-            (trig.quarter ? ' — veto overruled at arm: fires at QUARTER quantity' : ''));
-        res.json({ id: trig.id, trigger: trig });
+            (trig.quarter ? ' — veto overruled at arm: fires at QUARTER quantity' : '')
+            + (armWarn ? ` — ⚠ over a warning: ${armWarn}` : ''));
+        res.json({ id: trig.id, trigger: trig, warn: armWarn });
     });
 
     app.delete('/api/trigger/:id', (req, res) => {

@@ -2564,6 +2564,7 @@ async function refreshTriggers() {
       const cond = onOpt ? 'its own price' : t.index;
       el.insertAdjacentHTML('beforeend',
         `<span class="trig">#${t.id} ${chipWhat} if ${cond} ${t.direction == 'above' ? '≥' : '≤'} ${t.level}${foSuffix(t.firstOrder)}` +
+        (t.warn ? `<span title="armed over a warning: ${t.warn}"> ⚠</span>` : '') +
         `<button onclick="cancelTrigger(${t.id})">✕</button></span>`);
     }
   } catch (e) { /* transient */ }
@@ -2786,7 +2787,7 @@ function connectWs() {
       }
     }
     if (m.type == 'order_update') refreshPosition();
-    if (m.type == 'trigger_fired') { msg(`⚡ trigger #${m.id} FIRED: ${m.action == 'exitall' ? 'EXIT ALL' : (m.action || 'buy').toUpperCase()} ${m.tradingsymbol} (spot crossed ${m.level})`); refreshTriggers(); refreshPosition(); }
+    if (m.type == 'trigger_fired') { msg(`⚡ trigger #${m.id} FIRED: ${m.action == 'exitall' ? 'EXIT ALL' : (m.action || 'buy').toUpperCase()} ${m.tradingsymbol} (spot crossed ${m.level})` + (m.warn ? ` — ⚠ over a warning: ${m.warn}` : '')); if (m.warn) beep(660, 2); refreshTriggers(); refreshPosition(); }
     if (m.type == 'trigger_failed') { msg(`❌ trigger #${m.id} order failed: ${m.error}`); refreshTriggers(); }
     if (m.type == 'entry_risk') {
       // the stop is live now, so this is the real risk, not an estimate
@@ -3945,7 +3946,13 @@ function serverMayOfferQuarter() {
   return bs.length > 0 && bs.every(b => b.code && !NEVER_QUARTERED.includes(b.code));
 }
 
-function blockedByGate(what, slot) {
+/*
+warnOnly is for a LEVEL BUY -- a BUY parked on a clicked price. Those are
+never vetoed any more (01/12/2026): the rules are read out as a warning and
+the click goes through. The server does the same, and still refuses on the
+account rules alone (day loss, streak, capital, lock, open count...).
+*/
+function blockedByGate(what, slot, warnOnly) {
   /*
   The red bar used to be a HARD page-side refusal. The server owns that
   veto now (above-open relax + the 1/4 button), so a red bar only warns
@@ -3961,6 +3968,11 @@ function blockedByGate(what, slot) {
     // soft: the second click of the existing arm/confirm flow goes through
   }
   if (!gateBlocked()) return false;
+  if (warnOnly) {
+    msg(`⚠ ${what}: ${gateReasons().join(' | ')} — WARNING only, the level stands`);
+    beep(660, 2);
+    return false;
+  }
   if (serverMayOfferQuarter()) {
     msg(`⚠ ${what}: gate says no (${gateReasons().join(' | ')}) — asking the server for the 1/4 option`);
     return false;
@@ -6631,14 +6643,16 @@ function armTrigger(key, action) {
   b.onclick = async () => {
     const body = { index: cfg.index, action, direction: dir, level: clickCtx.price };
     if (o) { body.tradingsymbol = o.tradingsymbol; body.exchange = o.exchange; body.token = o.token; body.quantity = qty; }
-    if (action == 'buy' && blockedByGate('buy trigger')) { hideMenu(); return; }
+    if (action == 'buy' && blockedByGate('buy trigger', null, true)) { hideMenu(); return; }
     const fo = action == 'buy' ? pickedFirstOrder() : null;   // read before hideMenu wipes the menu
     if (fo) body.firstOrder = fo;
     hideMenu();
     msg('setting trigger…');
     const r = await fetch(BASE+'/api/trigger', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const d = await r.json();
-    msg(d.error ? ('❌ ' + d.error) : (`✅ trigger #${d.id} set: ${what} if spot ${dir} ${body.level}${foSuffix(fo)}`));
+    msg(d.error ? ('❌ ' + d.error)
+      : (`✅ trigger #${d.id} set: ${what} if spot ${dir} ${body.level}${foSuffix(fo)}`
+        + (d.warn ? ` — ⚠ armed over a warning: ${d.warn}` : '')));
     refreshTriggers();
   };
 }
@@ -6664,7 +6678,7 @@ function armBuy() {
   b.onclick = async () => {
     const c = clickCtx;
     const dir = buyDir(c);
-    if (blockedByGate('entry trigger')) { hideMenu(); return; }
+    if (blockedByGate('entry trigger', null, true)) { hideMenu(); return; }
     const fo = pickedFirstOrder();   // read before hideMenu wipes the menu
     hideMenu();
     // one send function, re-called at most once: the server's veto can be
@@ -6682,7 +6696,8 @@ function armBuy() {
       if (handled423(r, d, 'entry trigger', retry)) return;
       msg(d.error ? ('❌ ' + d.error)
         : `✅ trigger #${d.id} set: BUY ${c.qty} ${c.o.tradingsymbol} if its price ${dir == 'above' ? '≥' : '≤'} ${c.price.toFixed(2)}${foSuffix(fo)}`
-          + (d.trigger && d.trigger.quarter ? ' — fires at 1/4 quantity (veto overruled)' : ''));
+          + (d.trigger && d.trigger.quarter ? ' — fires at 1/4 quantity (veto overruled)' : '')
+          + (d.warn ? ` — ⚠ armed over a warning: ${d.warn}` : ''));
       refreshTriggers();
     };
     await send();
