@@ -5,7 +5,8 @@ and `chartApp-error.log`. chartApp is stopped since 14:30.
 
 ## The day in numbers
 
-Real day loss: **about -₹1.6 lakh** (Kite's own day P&L). The snapshot taken at
+Real day loss: **about -₹1.6 lakh** (Kite's own day P&L), after being **+₹1.19
+lakh** at 10:32. The snapshot taken at
 14:40, just before the shutdown, already read **-₹1,17,116** with 4,000
 SENSEX26D0386500CE still open and four 1,000-lot stops resting at trigger 31.5.
 
@@ -44,6 +45,43 @@ Exit reason, across the 42 legs:
 
 Every rupee made today came from the rule-based target exit. Every rupee lost
 came from stops being hit.
+
+---
+
+## Time-wise P&L — the real shape of the day
+
+Zerodha Console could not be opened from here (no Chrome extension connected),
+so this is rebuilt from the `symbolDayPnl` field in every log row, which is
+Kite's own `position.pnl` for that symbol at that moment. Summing the latest
+value per symbol gives the running day P&L, realised plus open. It lands on
+-₹1,32,882 at 14:25 and the 14:40 snapshot read -₹1,17,116 with the CE still
+open, so the curve is right.
+
+| Time | Running day P&L |
+|---|---|
+| 09:00 | -₹14,809 |
+| 09:30 | +₹83,596 |
+| 10:00 | +₹107,576 |
+| 10:30 | +₹100,683 |
+| 11:00 | +₹66,797 |
+| 12:00 | +₹91,493 |
+| 12:30 | +₹37,100 |
+| 13:00 | -₹73,827 |
+| 13:30 | -₹104,614 |
+| 14:00 | -₹132,882 |
+
+- **Peak: +₹1,19,056 at 10:32.**
+- Still +₹88,768 at 11:12, still +₹37,100 at 12:47.
+- +₹18,597 at 13:07 → **-₹1,32,882 at 14:25.**
+- Final: about -₹1.6 lakh.
+
+You were up **1.19 lakh** and finished down **1.6 lakh**. That is a **2.8 lakh
+swing**, effectively all of it inside 100 minutes after 13:07. The morning was
+not the problem. The problem is that nothing stopped the afternoon.
+
+The whole day reduces to one line: between 10:32 and 13:07 the profit was
+handed back, and after 13:07 the loss was built from scratch at 8,000-9,000
+quantity.
 
 ---
 
