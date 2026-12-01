@@ -40,6 +40,24 @@
   .badge.outside { background:rgba(239,83,80,.15); color:var(--red); }
   #spotLtp { font-size:16px; font-weight:700; }
   .charts { display:flex; flex-wrap:wrap; gap:1px; background:var(--border); }
+  /* THE STRIKE STRIP: this expiry's chain, CE on one line and PE on the next,
+     sitting right on top of the charts. One tap on a strike loads that leg. */
+  #strikeStrip { background:var(--panel); border-bottom:1px solid var(--border); padding:4px 8px;
+                 display:flex; flex-direction:column; gap:4px; }
+  #strikeStrip .srow { display:flex; align-items:center; gap:6px; min-width:0; }
+  #strikeStrip .slab { font-size:11px; font-weight:700; width:20px; flex:0 0 auto; }
+  #strikeStrip .slab.ce { color:var(--green); }
+  #strikeStrip .slab.pe { color:var(--red); }
+  #strikeStrip .otmb { padding:2px 8px; font-size:11px; font-weight:700; flex:0 0 auto; }
+  #strikeStrip .schips { position:relative; display:flex; gap:4px; flex:1; min-width:0;
+                         overflow-x:auto; padding:2px 0; scrollbar-width:thin; }
+  #strikeStrip .chip { flex:0 0 auto; font-size:11px; font-weight:600; padding:3px 7px; border-radius:3px;
+                       background:var(--bg); border:1px solid var(--border); color:var(--dim); cursor:pointer; }
+  #strikeStrip .chip:hover { color:var(--text); }
+  #strikeStrip .chip.otm { color:var(--text); }
+  #strikeStrip .chip.atm { border-color:#f0b90b; color:#f0b90b; }
+  #strikeStrip .chip.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  #strikeStrip .snote { font-size:11px; color:var(--dim); }
   .chartbox { background:var(--bg); position:relative; flex:1 1 360px; min-width:300px; }
   .chartbox h3 { position:absolute; z-index:5; top:6px; left:8px; font-size:12px; font-weight:600; color:var(--dim); }
   .chartbox h3 b { color:var(--text); }
@@ -922,8 +940,6 @@
   </select>
   <label>strikes away <input id="offset" type="number" value="0" step="1" style="width:60px"></label>
   <label title="OTM strike = spot ± 0.6 × spot × IV × √(D/365), rounded to strike step. IV from India VIX. After Load, the message line shows how many strike steps off the ATM the pick landed; the badge on each option chart keeps that count live. On by default, so a fresh page loads the IV strikes straight away — untick it to use &quot;strikes away&quot; by hand."><input id="autoStrike" type="checkbox" checked> auto (IV)</label>
-  <label title="Pick the CE strike by hand from this expiry's chain. A hand pick beats both &quot;strikes away&quot; and auto (IV), for this leg only — the PE can stay on auto. Press Load after picking. Resets to auto on a page reload, so a stale strike can never come back on its own.">CE <button class="sec stepb" id="ceStepDn" title="one strike down (lower strike) and reload">&lsaquo;</button><select id="ceStrikeSel" style="width:96px"><option value="">auto</option></select><button class="sec stepb" id="ceStepUp" title="one strike up (higher strike) and reload">&rsaquo;</button></label>
-  <label title="Pick the PE strike by hand from this expiry's chain. A hand pick beats both &quot;strikes away&quot; and auto (IV), for this leg only — the CE can stay on auto. Press Load after picking. Resets to auto on a page reload, so a stale strike can never come back on its own.">PE <button class="sec stepb" id="peStepDn" title="one strike down (lower strike) and reload">&lsaquo;</button><select id="peStrikeSel" style="width:96px"><option value="">auto</option></select><button class="sec stepb" id="peStepUp" title="one strike up (higher strike) and reload">&rsaquo;</button></label>
   <label title="breakout alert level (default: yday high)">brk↑ <input id="brkUp" type="number" step="0.05" style="width:85px"></label>
   <label title="breakdown alert level (default: yday low)">brk↓ <input id="brkDn" type="number" step="0.05" style="width:85px"></label>
   <label title="sets the timeframe on all three charts at once; each chart also has its own tf picker">tf all <select id="tfSel">
@@ -1050,6 +1066,32 @@
        that closed them, the same events the B/S marks on the charts show.
        Time, price and the reason, newest first. -->
 
+</div>
+
+<!-- THE STRIKE STRIP (01/12/2026). The nearest expiry's chain, CE and PE on
+     their own lines, right on top of the chart panel. Tap a strike and that
+     leg loads at once. OTM walks that leg out of the money, one strike per
+     press. The two <select>s stay here, hidden, so every older code path
+     (Load, the steppers, /api/setup) keeps reading the same value. -->
+<div id="strikeStrip">
+  <div class="srow">
+    <span class="slab ce">CE</span>
+    <button class="sec stepb" id="ceStepDn" title="one strike down (lower strike) and reload">&lsaquo;</button>
+    <button class="sec stepb" id="ceStepUp" title="one strike up (higher strike) and reload">&rsaquo;</button>
+    <button class="sec otmb" id="ceOtmBtn" title="Load the first CE strike above the ATM. Press again to go one strike further out. OTM for a call = strike above the ATM.">OTM</button>
+    <button class="sec otmb" id="ceAutoBtn" title="Back to auto for this leg: the strike comes from auto (IV) or from &quot;strikes away&quot; again.">auto</button>
+    <div class="schips" id="ceChips"></div>
+    <select id="ceStrikeSel" style="display:none"><option value="">auto</option></select>
+  </div>
+  <div class="srow">
+    <span class="slab pe">PE</span>
+    <button class="sec stepb" id="peStepDn" title="one strike down (lower strike) and reload">&lsaquo;</button>
+    <button class="sec stepb" id="peStepUp" title="one strike up (higher strike) and reload">&rsaquo;</button>
+    <button class="sec otmb" id="peOtmBtn" title="Load the first PE strike below the ATM. Press again to go one strike further out. OTM for a put = strike below the ATM.">OTM</button>
+    <button class="sec otmb" id="peAutoBtn" title="Back to auto for this leg: the strike comes from auto (IV) or from &quot;strikes away&quot; again.">auto</button>
+    <div class="schips" id="peChips"></div>
+    <select id="peStrikeSel" style="display:none"><option value="">auto</option></select>
+  </div>
 </div>
 
 <div class="charts">
@@ -1342,20 +1384,24 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
   <br>Strike steps differ too (NIFTY 50, SENSEX 100, BANKNIFTY 100, FINNIFTY 50, MIDCPNIFTY 25, BANKEX 100),
   and the server sends the step with every Load, so "strikes away" and the steps badge follow it on their own.</div>
 
-  <h4>CE / PE strike pickers</h4>
-  <div>The two dropdowns next to <b>auto (IV)</b> hold every strike listed for the nearest expiry,
-  so anything on the list is a contract that really trades. Leave one on <b>auto</b> and that leg
-  keeps its usual strike (auto (IV), or "strikes away" when auto is off). Pick a strike and that
-  leg loads exactly it — <b>a hand pick beats both auto (IV) and "strikes away"</b>, and it beats
-  them per leg, so you can aim the CE by hand and leave the PE on auto. Press <b>Load</b> after
-  picking; nothing moves until you do. The message line then says which leg was picked by hand.
-  <br>The pick is <b>not remembered across reloads</b> and resets when you change index: a strike
-  is a one-day decision, and a remembered one would quietly load yesterday's strike tomorrow.
+  <h4>strike strip (CE and PE lines, right on top of the charts)</h4>
+  <div>The two lines above the charts are <b>this expiry's real chain</b>, CE on the first line and
+  PE on the second, so anything on a line is a contract that really trades. <b>One tap on a strike
+  loads that leg at once</b> — no Load press needed. The amber chip is the <b>ATM</b>, the filled
+  chip is the strike actually on the chart. ITM strikes stay on the line, only dimmer: dropping
+  them would make the line jump about as spot moves. Each line scrolls, and opens centred on the money.
+  <br><b>OTM</b> loads the first strike out of the money for that leg — <b>above</b> the ATM for a CE,
+  <b>below</b> it for a PE. Press it again and it goes one strike further out, so it is the only
+  button needed to walk out of the money. At the end of the chain the message line says so and nothing moves.
+  <br><b>auto</b> puts that leg back on its usual strike (auto (IV), or "strikes away" when auto is off).
+  A tapped strike <b>beats both auto (IV) and "strikes away"</b>, and it beats them per leg, so you can
+  aim the CE by hand and leave the PE on auto. The message line says which leg was picked by hand.
+  <br>The pick is <b>not remembered across reloads</b> and resets when you change index: a strike is a
+  one-day decision, and a remembered one would quietly load yesterday's strike tomorrow.
   <br>The <b>&lsaquo;</b> and <b>&rsaquo;</b> buttons step that leg one strike along the chain and
-  <b>reload at once</b> — no Load press needed. Direction is literal on both legs: <b>&lsaquo;</b> is
-  the lower strike, <b>&rsaquo;</b> the higher one. From <b>auto</b> the first press steps off the
-  strike currently on screen. Both pairs go dead while a load is running, so two fast presses
-  cannot race. At the end of the chain the message line says so and nothing moves.
+  <b>reload at once</b>. Direction is literal on both legs: <b>&lsaquo;</b> is the lower strike,
+  <b>&rsaquo;</b> the higher one. From auto the first press steps off the strike currently on screen.
+  Every button on the strip goes dead while a load runs, so two fast taps cannot race.
   <br>This only changes which strikes are charted. The guard, the stop and the risk cap behave
   exactly the same on a hand-picked strike as on an auto one.</div>
 
@@ -2089,6 +2135,7 @@ Deliberately NOT remembered across reloads. A strike is a one-day decision --
 remembering it would quietly load yesterday's far-OTM pick tomorrow morning,
 which is the sort of thing that is only noticed after the money is in.
 */
+let chain = null;        // the last /api/strikes answer — the strip draws from it
 async function fillStrikeSels() {
   const index = document.getElementById('indexSel').value;
   const ceSel = document.getElementById('ceStrikeSel');
@@ -2098,12 +2145,116 @@ async function fillStrikeSels() {
   try { d = await (await fetch(`${BASE}/api/strikes?index=${index}`)).json(); } catch (e) { }
   if (!d || d.error || !Array.isArray(d.strikes) || !d.strikes.length) {
     ceSel.innerHTML = blank; peSel.innerHTML = blank;   // auto still works
+    chain = null; renderStrikeChips();
     return;
   }
   const opts = leg => blank + d.strikes.filter(x => x[leg]).map(x =>
     `<option value="${x.strike}">${x.strike}${x.strike == d.atm ? ' · ATM' : ''}</option>`).join('');
   ceSel.innerHTML = opts('ce');
   peSel.innerHTML = opts('pe');
+  chain = d;
+  renderStrikeChips();
+}
+
+/*
+THE STRIKE STRIP (01/12/2026). The same chain as the pickers, but drawn as
+two lines of taps -- CE above, PE below -- sitting on top of the charts, so
+the strike is picked where the eyes already are. Works for every index, not
+only NIFTY and SENSEX.
+
+ITM strikes stay on the list, only dimmer: hiding them would mean the list
+jumps around as spot moves. The ATM chip is the amber one, the loaded strike
+is the filled one.
+*/
+function renderStrikeChips() {
+  for (const leg of ['ce', 'pe']) {
+    const box = document.getElementById(leg + 'Chips');
+    if (!box) continue;
+    if (!chain || !Array.isArray(chain.strikes)) {
+      box.innerHTML = '<span class="snote">no chain yet — press Load</span>';
+      continue;
+    }
+    box.innerHTML = chain.strikes.filter(x => x[leg]).map(x => {
+      const otm = leg == 'ce' ? x.strike > chain.atm : x.strike < chain.atm;
+      const where = x.strike == chain.atm ? 'ATM' : (otm ? 'OTM' : 'ITM');
+      const cls = x.strike == chain.atm ? 'atm' : (otm ? 'otm' : 'itm');
+      return `<button class="chip ${cls}" data-leg="${leg}" data-strike="${x.strike}"`
+        + ` title="${leg.toUpperCase()} ${x.strike} — ${where} · ATM ${chain.atm} · exp ${chain.expiry}">`
+        + `${x.strike}</button>`;
+    }).join('');
+  }
+  markActiveChips();
+  scrollChipsToMoney();
+}
+
+// the filled chip = the strike that is actually on the chart (or the hand pick
+// waiting for a Load). Cheap enough to call on every load.
+function markActiveChips() {
+  for (const leg of ['ce', 'pe']) {
+    const sel = document.getElementById(leg + 'StrikeSel');
+    const want = (sel && sel.value)
+      || ((cfg && !cfg.error && cfg[leg]) ? String(cfg[leg].strike) : '');
+    document.querySelectorAll(`#${leg}Chips .chip`).forEach(b =>
+      b.classList.toggle('on', b.dataset.strike == want));
+  }
+}
+
+// a full chain is far wider than the screen, so bring the money into view
+function scrollChipsToMoney() {
+  for (const leg of ['ce', 'pe']) {
+    const box = document.getElementById(leg + 'Chips');
+    if (!box) continue;
+    const at = box.querySelector('.chip.on') || box.querySelector('.chip.atm');
+    if (at) box.scrollLeft = at.offsetLeft - box.clientWidth / 2 + at.offsetWidth / 2;
+  }
+}
+
+// every button on the strip goes dead while a load runs, or two fast taps race
+function setStripBusy(on) {
+  document.querySelectorAll('#strikeStrip button').forEach(b => b.disabled = !!on);
+}
+
+let chipBusy = false;
+async function pickStrike(leg, strike) {
+  if (chipBusy || strikeStepBusy) return;
+  const sel = document.getElementById(leg + 'StrikeSel');
+  if (!sel) return;
+  const want = strike ? String(strike) : '';
+  if (want && ![...sel.options].some(o => o.value == want)) {
+    msg(`${leg.toUpperCase()} ${want} is not listed on this expiry`);
+    return;
+  }
+  sel.value = want;
+  markActiveChips();
+  chipBusy = true; setStripBusy(true);
+  try { await load(); }
+  finally { chipBusy = false; setStripBusy(false); }
+}
+
+/*
+THE OTM BUTTON. One press loads the first strike out of the money for that
+leg -- above the ATM for a CE, below it for a PE. Press it again and it goes
+one strike further out, so it is the only button needed to walk out of the
+money. At the end of the chain it says so and nothing moves.
+*/
+async function loadOtm(leg) {
+  if (!chain || !Array.isArray(chain.strikes)) { msg('no chain yet — press Load first'); return; }
+  const list = chain.strikes
+    .filter(x => x[leg] && (leg == 'ce' ? x.strike > chain.atm : x.strike < chain.atm))
+    .map(x => x.strike)
+    .sort((a, b) => leg == 'ce' ? a - b : b - a);          // nearest OTM first
+  if (!list.length) { msg(`${leg.toUpperCase()}: no OTM strike listed on this expiry`); return; }
+  const sel = document.getElementById(leg + 'StrikeSel');
+  const now = Number(sel.value || ((cfg && !cfg.error && cfg[leg]) ? cfg[leg].strike : 0));
+  const i = list.indexOf(now);
+  if (i >= 0 && i == list.length - 1) {
+    msg(`${leg.toUpperCase()}: ${now} is already the last OTM strike on this expiry`);
+    return;
+  }
+  const next = i < 0 ? list[0] : list[i + 1];
+  const steps = list.indexOf(next) + 1;
+  msg(`${leg.toUpperCase()} OTM ${next} — ${steps} step${steps > 1 ? 's' : ''} off ATM ${chain.atm}, loading…`);
+  await pickStrike(leg, next);
 }
 
 /*
@@ -2139,6 +2290,7 @@ async function stepStrike(leg, dir) {
   strikeStepBusy = true;
   for (const id of ['ceStepDn', 'ceStepUp', 'peStepDn', 'peStepUp'])
     document.getElementById(id).disabled = true;
+  markActiveChips();
   try { await load(); }
   finally {
     strikeStepBusy = false;
@@ -2158,7 +2310,7 @@ async function load() {
   const r = await fetch(`${BASE}/api/setup?index=${index}&offset=${offset}`
     + (ceWant ? `&ceStrike=${ceWant}` : '') + (peWant ? `&peStrike=${peWant}` : ''));
   cfg = await r.json();
-  if (cfg.error) { msg('❌ ' + cfg.error); updateStrikeDist(); return; }   // clear stale badges
+  if (cfg.error) { msg('❌ ' + cfg.error); updateStrikeDist(); markActiveChips(); return; }   // clear stale badges
   const pb = cfg.pickedBy || {};
   if (pb.ce == 'hand' || pb.pe == 'hand') {
     // a hand pick is the headline: say which leg, and what it actually loaded
@@ -2178,6 +2330,8 @@ async function load() {
       `CE ${cfg.ce.strike} (${stepsTxt(cfg.auto.ceSteps) || '?'}) / PE ${cfg.pe.strike} (${stepsTxt(cfg.auto.peSteps) || '?'})` +
       (cfg.auto.atm ? `, ATM ${cfg.auto.atm} · step ${cfg.auto.step}` : ''));
   }
+
+  markActiveChips();                    // the strip shows what really loaded
 
   tokenSlot = {}; exSymbols = {};
   tokenSlot[cfg.spot.token] = 0;
@@ -5459,6 +5613,15 @@ document.getElementById('ceStepDn').onclick = () => stepStrike('ce', -1);
 document.getElementById('ceStepUp').onclick = () => stepStrike('ce', 1);
 document.getElementById('peStepDn').onclick = () => stepStrike('pe', -1);
 document.getElementById('peStepUp').onclick = () => stepStrike('pe', 1);
+document.getElementById('ceOtmBtn').onclick = () => loadOtm('ce');
+document.getElementById('peOtmBtn').onclick = () => loadOtm('pe');
+document.getElementById('ceAutoBtn').onclick = () => pickStrike('ce', '');
+document.getElementById('peAutoBtn').onclick = () => pickStrike('pe', '');
+// one handler for the whole strip: the chips are redrawn on every index change
+document.getElementById('strikeStrip').addEventListener('click', e => {
+  const chip = e.target.closest('.chip');
+  if (chip) pickStrike(chip.dataset.leg, chip.dataset.strike);
+});
 
 // ---- margin / max qty ----
 async function fetchMargin() {
