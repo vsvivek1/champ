@@ -33,6 +33,7 @@
   select,input,button { background:var(--bg); color:var(--text); border:1px solid var(--border); border-radius:4px; padding:5px 8px; font-size:13px; }
   button { cursor:pointer; background:var(--accent); border:none; color:#fff; }
   button.sec { background:var(--panel); border:1px solid var(--border); }
+  button.stepb { padding:2px 6px; font-size:14px; line-height:1; min-width:20px; }
   button:disabled { opacity:.5; cursor:default; }
   .badge { padding:4px 10px; border-radius:4px; font-weight:600; }
   .badge.inside { background:rgba(38,166,154,.15); color:var(--green); }
@@ -919,8 +920,8 @@
   </select>
   <label>strikes away <input id="offset" type="number" value="0" step="1" style="width:60px"></label>
   <label title="OTM strike = spot ± 0.6 × spot × IV × √(D/365), rounded to strike step. IV from India VIX. After Load, the message line shows how many strike steps off the ATM the pick landed; the badge on each option chart keeps that count live. On by default, so a fresh page loads the IV strikes straight away — untick it to use &quot;strikes away&quot; by hand."><input id="autoStrike" type="checkbox" checked> auto (IV)</label>
-  <label title="Pick the CE strike by hand from this expiry's chain. A hand pick beats both &quot;strikes away&quot; and auto (IV), for this leg only — the PE can stay on auto. Press Load after picking. Resets to auto on a page reload, so a stale strike can never come back on its own.">CE <select id="ceStrikeSel" style="width:96px"><option value="">auto</option></select></label>
-  <label title="Pick the PE strike by hand from this expiry's chain. A hand pick beats both &quot;strikes away&quot; and auto (IV), for this leg only — the CE can stay on auto. Press Load after picking. Resets to auto on a page reload, so a stale strike can never come back on its own.">PE <select id="peStrikeSel" style="width:96px"><option value="">auto</option></select></label>
+  <label title="Pick the CE strike by hand from this expiry's chain. A hand pick beats both &quot;strikes away&quot; and auto (IV), for this leg only — the PE can stay on auto. Press Load after picking. Resets to auto on a page reload, so a stale strike can never come back on its own.">CE <button class="sec stepb" id="ceStepDn" title="one strike down (lower strike) and reload">&lsaquo;</button><select id="ceStrikeSel" style="width:96px"><option value="">auto</option></select><button class="sec stepb" id="ceStepUp" title="one strike up (higher strike) and reload">&rsaquo;</button></label>
+  <label title="Pick the PE strike by hand from this expiry's chain. A hand pick beats both &quot;strikes away&quot; and auto (IV), for this leg only — the CE can stay on auto. Press Load after picking. Resets to auto on a page reload, so a stale strike can never come back on its own.">PE <button class="sec stepb" id="peStepDn" title="one strike down (lower strike) and reload">&lsaquo;</button><select id="peStrikeSel" style="width:96px"><option value="">auto</option></select><button class="sec stepb" id="peStepUp" title="one strike up (higher strike) and reload">&rsaquo;</button></label>
   <label title="breakout alert level (default: yday high)">brk↑ <input id="brkUp" type="number" step="0.05" style="width:85px"></label>
   <label title="breakdown alert level (default: yday low)">brk↓ <input id="brkDn" type="number" step="0.05" style="width:85px"></label>
   <label title="sets the timeframe on all three charts at once; each chart also has its own tf picker">tf all <select id="tfSel">
@@ -1348,6 +1349,11 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
   picking; nothing moves until you do. The message line then says which leg was picked by hand.
   <br>The pick is <b>not remembered across reloads</b> and resets when you change index: a strike
   is a one-day decision, and a remembered one would quietly load yesterday's strike tomorrow.
+  <br>The <b>&lsaquo;</b> and <b>&rsaquo;</b> buttons step that leg one strike along the chain and
+  <b>reload at once</b> — no Load press needed. Direction is literal on both legs: <b>&lsaquo;</b> is
+  the lower strike, <b>&rsaquo;</b> the higher one. From <b>auto</b> the first press steps off the
+  strike currently on screen. Both pairs go dead while a load is running, so two fast presses
+  cannot race. At the end of the chain the message line says so and nothing moves.
   <br>This only changes which strikes are charted. The guard, the stop and the risk cap behave
   exactly the same on a hand-picked strike as on an auto one.</div>
 
@@ -2076,6 +2082,47 @@ async function fillStrikeSels() {
     `<option value="${x.strike}">${x.strike}${x.strike == d.atm ? ' · ATM' : ''}</option>`).join('');
   ceSel.innerHTML = opts('ce');
   peSel.innerHTML = opts('pe');
+}
+
+/*
+STRIKE STEPPERS. The < and > buttons walk that leg one strike along the
+chain and reload straight away -- stepping is for looking around, and
+having to press Load after every step would make it useless.
+
+Direction is literal and the same on both legs: < is the lower strike, > is
+the higher one. Not "further OTM", which would mean opposite directions for
+a CE and a PE and would be wrong half the time.
+
+From "auto" the first press starts at the strike that is actually loaded, so
+the step is always relative to the chart in front of you. The buttons are
+disabled while a load runs, or two quick presses would race each other.
+*/
+let strikeStepBusy = false;
+async function stepStrike(leg, dir) {
+  if (strikeStepBusy) return;
+  const sel = document.getElementById(leg + 'StrikeSel');
+  const vals = [...sel.options].map(o => o.value).filter(v => v !== '');
+  if (!vals.length) { msg('no strike list yet — press Load first'); return; }
+
+  const loaded = (cfg && !cfg.error && cfg[leg]) ? String(cfg[leg].strike) : '';
+  let i = vals.indexOf(sel.value || loaded);
+  if (i < 0) i = dir > 0 ? -1 : vals.length;      // nothing matched: step in from the end
+  const next = i + dir;
+  if (next < 0 || next >= vals.length) {
+    msg(`${leg.toUpperCase()}: no strike ${dir > 0 ? 'above' : 'below'} ${vals[Math.max(0, Math.min(i, vals.length - 1))]} on this expiry`);
+    return;
+  }
+
+  sel.value = vals[next];
+  strikeStepBusy = true;
+  for (const id of ['ceStepDn', 'ceStepUp', 'peStepDn', 'peStepUp'])
+    document.getElementById(id).disabled = true;
+  try { await load(); }
+  finally {
+    strikeStepBusy = false;
+    for (const id of ['ceStepDn', 'ceStepUp', 'peStepDn', 'peStepUp'])
+      document.getElementById(id).disabled = false;
+  }
 }
 
 async function load() {
@@ -5357,6 +5404,10 @@ async function sendOrder(mode) {
 document.getElementById('btnTarget').onclick = () => sendOrder('target');
 document.getElementById('btnSl').onclick = () => sendOrder('sl');
 document.getElementById('loadBtn').onclick = load;
+document.getElementById('ceStepDn').onclick = () => stepStrike('ce', -1);
+document.getElementById('ceStepUp').onclick = () => stepStrike('ce', 1);
+document.getElementById('peStepDn').onclick = () => stepStrike('pe', -1);
+document.getElementById('peStepUp').onclick = () => stepStrike('pe', 1);
 
 // ---- margin / max qty ----
 async function fetchMargin() {
