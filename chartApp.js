@@ -1257,7 +1257,7 @@ drifts away from the strike that was picked at 09:20.
 Throws on a bad index or an unresolvable chain; the route turns that into a
 400/500 and the headless loop just retries on its next pass.
 */
-async function loadIndex(index, offsetArg) {
+async function loadIndex(index, offsetArg, pick) {
     const indexKey = String(index || 'NIFTY').toUpperCase();
     const isAuto = String(offsetArg || '') == 'auto';
     const offset = isAuto ? 0 : (parseInt(offsetArg || '0', 10) || 0);
@@ -1297,6 +1297,25 @@ async function loadIndex(index, offsetArg) {
             console.log(`🎛 auto-strike ${indexKey} by IV distance: spot ${spot}, IV ${auto.iv} (${auto.ivSource}), D ${auto.D}, dist ${auto.dist} → CE ${auto.ceStrike} / PE ${auto.peStrike}`);
         }
     }
+    /*
+    HAND-PICKED STRIKES (01/12/2026). The chart window can name the CE strike
+    and the PE strike itself, instead of taking whatever the offset or the
+    auto pick chose. A hand pick wins for that leg only -- the other leg keeps
+    its auto/offset strike -- so one side can be aimed by hand while the other
+    follows the premium band. resolveOptions snaps a strike that is not listed
+    to the nearest one that trades, so a wrong number lands on a real contract
+    instead of failing the Load.
+    */
+    const handCe = pick && Number(pick.ceStrike) > 0 ? Number(pick.ceStrike) : null;
+    const handPe = pick && Number(pick.peStrike) > 0 ? Number(pick.peStrike) : null;
+    if ((handCe != null || handPe != null) && opts && opts.ce && opts.pe) {
+        const wantCe = handCe != null ? handCe : Number(opts.ce.strike);
+        const wantPe = handPe != null ? handPe : Number(opts.pe.strike);
+        opts = resolveOptions(indexKey, spot, 0, { ceStrike: wantCe, peStrike: wantPe }) || opts;
+        console.log(`✋ hand-picked strikes ${indexKey}: CE ${wantCe}${handCe == null ? ' (auto)' : ''}`
+            + ` / PE ${wantPe}${handPe == null ? ' (auto)' : ''}`);
+    }
+
     if (!opts || !opts.ce || !opts.pe) throw new Error("could not resolve CE/PE instruments");
 
     /*
@@ -1325,6 +1344,11 @@ async function loadIndex(index, offsetArg) {
         atm: opts.atm,          // the ATM at Load; the chart recomputes it live from spot
         step: idx.strikeStep,   // so the chart can count strikes away without hardcoding it
         expiry: opts.expiry,
+        // where each leg's strike came from, so the page can say so honestly
+        pickedBy: {
+            ce: handCe != null ? 'hand' : (auto ? 'auto' : 'offset'),
+            pe: handPe != null ? 'hand' : (auto ? 'auto' : 'offset'),
+        },
         ce: { token: Number(opts.ce.instrument_token), tradingsymbol: opts.ce.tradingsymbol, strike: Number(opts.ce.strike), exchange: opts.ce.exchange, lot_size: opts.ce.lot_size },
         pe: { token: Number(opts.pe.instrument_token), tradingsymbol: opts.pe.tradingsymbol, strike: Number(opts.pe.strike), exchange: opts.pe.exchange, lot_size: opts.pe.lot_size },
     };
@@ -7067,12 +7091,60 @@ async function main() {
     */
     app.get('/api/setup', async (req, res) => {
         try {
-            const out = await loadIndex(req.query.index, req.query.offset);
+            const out = await loadIndex(req.query.index, req.query.offset, {
+                ceStrike: req.query.ceStrike, peStrike: req.query.peStrike,
+            });
             res.json(out);
         } catch (e) {
             console.log(e, "❌ /api/setup");
             res.status(/index must be|could not resolve/.test(String(e.message)) ? 400 : 500)
                 .json({ error: String(e.message || e) });
+        }
+    });
+
+    /*
+    The strike list the chart window's CE/PE pickers are built from: every
+    strike listed for this index's nearest expiry, which legs exist on it,
+    and the live ATM so the page can mark it. Read-only -- picking a strike
+    changes nothing until Load is pressed.
+    */
+    app.get('/api/strikes', async (req, res) => {
+        try {
+            const indexKey = String(req.query.index || 'NIFTY').toUpperCase();
+            const idx = INDICES[indexKey];
+            if (!idx) return res.status(400).json({ error: "index must be one of " + indexKeys().join(', ') });
+
+            const ltpData = await kite.getLTP([idx.spotKey]);
+            const spot = ltpData[idx.spotKey].last_price;
+
+            const today = dayjs().startOf('day');
+            const chain = optionInstruments.filter(i =>
+                i.exchange == idx.optExchange && i.name == idx.optName &&
+                dayjs(i.expiry).isAfter(today.subtract(1, 'day'))
+            );
+            if (chain.length == 0) return res.status(400).json({ error: "no option chain for " + indexKey });
+
+            const expiry = chain.map(i => dayjs(i.expiry).format('YYYY-MM-DD')).sort()[0];
+            const atExpiry = chain.filter(i => dayjs(i.expiry).format('YYYY-MM-DD') == expiry);
+
+            const rows = new Map();
+            for (const i of atExpiry) {
+                const k = Number(i.strike);
+                if (!(k > 0)) continue;
+                const row = rows.get(k) || { strike: k, ce: false, pe: false };
+                if (i.instrument_type == 'CE') row.ce = true;
+                if (i.instrument_type == 'PE') row.pe = true;
+                rows.set(k, row);
+            }
+
+            res.json({
+                index: indexKey, expiry, step: idx.strikeStep, spot,
+                atm: Math.round(spot / idx.strikeStep) * idx.strikeStep,
+                strikes: [...rows.values()].sort((a, b) => a.strike - b.strike),
+            });
+        } catch (e) {
+            console.log(e, "❌ /api/strikes");
+            res.status(500).json({ error: String(e.message || e) });
         }
     });
 

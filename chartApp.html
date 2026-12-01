@@ -919,6 +919,8 @@
   </select>
   <label>strikes away <input id="offset" type="number" value="0" step="1" style="width:60px"></label>
   <label title="OTM strike = spot ± 0.6 × spot × IV × √(D/365), rounded to strike step. IV from India VIX. After Load, the message line shows how many strike steps off the ATM the pick landed; the badge on each option chart keeps that count live. On by default, so a fresh page loads the IV strikes straight away — untick it to use &quot;strikes away&quot; by hand."><input id="autoStrike" type="checkbox" checked> auto (IV)</label>
+  <label title="Pick the CE strike by hand from this expiry's chain. A hand pick beats both &quot;strikes away&quot; and auto (IV), for this leg only — the PE can stay on auto. Press Load after picking. Resets to auto on a page reload, so a stale strike can never come back on its own.">CE <select id="ceStrikeSel" style="width:96px"><option value="">auto</option></select></label>
+  <label title="Pick the PE strike by hand from this expiry's chain. A hand pick beats both &quot;strikes away&quot; and auto (IV), for this leg only — the CE can stay on auto. Press Load after picking. Resets to auto on a page reload, so a stale strike can never come back on its own.">PE <select id="peStrikeSel" style="width:96px"><option value="">auto</option></select></label>
   <label title="breakout alert level (default: yday high)">brk↑ <input id="brkUp" type="number" step="0.05" style="width:85px"></label>
   <label title="breakdown alert level (default: yday low)">brk↓ <input id="brkDn" type="number" step="0.05" style="width:85px"></label>
   <label title="sets the timeframe on all three charts at once; each chart also has its own tf picker">tf all <select id="tfSel">
@@ -1336,6 +1338,18 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
   quantity cap will cut size — that is correct, not a fault.
   <br>Strike steps differ too (NIFTY 50, SENSEX 100, BANKNIFTY 100, FINNIFTY 50, MIDCPNIFTY 25, BANKEX 100),
   and the server sends the step with every Load, so "strikes away" and the steps badge follow it on their own.</div>
+
+  <h4>CE / PE strike pickers</h4>
+  <div>The two dropdowns next to <b>auto (IV)</b> hold every strike listed for the nearest expiry,
+  so anything on the list is a contract that really trades. Leave one on <b>auto</b> and that leg
+  keeps its usual strike (auto (IV), or "strikes away" when auto is off). Pick a strike and that
+  leg loads exactly it — <b>a hand pick beats both auto (IV) and "strikes away"</b>, and it beats
+  them per leg, so you can aim the CE by hand and leave the PE on auto. Press <b>Load</b> after
+  picking; nothing moves until you do. The message line then says which leg was picked by hand.
+  <br>The pick is <b>not remembered across reloads</b> and resets when you change index: a strike
+  is a one-day decision, and a remembered one would quietly load yesterday's strike tomorrow.
+  <br>This only changes which strikes are charted. The guard, the stop and the risk cap behave
+  exactly the same on a hand-picked strike as on an auto one.</div>
 
   <h4>auto (IV) strike selection</h4>
   <div><b>On by default</b> — opening the page loads the IV-picked strikes with no clicks, and
@@ -2030,18 +2044,60 @@ async function fillIndexSel() {
     }
   } catch (e) { /* static NIFTY/SENSEX stay */ }
   if (want && [...sel.options].some(o => o.value == want)) sel.value = want;
-  sel.onchange = () => { try { localStorage.setItem(IDX_KEY, sel.value); } catch (e) {} };
+  sel.onchange = () => {
+    try { localStorage.setItem(IDX_KEY, sel.value); } catch (e) {}
+    fillStrikeSels();           // a NIFTY strike means nothing on SENSEX
+  };
+}
+
+/*
+CE / PE STRIKE PICKERS (01/12/2026). Built from the nearest expiry's real
+chain, so every option on the list is a contract that trades. "auto" is the
+first option and the default: the strike then comes from auto (IV) or from
+"strikes away", exactly as before. Picking a strike here overrides that for
+that leg only.
+
+Deliberately NOT remembered across reloads. A strike is a one-day decision --
+remembering it would quietly load yesterday's far-OTM pick tomorrow morning,
+which is the sort of thing that is only noticed after the money is in.
+*/
+async function fillStrikeSels() {
+  const index = document.getElementById('indexSel').value;
+  const ceSel = document.getElementById('ceStrikeSel');
+  const peSel = document.getElementById('peStrikeSel');
+  const blank = '<option value="">auto</option>';
+  let d = null;
+  try { d = await (await fetch(`${BASE}/api/strikes?index=${index}`)).json(); } catch (e) { }
+  if (!d || d.error || !Array.isArray(d.strikes) || !d.strikes.length) {
+    ceSel.innerHTML = blank; peSel.innerHTML = blank;   // auto still works
+    return;
+  }
+  const opts = leg => blank + d.strikes.filter(x => x[leg]).map(x =>
+    `<option value="${x.strike}">${x.strike}${x.strike == d.atm ? ' · ATM' : ''}</option>`).join('');
+  ceSel.innerHTML = opts('ce');
+  peSel.innerHTML = opts('pe');
 }
 
 async function load() {
   const index = document.getElementById('indexSel').value;
   const offset = document.getElementById('autoStrike').checked ? 'auto'
     : (document.getElementById('offset').value || 0);
+  // empty = auto; a picked strike wins over both offset and auto (IV)
+  const ceWant = document.getElementById('ceStrikeSel').value;
+  const peWant = document.getElementById('peStrikeSel').value;
   msg('loading…');
-  const r = await fetch(`${BASE}/api/setup?index=${index}&offset=${offset}`);
+  const r = await fetch(`${BASE}/api/setup?index=${index}&offset=${offset}`
+    + (ceWant ? `&ceStrike=${ceWant}` : '') + (peWant ? `&peStrike=${peWant}` : ''));
   cfg = await r.json();
   if (cfg.error) { msg('❌ ' + cfg.error); updateStrikeDist(); return; }   // clear stale badges
-  if (cfg.auto && cfg.auto.by == 'premium') {
+  const pb = cfg.pickedBy || {};
+  if (pb.ce == 'hand' || pb.pe == 'hand') {
+    // a hand pick is the headline: say which leg, and what it actually loaded
+    const leg = (k, o) => pb[k] == 'hand'
+      ? `${k.toUpperCase()} ${o.strike} by hand`
+      : `${k.toUpperCase()} ${o.strike} (${pb[k]})`;
+    msg(`✋ ${leg('ce', cfg.ce)} / ${leg('pe', cfg.pe)} — ATM ${cfg.atm} · step ${cfg.step} · exp ${cfg.expiry}`);
+  } else if (cfg.auto && cfg.auto.by == 'premium') {
     // picked by premium: say the premium, and what the band buys
     msg(`🎛 auto: premium band ₹${cfg.auto.lo}-${cfg.auto.hi}` +
       (cfg.auto.inBand ? '' : ' (nothing listed inside it, took the nearest)') + ' → ' +
@@ -6811,6 +6867,7 @@ async function boot() {
   // raised it is long gone by now
   refreshLockAsk();
   await fillIndexSel();     // before load(), or load() asks for the wrong index
+  fillStrikeSels();         // not awaited: the pickers default to auto anyway
   load();
 }
 
