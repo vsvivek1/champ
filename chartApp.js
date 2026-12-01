@@ -119,7 +119,7 @@ const { getTodaysAccessToken } = require('./getTodaysAccessToken.js');
 const { ensureTodaysAccessToken, loginStatus } = require('./ensureAccessToken.js');
 const AccessTokens = require('./models/AccessTokens');
 const { getKiteConnectInstance, getTickerInstance } = require('./getKiteConnectInstance.js');
-const { placeOrderInFreezeChunks } = require('./placeOrderInFreezeChunks.js');
+const { placeOrderInFreezeChunks: placeChunksRaw } = require('./placeOrderInFreezeChunks.js');
 const { initAlerts, alertPhone, marketOpenIst, alertStatus } = require('./chartAlerts.js');
 const claudeLock = require('./claudeLock.js');
 const { createMockBroker } = require('./mockBroker.js');
@@ -887,6 +887,12 @@ async function exitAllLongs(only, reason) {
             ids.push(...newIds);
         }
         noteExitReason(p.instrument_token, reason || 'manual_exit');
+        /*
+        The exit is now in flight. Until it settles the guard must not treat
+        "no resting SELL" as a bare position and place a new SL behind it --
+        that is exactly how a flat position used to end up short.
+        */
+        holdExit(p.instrument_token);
         console.log(`🚨 EXIT ${p.tradingsymbol}: ${p.quantity} qty @ ${price} → ${ids.join(',')}`);
         done.push({ tradingsymbol: p.tradingsymbol, quantity: p.quantity, price, order_ids: ids });
     }
@@ -1606,6 +1612,126 @@ const breachSymbolByToken = new Map();
 
 // a modify fired from an earlier tick is still in flight for this token
 const exitInProgressByToken = new Set();
+
+/*
+01/12/2026 -- THE REVERSE SL BUG.
+An exit was given by hand. That exit used up the resting SELL, so the next
+guard pass saw "a long with no resting SELL" on a snapshot taken a moment
+before the fill, and placed a FRESH SL SELL for the whole quantity. The exit
+filled, the position went flat, and the leftover SL fired into a SHORT.
+
+Fix: every SELL this process sends now goes through one gate. Just before the
+order leaves, we re-read positions and orders and allow only the quantity that
+is really held and not already covered by a resting SELL. Held nothing -> no
+SELL goes out at all. So no exit of any kind can be followed by a reverse
+order, and five duplicate SL sets can never add up to more than the position.
+
+placeOrderInFreezeChunks is the single door every order goes through, so the
+gate sits here and the call sites stay as they are.
+*/
+
+// token -> { at, qty } SELLs we sent in the last few seconds (Kite's order
+// book can lag a second, and a lagged order looks like no cover at all)
+const sellSentByToken = new Map();
+// token -> { at, qty } the BUY that just filled. getPositions() may not show
+// it yet, and a stale zero must never stop the first SL from going out.
+const buyFilledByToken = new Map();
+const SELL_MEMORY_MS = 25000;
+
+/*
+Mark a token as "being exited" for a while. Self-clearing, so a failed or
+unfilled exit cannot keep the guard quiet for the rest of the day.
+*/
+const EXIT_HOLD_MS = 90000;
+function holdExit(token) {
+    const t = Number(token);
+    exitInProgressByToken.add(t);
+    setTimeout(() => exitInProgressByToken.delete(t), EXIT_HOLD_MS);
+}
+
+function noteSellSent(token, qty) {
+    const t = Number(token);
+    const prev = sellSentByToken.get(t);
+    const live = prev && Date.now() - prev.at < SELL_MEMORY_MS ? prev.qty : 0;
+    sellSentByToken.set(t, { at: Date.now(), qty: live + qty });
+}
+
+function noteBuyFilled(token, qty) {
+    buyFilledByToken.set(Number(token), { at: Date.now(), qty });
+    sellSentByToken.delete(Number(token));   // a new entry, old cover is gone
+}
+
+/*
+How much of this symbol may still be sold: held now, minus what a resting
+SELL already covers, minus what we sent in the last few seconds.
+*/
+async function sellableQty(tradingsymbol, token) {
+    const t = Number(token);
+    const [positions, orders] = await Promise.all([
+        kiteRetry(() => kite.getPositions()),
+        kiteRetry(() => kite.getOrders())
+    ]);
+    const pos = (positions.net || []).find(p => p.tradingsymbol == tradingsymbol);
+    let held = pos && pos.quantity > 0 ? pos.quantity : 0;
+
+    const buy = buyFilledByToken.get(t);
+    if (buy && Date.now() - buy.at < SELL_MEMORY_MS) held = Math.max(held, buy.qty);
+    if (held <= 0) return 0;
+
+    let covered = 0;
+    for (const o of orders) {
+        if (o.tradingsymbol != tradingsymbol) continue;
+        if (o.transaction_type != "SELL") continue;
+        if (!RESTING_ORDER_STATUSES.includes(o.status)) continue;
+        covered += (o.quantity || 0) - (o.filled_quantity || 0);
+    }
+    const sent = sellSentByToken.get(t);
+    if (sent && Date.now() - sent.at < SELL_MEMORY_MS) covered = Math.max(covered, sent.qty);
+
+    return Math.max(0, held - covered);
+}
+
+/*
+Same signature as the module it wraps. BUY orders pass straight through; an
+option SELL is clamped to what is really sellable first.
+*/
+async function placeOrderInFreezeChunks(kiteArg, orderParams, lotSize) {
+
+    const sym = orderParams.tradingsymbol;
+    const isOptionSell = orderParams.transaction_type == "SELL" &&
+        OPTION_EXCHANGES.includes(orderParams.exchange || 'NFO');
+
+    if (!isOptionSell) return placeChunksRaw(kiteArg, orderParams, lotSize);
+
+    const token = Number(orderParams.instrument_token ||
+        tokenBySymbol.get(sym) || 0);
+
+    let allowed = null;
+    try {
+        allowed = await sellableQty(sym, token);
+    } catch (e) {
+        // could not check: keep the old behaviour rather than sit on an exit
+        console.log(`⚠️ ${sym}: could not check the held quantity (${String(e.message || e).slice(0, 80)}) — sending the SELL as asked`);
+    }
+
+    if (allowed != null) {
+        if (allowed <= 0) {
+            console.log(`🛡️ BLOCKED a SELL of ${orderParams.quantity} ${sym}: nothing is held and uncovered right now (this is the reverse-SL guard)`);
+            await alertPhone('🛡️ Reverse SELL blocked',
+                `${sym}: the app tried to sell ${orderParams.quantity} but nothing is held and uncovered. No order was sent.`,
+                { key: `revsell:${sym}:${Date.now()}` }).catch(() => {});
+            return [];
+        }
+        if (allowed < orderParams.quantity) {
+            console.log(`🛡️ ${sym}: SELL asked for ${orderParams.quantity}, only ${allowed} is held and uncovered — sending ${allowed}`);
+            orderParams = { ...orderParams, quantity: allowed };
+        }
+    }
+
+    const ids = await placeChunksRaw(kiteArg, orderParams, lotSize);
+    if (token) noteSellSent(token, orderParams.quantity);
+    return ids;
+}
 
 // tokens the guard needs ticks for (an open position), so setChartedTokens
 // never unsubscribes one
@@ -4221,7 +4347,28 @@ function logClosedTrade({ tradingsymbol, position, sellPrice, fallbackQty, token
 Places THE resting SELL on a fill: a LIMIT target or an SL, per
 guardSettings.json (or this entry's one-shot override).
 */
-async function placeFirstOrder({ instrument_token, tradingsymbol, exchange, quantity, buyPrice }) {
+/*
+One placement at a time per token. A BUY fill and the 15-second guard pass can
+land together, and each used to place its own full set of SL chunks -- that is
+where the duplicate SL sets (five for one position on 01/12/2026) came from.
+*/
+const placingFirstByToken = new Set();
+
+async function placeFirstOrder(args) {
+    const t = Number(args.instrument_token);
+    if (placingFirstByToken.has(t)) {
+        console.log(`⏭ ${args.tradingsymbol}: the first order is already going out — not placing a second set`);
+        return;
+    }
+    placingFirstByToken.add(t);
+    try {
+        return await placeFirstOrderInner(args);
+    } finally {
+        placingFirstByToken.delete(t);
+    }
+}
+
+async function placeFirstOrderInner({ instrument_token, tradingsymbol, exchange, quantity, buyPrice }) {
     lastEntryAt = Date.now(); lastEntrySym = tradingsymbol;   // the impulse gate's clock
 
     const s = readGuardSettings();
@@ -6232,6 +6379,8 @@ async function guardRefresh() {
         guardPositionByToken.clear();
 
         if (netLong.length == 0) {
+            buyFilledByToken.clear();   // nothing is held, so nothing may be sold
+            sellSentByToken.clear();
             enforceQtyByToken.clear();
             enforceSeeded = true; // flat at this pass: anything later is new by definition
             guardRestingByToken.clear();
@@ -6430,6 +6579,7 @@ async function guardOnOrderUpdate(u) {
     if (transaction_type == "BUY") {
 
         actualBuyPriceByToken.set(token, u.average_price);
+        noteBuyFilled(token, quantity);   // the SELL gate must know this is held
         guardSubscribeToken(token);
         startTradeCtx(token, { tradingsymbol, entry: u.average_price, qty: quantity });
 
@@ -6452,6 +6602,13 @@ async function guardOnOrderUpdate(u) {
     }
 
     if (transaction_type == "SELL") {
+
+        /*
+        A SELL filled, so the BUY-fill memory the SELL gate uses as a floor is
+        stale from here on. Without this a scalp bought and exited inside 25
+        seconds would still look "held" to the gate.
+        */
+        buyFilledByToken.delete(token);
 
         // position may be flat now -- cancel any leftover resting SELLs (but
         // leave them if quantity remains: freeze chunks still protecting the
