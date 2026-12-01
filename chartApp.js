@@ -1010,10 +1010,13 @@ async function fireTrigger(trig, spotLtp) {
         } else {
             // the gate still runs at fire time -- it was armed minutes ago and
             // the clock/streak/lock may have turned since. For a level buy it
-            // only WARNS; the account rules (LEVEL_HARD) still skip the fire.
+            // only WARNS; LEVEL_HARD (naked position, price floor) still skips
+            // the fire, and a money brake cuts the size to a quarter.
             const g = noTradeChecks({ premium: optLtp, tradingsymbol: trig.tradingsymbol });
+            let moneyAtFire = false;
             if (g.blocked) {
                 const hard = levelHardBlockers(g);
+                const money = levelMoneyBlockers(g);
                 const why = g.blockers.map(b => b.label).join(' | ');
                 if (hard.length) {
                     const hardWhy = hard.map(b => b.label).join(' | ');
@@ -1023,6 +1026,12 @@ async function fireTrigger(trig, spotLtp) {
                 }
                 fireWarn = why;
                 console.log(`⚠️ trigger #${trig.id} ${trig.tradingsymbol}: fired OVER A WARNING — ${why} (level buy: warn only)`);
+                if (money.length) {
+                    moneyAtFire = true;
+                    console.log(`‼️ trigger #${trig.id} ${trig.tradingsymbol}: MONEY BRAKE OVERRULED — `
+                        + money.map(b => `${b.label} — ${b.detail}`).join(' | ')
+                        + ` — firing at QUARTER quantity instead of skipping`);
+                }
             }
             const price = roundToTick(optLtp * 1.02); // marketable LIMIT
             // chop warning: the trigger still fires, but at half size (min one lot)
@@ -1032,11 +1041,13 @@ async function fireTrigger(trig, spotLtp) {
                 buyQty = Math.max(lot, Math.floor(buyQty / 2 / lot) * lot);
                 console.log(`⚠️ trigger #${trig.id} ${trig.tradingsymbol}: ${g.halfWhy} — HALF quantity, ${trig.quantity} → ${buyQty}`);
             }
-            if (trig.quarter) {
+            if (trig.quarter || moneyAtFire) {
                 const lot = lotSizeByToken.get(Number(trig.token)) || 1;
                 const was = buyQty;
                 buyQty = Math.max(lot, Math.floor(buyQty / 4 / lot) * lot);
-                console.log(`⚠️ trigger #${trig.id} ${trig.tradingsymbol}: armed through a veto — QUARTER quantity, ${was} → ${buyQty}`);
+                console.log(`⚠️ trigger #${trig.id} ${trig.tradingsymbol}: `
+                    + (moneyAtFire ? 'money brake overruled' : 'armed through a veto')
+                    + ` — QUARTER quantity, ${was} → ${buyQty}`);
             }
             // must be on disk before the BUY: the fill can land immediately
             if (trig.firstOrder) setFirstOrderOverride(trig.token, trig.firstOrder);
@@ -3220,15 +3231,55 @@ in the checklist, and is marked `waived` with the reason -- it just does not
 block. The checklist must never quietly lose a line, or it starts lying
 about why an order went out.
 
-WHAT IS NEVER WAIVED, whatever a setup asks for: the day loss cap, the loss
-streak, the trade cap, the exit lockout, an open position with no resting
-SELL, the open-position limit, already holding the symbol, and the premium
-and price floors. Those are not opinions about the tape -- they are the
-things that stop one bad afternoon becoming a bad month, and a setup is not
-allowed to vote on them.
+WHAT A SETUP MAY NEVER WAIVE ON ITS OWN, whatever it asks for: the day loss
+cap, the loss streak, the trade cap, the exit lockout, an open position with
+no resting SELL, the open-position limit, already holding the symbol, and
+the premium and price floors. Those are not opinions about the tape, so a
+setup, a trigger or the autopilot is not allowed to vote on them.
 */
-const NEVER_WAIVED = ['dayloss', 'streak', 'cap', 'lock', 'guarded',
+const NO_BLIND_WAIVE = ['dayloss', 'streak', 'cap', 'lock', 'guarded',
     'open_count', 'same_symbol', 'premium', 'minprice', 'slwide', 'runup'];
+
+/*
+WARN, DO NOT PREVENT (01/12/2026, user's instruction: "the more u prevent
+the more i bye pass u . so dont prevent give a warning or 1/4 the offer or
+proceed any way").
+
+A hard refusal here does not stop the trade. It only moves the trade to
+Kite, where there is no stop, no size cut and no record. On 01/12/2026 the
+gate refused 188 setups and every single order of the day was still placed
+-- by hand, outside this app. A rule that is bypassed protects nothing.
+
+So the money rules now ASK instead of refuse. The day loss cap, the loss
+streak, the trade cap, the exit lockout, the open-position limit, the
+same-symbol rule and the premium ceiling all go through the same one-shot
+ticket as the tape rules: the order comes back with a loud warning, and the
+second click takes it at ONE QUARTER quantity. The rule still fires, the
+warning still says the number, the log still records that it was overruled
+-- but the trade stays inside the app, with a stop on it.
+
+MONEY_RULES is only for wording: these rows are warned about in stronger
+language than a tape opinion, because overruling them costs money, not
+accuracy.
+*/
+const MONEY_RULES = ['dayloss', 'streak', 'cap', 'lock',
+    'open_count', 'same_symbol', 'premium'];
+
+/*
+WHAT STILL REFUSES, with no button of any kind:
+
+  guarded   an open position with no resting SELL. Not willpower -- the
+            guard cannot size or protect a position it is still fixing, and
+            buying more mid-repair is how a stop ends up on the wrong
+            quantity.
+  minprice  the price floor. A one-rupee option is not a trade.
+  slwide    the wide stop
+  runup     the run-up
+            -- both of these already have their OWN ask-and-confirm path a
+            few lines below, so they must not fall into the general quarter
+            ticket as well.
+*/
+const NEVER_WAIVED = ['guarded', 'minprice', 'slwide', 'runup'];
 
 /*
 A LEVEL BUY ONLY WARNS (01/12/2026, user's instruction: "for level buy just
@@ -3242,19 +3293,29 @@ for these two paths every tape-opinion rule, plus the wide-stop and run-up
 questions, is downgraded to a WARNING: the trigger arms, the trigger fires,
 and the reason is logged, broadcast and sent to the phone.
 
-What still refuses is the account, not the entry: the day loss cap, the
-losing streak, the capital cap, the lock, an already-guarded symbol, the
-open-position count, the same symbol twice, and the premium/min-price
-limits. None of those are an opinion about the level -- they are about how
-much money and how many positions are allowed to be at risk at all, and a
-level buy cannot be allowed to walk past them.
+The money rules used to refuse a level buy outright. Since 01/12/2026 they
+do not (user's instruction: "dont prevent give a warning or 1/4 the offer
+or proceed any way"). A refused level buy was not a trade avoided -- the
+same trade went to Kite at full size with no stop on it. So the day loss
+cap, the streak, the trade cap, the lock, the open-position count, the same
+symbol and the premium ceiling now WARN and cut the size to a quarter: the
+trigger arms, the trigger fires, the warning says which brake was overruled,
+and the position is at least small and guarded.
+
+Only two things still skip the fire, and neither is about willpower: an
+open position with no resting SELL (the guard cannot size what it is still
+repairing) and the price floor (a one-rupee option is not a trade).
 */
-const LEVEL_HARD = ['dayloss', 'streak', 'cap', 'lock', 'guarded',
-    'open_count', 'same_symbol', 'premium', 'minprice'];
+const LEVEL_HARD = ['guarded', 'minprice'];
 
 // the blockers a level buy must still obey; [] = nothing hard, only warnings
 function levelHardBlockers(g) {
     return (g && g.blocked ? g.blockers : []).filter(b => LEVEL_HARD.includes(b.code));
+}
+
+// money brakes on a level buy: not a refusal, a warning at 1/4 quantity
+function levelMoneyBlockers(g) {
+    return (g && g.blocked ? g.blockers : []).filter(b => MONEY_RULES.includes(b.code));
 }
 
 const WAIVED_BY_KIND = {
@@ -3673,10 +3734,11 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
     maxStopPct and walk it straight through the gate -- the same "change
     something else and take it anyway" behaviour, one level down.
 
-    NEVER WAIVED. speedgreen and holdlow waive most of the gate because
-    they are defined by what the gate vetoes, but neither of them has
-    anything to say about how far the stop is. "Don't take the trade" was
-    unconditional, so it is in NEVER_WAIVED.
+    NEVER BLINDLY WAIVED. speedgreen and holdlow waive most of the gate
+    because they are defined by what the gate vetoes, but neither of them
+    has anything to say about how far the stop is. "Don't take the trade"
+    was unconditional, so it is in NO_BLIND_WAIVE -- and it keeps its own
+    ask-and-confirm question for a hand click.
     */
     if (premium > 0 && s.maxStopPct > 0) {
         const gset = readGuardSettings();
@@ -3778,13 +3840,14 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
     /*
     waive '*' = every tape-opinion rule, whatever it turns out to be. The B1
     test button uses it: a one-lot test of the order path should not be
-    argued with by the tape. NEVER_WAIVED still filters the list, so '*'
+    argued with by the tape. NO_BLIND_WAIVE still filters the list, so '*'
     can never reach the money rules -- it is a shorthand for "all the
-    waivable ones", not a master key.
+    waivable ones", not a master key. The money rules can only be overruled
+    by a hand click on the warning, never by a setup saying so.
     */
     const waived = waive === '*'
-        ? chk.filter(c => !NEVER_WAIVED.includes(c.code)).map(c => c.code)
-        : [].concat(waive || []).filter(k => !NEVER_WAIVED.includes(k));
+        ? chk.filter(c => !NO_BLIND_WAIVE.includes(c.code)).map(c => c.code)
+        : [].concat(waive || []).filter(k => !NO_BLIND_WAIVE.includes(k));
     if (waived.length) {
         for (const c of chk) {
             if (!c.blocked || !waived.includes(c.code)) continue;
@@ -3908,11 +3971,17 @@ function sweepRunupTickets(ttlSec) {
 }
 
 /*
-Quarter tickets (27/11/2026): a veto made ONLY of tape-opinion rules
-(nothing from NEVER_WAIVED) may be taken by hand at ONE QUARTER
-quantity. Same one-shot shape as slwide/runup. The money rules — day
-loss, streak, trade cap, lockout, naked position, premium floors —
-never get this button.
+Quarter tickets (27/11/2026, widened 01/12/2026): a veto may be taken by
+hand at ONE QUARTER quantity. Same one-shot shape as slwide/runup.
+
+It started as tape opinions only. Since 01/12/2026 the money rules — day
+loss, streak, trade cap, lockout, open-position limit, same symbol,
+premium ceiling — get this button too, because refusing them did not stop
+the trade, it only sent the trade to Kite with no stop on it. The warning
+is louder for those rows, and the override is written to the log.
+
+Still no button, ever: an open position with no resting SELL, the price
+floor, and the two rules that ask their own question (slwide, runup).
 */
 const quarterTickets = new Map();    // id -> { tradingsymbol, premium, at, codes }
 let quarterTicketSeq = 1;
@@ -4065,12 +4134,17 @@ function entryBlocked(res, opts) {
     }
 
     /*
-    THE QUARTER OPTION (27/11/2026, user's instruction). Any veto made
-    only of tape-opinion rules — nothing from NEVER_WAIVED in the list —
+    THE QUARTER OPTION (27/11/2026, widened 01/12/2026). Any veto with
+    nothing from NEVER_WAIVED in it — tape opinions AND the money rules —
     can still be taken by hand at ONE QUARTER quantity. The modal gets a
     second button; the confirmed click rides the same one-shot ticket
     machinery, and the entry paths cut the quantity to 1/4 exactly like
     the run-up confirm does.
+
+    When a money rule is in the list the wording changes, not the
+    mechanism: the page says plainly which brake is being overruled and
+    what the number is, and the override is printed in capitals so it
+    cannot be missed in the log.
     */
     if (!ask && o.confirmable && g.blockers.length
         && g.blockers.every(b => !NEVER_WAIVED.includes(b.code))) {
@@ -4084,7 +4158,10 @@ function entryBlocked(res, opts) {
         if (t && sameSym && samePx) {
             g.quarterQty = true;
             g.quarterWhy = `veto (${t.codes}) taken by hand — 1/4 quantity`;
+            const moneyTaken = String(t.codes || '').split(', ').filter(c => MONEY_RULES.includes(c));
             console.log(`⚠️ VETO TAKEN BY HAND AT 1/4: ${o.tradingsymbol} @ ₹${o.premium} — ${t.codes}`);
+            if (moneyTaken.length) console.log(`‼️ MONEY BRAKE OVERRULED BY HAND: ${moneyTaken.join(', ')}`
+                + ` — ${o.tradingsymbol} @ ₹${o.premium}, going in at 1/4 quantity`);
             return false;
         }
         if (t) console.log(`↻ quarter ticket ${o.confirm} no longer fits `
@@ -4097,6 +4174,8 @@ function entryBlocked(res, opts) {
         ask = {
             id, kind: 'quarter', tradingsymbol: o.tradingsymbol, premium: o.premium,
             codes: g.blockers.map(b => b.label),
+            // which of them are money brakes, so the page can warn harder
+            money: g.blockers.filter(b => MONEY_RULES.includes(b.code)).map(b => b.label),
             validSec: s.maxStopAskSec, bandPct: s.maxStopAskBand
         };
     }
@@ -7570,9 +7649,10 @@ async function main() {
                 /*
                 B1 is a test of the path, not an opinion about the tape, so
                 it waives every tape-opinion rule. The money rules
-                (NEVER_WAIVED) still refuse it, and slwide/runup still ask
-                their two-click question -- a one-lot test is not a reason
-                to stop counting the day's losses.
+                (NO_BLIND_WAIVE) are not waived by the press: they still
+                stop B1 and ask their one-quarter question, and slwide/runup
+                still ask their two-click one -- a one-lot test is not a
+                reason to stop counting the day's losses.
                 */
                 if (byLots) gateOpts.waive = '*';
                 if (entryBlocked(res, gateOpts)) return;
@@ -8183,6 +8263,9 @@ async function main() {
                 // hard = the gate refuses the order; soft = it only colours the row
                 hard: !!c.hard,
                 never: NEVER_WAIVED.includes(c.code),
+                // a money brake: warns and offers 1/4, never silently waived
+                money: MONEY_RULES.includes(c.code),
+                blindWaive: !NO_BLIND_WAIVE.includes(c.code),
                 waivedFor: Object.keys(WAIVED_BY_KIND).filter(k => WAIVED_BY_KIND[k].includes(c.code)),
                 theory: RULE_THEORY[c.code] || null,
             }));
@@ -8211,6 +8294,7 @@ async function main() {
                 },
                 gates, noTrade: nt,
                 waivers: WAIVED_BY_KIND, neverWaived: NEVER_WAIVED,
+                moneyRules: MONEY_RULES, noBlindWaive: NO_BLIND_WAIVE,
                 autopilot: apCfg,
                 confidence: {
                     live: false,        // built and measured, not wired into the gate yet
@@ -8471,13 +8555,16 @@ async function main() {
         Arming a BUY is an entry decision too -- gated now and again at fire
         time. The wide-stop question is NOT asked here: the second gate runs
         minutes later with nobody watching, so a wide stop confirmed at arm
-        time would be a yes to a price that no longer exists. The QUARTER
-        question IS asked (27/11/2026, user's instruction): a tape-opinion
-        veto may be overruled by hand, and the trigger then carries a
-        quarter flag -- it fires at 1/4 quantity, and a fire-time veto of
-        the same tape-opinion kind no longer skips it.
+        time would be a yes to a price that no longer exists.
+
+        Nothing is asked on this path any more. A tape-opinion veto is only
+        a warning on a level buy, and since 01/12/2026 a money brake is a
+        warning too -- it arms the trigger at QUARTER quantity instead of
+        refusing it. Only a naked position or the price floor (LEVEL_HARD)
+        stops the arm.
         */
         let armWarn = null;
+        let quarterArmed = false;
         if (act == 'buy') {
             const g = noTradeChecks({ premium: wat == 'option' ? lvl : undefined, tradingsymbol });
             const hard = levelHardBlockers(g);
@@ -8492,11 +8579,15 @@ async function main() {
                 armWarn = g.blockers.map(b => b.label).join(' | ');
                 console.log(`⚠️ level BUY trigger armed OVER A WARNING — `
                     + g.blockers.map(b => `${b.label} — ${b.detail}`).join(' | '));
+                const money = levelMoneyBlockers(g);
+                if (money.length) {
+                    quarterArmed = true;
+                    console.log(`‼️ level BUY trigger: MONEY BRAKE OVERRULED — `
+                        + money.map(b => b.label).join(' | ')
+                        + ` — arming at QUARTER quantity`);
+                }
             }
         }
-        // no quarter question any more on this path: a level buy is not vetoed,
-        // so there is nothing to overrule and nothing to pay 3/4 of the size for
-        const quarterArmed = false;
         // 'exitall' spans every long, so there is no single option price to watch
         if (wat == 'option' && act == 'exitall') {
             return res.status(400).json({ error: "exitall can only be watched on the spot" });
@@ -8510,7 +8601,7 @@ async function main() {
             token: act == 'exitall' ? 0 : Number(token),
             quantity: qty, // sell/exitall use live position qty at fire time
             firstOrder: fo, // null = whatever guardSettings.json says at fill time
-            quarter: quarterArmed, // kept for triggers restored from disk; always false now
+            quarter: quarterArmed, // true = a money brake was overruled: fires at 1/4
             warn: armWarn, // rules that said no at arm time -- warning only, it still armed
             created: new Date().toISOString()
         };

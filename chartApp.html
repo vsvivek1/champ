@@ -635,6 +635,8 @@
              border-radius:6px; padding:8px 12px; margin:10px 0; color:var(--red); font-weight:600; }
   #lockBig.on { display:block; }
   button.locked { opacity:.35; cursor:not-allowed; }
+  /* a rule says no, but a click still gets the 1/4 offer -- dimmed, not dead */
+  button.warnq { opacity:.7; cursor:pointer; }
   /* ---- no-trade gate: the checklist, open on load, in the way on purpose ---- */
   #gateBar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:7px 12px; font-weight:700;
              border-bottom:1px solid var(--border); cursor:pointer; }
@@ -1399,7 +1401,27 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
 
   <h4>B1 / B100 / B50 / S50 / S100 (top of each option chart)</h4>
   <div>Emergency buttons. <b class="g">B1</b> = BUY exactly ONE LOT at a marketable limit (LTP+2%) — the test size, for checking the whole path (order, fill, guard, resting SELL) with the least money on the line. <b class="g">B100/B50</b> = BUY using 100%/50% of available margin at the same marketable limit. <b class="r">S100</b> = dump the whole position now (resting order modified to LTP−3%, never a second order). <b class="r">S50</b> = sell half: the resting SELL's quantity is cut to half and made marketable; the guard re-covers the remaining half within 15s. First click arms (SURE?), second click within 3s fires — regardless of existing orders.</div>
-  <div>B1 is sized by lot count, the others by percent of margin. B1 is also the one button the tape cannot argue with: chop, wrong-way, steep, red candle, slow mover, dead tape, lunch, late, impulse and the vol/OI caution all stand aside for it, and it never greys out. The money rules do NOT stand aside — day loss cap, loss streak, trade cap, exit lockout, an unguarded open position, the open-position limit, already holding the symbol, and the premium and price floors still refuse it, and a wide stop or a 3-green run-up still asks its second click. So B1 always lets you test the path; it does not let you out of the rules that stop one bad afternoon becoming a bad month.</div>
+  <div>B1 is sized by lot count, the others by percent of margin. B1 is also the one button the tape cannot argue with: chop, wrong-way, steep, red candle, slow mover, dead tape, lunch, late, impulse and the vol/OI caution all stand aside for it, and it never greys out. The money rules do NOT stand aside — day loss cap, loss streak, trade cap, exit lockout, the open-position limit, already holding the symbol and the premium ceiling all still stop the press and ask you to confirm at 1/4 quantity (01/12/2026), and a wide stop or a 3-green run-up still asks its second click. An unguarded open position and the price floor refuse it outright, with no button at all. So B1 always lets you test the path; it does not let you skip the rules that stop one bad afternoon becoming a bad month — it only lets you take them small.</div>
+
+  <h4>Warnings, not blocks (01/12/2026)</h4>
+  <div>A rule that refuses an entry does not stop the trade — it moves the trade to Kite, where there is no stop,
+  no size cut and no record. On 01/12/2026 the gate refused 188 setups and every order of the day still went out,
+  by hand, outside this app. So the gate <b>asks instead of refusing</b>.</div>
+  <div>Any buy that a rule says no to comes back as a modal with every reason on it and one button:
+  <b>PROCEED ANYWAY — 1/4 QUANTITY</b>. The trade goes in at a quarter of the size you clicked, with the guard and
+  the resting SELL on it as usual. The button is a one-shot ticket: it is good for about 90 seconds and only within
+  2% of the price you were asked at, so it can never be a standing permission.</div>
+  <div>This now includes the <b>money rules</b> — day loss cap, loss streak, trade cap, exit lockout, open-position
+  limit, already holding the symbol, premium ceiling. For those the modal says
+  <b>MONEY RULE WARNING</b> in stronger words and the override is written into the log in capitals, but it does not
+  refuse. Buy buttons go dim rather than dead, and the tooltip says the click will get the 1/4 offer.</div>
+  <div>Two things still refuse with no button at all, because neither is about willpower:
+  <b>an open position with no resting SELL</b> (the guard cannot size what it is still repairing) and the
+  <b>price floor</b> (a one-rupee option is not a trade). A <b>wide stop</b> and a <b>3-green run-up</b> keep their
+  own second-click question.</div>
+  <div>Nothing else changed: a setup, a trigger or the autopilot still cannot waive a money rule on its own —
+  only your own second click can, and only at a quarter size. A level buy follows the same rule: a money brake
+  no longer skips the fire, it arms and fires at 1/4 quantity with the reason logged.</div>
 
   <h4>Candle patterns (last completed candle)</h4>
   <div><i>doji</i> = open≈close, indecision.<br>
@@ -3744,8 +3766,14 @@ function greyBuys() {
     // B1 is the one-lot test press: it waives the tape rules server-side,
     // so greying it here would hide a button that in fact still works
     const stop = b.dataset.lots ? false : (off || !rc.ok);
-    b.classList.toggle('locked', stop);
-    b.title = stop
+    // the server will still offer 1/4 on these, so the button is not dead
+    const quartered = stop && serverMayOfferQuarter();
+    b.classList.toggle('locked', stop && !quartered);
+    b.classList.toggle('warnq', !!quartered);
+    b.title = quartered
+      ? ('WARNING — click to be offered 1/4 quantity: '
+         + [why, rc.ok ? '' : rc.detail].filter(Boolean).join(' | '))
+      : stop
       ? ('NO TRADE: ' + [why, rc.ok ? '' : rc.detail].filter(Boolean).join(' | '))
       : (b.dataset.hint || '');
   }
@@ -4106,13 +4134,25 @@ would refuse. Exits never call this.
 Rules the server may let you overrule at 1/4 quantity — the mirror of its
 NEVER_WAIVED list. When every current blocker is OUTSIDE this list, the
 click is not stopped here: it goes to the server, whose 423 carries the
-BUY ANYWAY — 1/4 QUANTITY button. The money rules still stop right here.
+PROCEED ANYWAY — 1/4 QUANTITY button.
+
+Widened on 01/12/2026 with the server: the money rules (day loss, streak,
+trade cap, lockout, open count, same symbol, premium) are on the 1/4 path
+now, so this page must not stop them either — stopping them here only sent
+the same trade to Kite at full size with no stop on it.
+
+What still stops right here: a naked position, the price floor, and the two
+rules that ask their own two-click question (slwide, runup).
 */
-const NEVER_QUARTERED = ['dayloss', 'streak', 'cap', 'lock', 'guarded',
-  'open_count', 'same_symbol', 'premium', 'minprice', 'slwide', 'runup'];
+const NEVER_QUARTERED = ['guarded', 'minprice', 'slwide', 'runup'];
 function serverMayOfferQuarter() {
-  if (lockedNow()) return false;
   const bs = (gateState && gateState.blockers) || [];
+  /*
+  The exit lockout is on the 1/4 path now, so this page's own lock timer is
+  no longer a refusal either: with nothing else wrong the click goes to the
+  server, which is the only honest authority on whether the lock still runs.
+  */
+  if (lockedNow() && !bs.length) return true;
   return bs.length > 0 && bs.every(b => b.code && !NEVER_QUARTERED.includes(b.code));
 }
 
@@ -4193,10 +4233,13 @@ function showBlockModal(what, blockers, ask, retry) {
       take.disabled = false;
       // with a near-stop offer the yes is for the NEARER stop, so the
       // button must say that, not the far number
+      const money = (ask.money || []);
       take.textContent = ask.kind == 'voloi'
         ? 'PROCEED ANYWAY — volume/OI say nobody is behind this move'
         : ask.kind == 'quarter'
-        ? 'BUY ANYWAY — 1/4 QUANTITY'
+        ? (money.length
+            ? 'PROCEED ANYWAY — 1/4 QUANTITY (money rule overruled)'
+            : 'BUY ANYWAY — 1/4 QUANTITY')
         : ask.kind == 'runup'
         ? `STILL PROCEED — 1/4 QUANTITY (ran ${ask.span}% in ${ask.bars} green bars)`
         : (ask.fallback
@@ -4206,6 +4249,10 @@ function showBlockModal(what, blockers, ask, retry) {
         hint.style.display = '';
         hint.textContent = ask.kind == 'voloi'
           ? 'a caution, not a block: the numbers above are the tape right now — proceeding is your call'
+          : (ask.kind == 'quarter' && money.length)
+          ? `THIS IS A MONEY RULE, NOT AN OPINION: ${money.join(' | ')}. `
+            + `Nothing stops you — but it goes in at ONE QUARTER of the quantity, and the override is written to the log. `
+            + `asked at ₹${ask.premium}; valid ${ask.validSec}s and only within ${ask.bandPct}% of that price`
           : ask.kind == 'quarter'
           ? `the rules above are tape opinions, so you may overrule them — at ONE QUARTER of the quantity. `
             + `asked at ₹${ask.premium}; valid ${ask.validSec}s and only within ${ask.bandPct}% of that price`
@@ -4241,6 +4288,10 @@ function showBlockModal(what, blockers, ask, retry) {
 
   document.getElementById('bmWhat').textContent = (ask && ask.kind == 'voloi')
     ? `${what} caution — the tape is not confirming`
+    : (ask && ask.kind == 'quarter' && (ask.money || []).length)
+    ? `${what} — MONEY RULE WARNING, you can still go in at 1/4`
+    : (ask && ask.kind == 'quarter')
+    ? `${what} warned — ${list.length} rule${list.length > 1 ? 's' : ''} said no, 1/4 is still allowed`
     : `${what} refused — ${list.length} rule${list.length > 1 ? 's' : ''} said no`;
   document.getElementById('bmRows').innerHTML = list.map(b =>
     `<div class="bmRow"><div class="l">✗ ${esc(b.label || 'rule')}</div>`
@@ -5581,14 +5632,15 @@ async function loadRules() {
   const gRows = gates.map(g => {
     const kind = g.never ? '<span class="hard">blocks</span>'
       : g.hard ? '<span class="hard">blocks</span>' : '<span class="soft">warns</span>';
-    const extra = g.never ? 'no setup may ever skip this'
+    const extra = g.never ? 'no setup may ever skip this, and there is no button past it'
+      : g.money ? 'money rule — no setup may skip it, but a hand click can take it at 1/4 quantity'
       : (g.waivedFor || []).length ? 'skipped for these setups: ' + g.waivedFor.join(', ') : '';
     return `<div class="grow">${kind}<div class="gtxt"><b>${esc(g.label)}</b> `
       + `<span class="code">${esc(g.code)}</span>`
       + (extra ? `<div class="gwv">${esc(extra)}</div>` : '') + `</div></div>`;
   }).join('');
   out.push(rSec(1, 'BEFORE A BUY — the checklist',
-    'Every buy, manual or auto, walks this list top to bottom. One red check and the order is refused. Some setups are allowed to skip a check — that is written under the check itself.',
+    'Every buy, manual or auto, walks this list top to bottom. One red check and the order is refused — but a hand click is then offered ONE QUARTER of the quantity, money rules included (01/12/2026: a block you bypass in Kite protects nothing). Some setups are allowed to skip a check — that is written under the check itself.',
     gRows));
 
   /* 2. the raw numbers behind those labels */
@@ -5671,6 +5723,11 @@ async function loadRules() {
       `<div class="grow"><span class="soft">setup</span><div class="gtxt"><b>${esc(k)}</b>`
       + `<div class="gwv">may skip: ${esc(wv[k].join(', '))}</div></div></div>`).join('')
     + `<div class="grow"><span class="hard">never</span><div class="gtxt"><b>no setup may ever skip</b>`
+    + `<div class="gwv">${esc((d.noBlindWaive || d.neverWaived || []).join(', '))}</div></div></div>`
+    + `<div class="grow"><span class="soft">1/4</span><div class="gtxt"><b>money rules — warn, then 1/4 by hand</b>`
+    + `<div class="gwv">${esc((d.moneyRules || []).join(', '))} — no setup can skip these, `
+    + `but your own second click takes the trade at a quarter of the size instead of sending you to Kite at full size</div></div></div>`
+    + `<div class="grow"><span class="hard">no button</span><div class="gtxt"><b>not even a hand click gets past</b>`
     + `<div class="gwv">${esc((d.neverWaived || []).join(', '))}</div></div></div>`));
 
   /* 6. the confidence index -- built and measured, not wired in yet */
@@ -5727,6 +5784,7 @@ async function loadTheory() {
   }
   box.innerHTML = gates.map(g => {
     const kind = g.never ? '<span class="chip never">never waived</span>'
+      : g.money ? '<span class="chip never">money rule — warns, 1/4 by hand</span>'
       : g.hard ? '<span class="chip hard">hard — refuses the order</span>'
       : '<span class="chip soft">soft — marks the row only</span>';
     const wv = (g.waivedFor || []).length
