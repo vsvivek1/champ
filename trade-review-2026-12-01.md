@@ -1,0 +1,174 @@
+# Trade review — 01/12/2026
+
+Built from `tradeLog.json` (rows with `date = 2026-12-01`), `~/.pm2/logs/chartApp-out.log`
+and `chartApp-error.log`. chartApp is stopped since 14:30.
+
+## The day in numbers
+
+| Item | Value |
+|---|---|
+| Real trades logged | 42 |
+| Net | **-₹63,460** |
+| Wins / losses | 14 (+₹1,65,750) / 28 (-₹2,29,210) |
+| Win rate | 33% |
+| Average win / loss | +₹11,839 / -₹8,186 |
+| Charges | ₹12,993 |
+| Before 13:00 | 29 trades, -₹10,690 |
+| After 13:00 | 13 trades, **-₹52,769** |
+| Median hold | 3.3 min |
+| Trades held under 1 minute | 13, together **-₹54,967** |
+| Biggest premium at stake in one trade | ₹5,02,290 |
+
+Exit reason tells the whole story:
+
+| Exit reason | Trades | Net |
+|---|---|---|
+| target_hit (the app's own target rule) | 13 | **+₹1,44,790** |
+| unknown (resting stop fired / closed outside the app) | 25 | **-₹1,90,126** |
+| guard_breach | 3 | -₹15,919 |
+| manual_exit (EXIT button) | 1 | -₹2,204 |
+
+Every rupee made today came from the rule-based target exit. Every rupee lost
+came from stops being hit.
+
+---
+
+## Issues caused by the app (me)
+
+### 1. Day P&L and loss streak were wrong by about 20 times — this poisoned every rule
+`logClosedTrade` writes a row for each exit chunk. When the entry price is not
+known (after a restart) it stores `pnl = position.pnl`, which is the **symbol's
+whole-day P&L**, and leaves `net` as null. 60 such ghost rows were written today
+(`tag: "partial"`, `buy: null`).
+
+`todayStats()` uses `money = t => (t.net != null ? t.net : (t.pnl || 0))`, so it
+added the same symbol-day total 60 times over.
+
+Effect:
+
+- The app believed the day was **-₹14.5 lakh**. Real net: **-₹63,460**.
+- It reported streaks like "45 straight losses" and "16 losses in a row".
+- 122 lock decisions fired, almost all "max 30 min cool-off", on false data.
+- The trade counter was inflated the same way, so "max 8 trades a day" was hit
+  by noon and 188 setups were printed as BLOCKED.
+
+This is the worst app bug of the day. Every brake in the app was reacting to a
+loss that did not exist.
+
+### 2. A crash loop before and during the session
+3,868 process starts today. `chartApp-error.log` is full of
+`MongooseError: Operation accesstockens.findOne() buffering timed out after 10000ms`
+plus `UNHANDLED REJECTION`, worst burst around 09:01 IST (one restart per second).
+
+Every restart wipes in-memory state: tick history, the frozen stop level, the
+"exit in progress" flag. That is why 15+ trade reviews read "no tick history for
+this entry (the app restarted while it was open)" and why MFE/MAE is missing on
+many rows.
+
+### 3. Stop re-placement storm
+After each restart or rejection the guard saw "no resting SELL" and placed a
+fresh full-size stop. In the afternoon window alone:
+
+- 57 stop sets of 1,000 on SENSEX26D0382500PE
+- 3 full sets of 8,000 (8 chunks each) on the same 8,000 position, stacked
+- 22 stop sets of 1,000 on SENSEX26D0386500CE
+- 11 "⚠️ No resting SELL … placing the first order" events
+
+This is exactly the reverse-order risk you hit. The fix went in today
+(commit `0d3c973`): held-quantity clamp on every SELL, a 90-second exit hold and
+a one-placement-at-a-time lock. It was not live for most of today.
+
+### 4. Rejections with no recoverable reason
+16 "🚫 SELL rejected" and 4 "🚫 BUY rejected" events. The reason
+(`u.status_message`) is only sent to the phone, and the phone line says
+"alert skipped, no device registered". So the console has no reason at all —
+today's four rejected stop chunks cannot be explained after the fact.
+
+### 5. Every warning went nowhere
+"No device registered" appears on every alert: stop rejections, naked position
+warnings, and the lock offers at +10% and +15% on the 13:07 trade. You were
+never told the trade was +15% and offered a stop at +10%.
+
+### 6. The stop was placed inside one minute of noise
+On SENSEX26D0382500PE the guard logged a stop 6.0–6.2% under entry and, in the
+same breath, "trail clear 6.54% (1m median range 6.54%)". The stop was closer
+than the option's own typical one-minute range. 22 of the 25 "unknown" exits
+closed at or within 2% of the stop level, 12 of them inside 60 seconds. The
+stop was not protecting the trade, it was guaranteeing a loss.
+
+Today's `slBasis` setting (commit `aee2e40`) exists for this: hourly or
+3-minute candle low instead of 3 × 1-minute. **It is still on the old default
+`1m3`.** Switching it is the single highest-value change for tomorrow.
+
+### 7. Naked-position alert text is misleading
+It says "⚠️ No reverse order", for what is a protective SELL. On a day when a
+real reverse position was the fear, that wording is actively harmful.
+
+---
+
+## Issues caused by you
+
+### 1. Over-trading a chop day
+42 trades. The app's own regime reading was 7–16% efficiency all day, which is
+pure chop. 20 trades in one symbol (383600PE), 9 in 382500PE. ₹12,993 of
+charges on its own.
+
+### 2. Trading both sides at once
+PE: 29 trades, -₹33,499. CE: 13 trades, -₹29,961. Both legs lost. On a flat
+index that is paying the spread twice and being stopped out twice.
+
+### 3. Averaging down into a falling option
+SENSEX26D0382500PE, same contract, nine entries as it kept dropping:
+
+| Time | Entry | Qty | Net |
+|---|---|---|---|
+| 13:07 | 33.10 | 8,000 | -₹18,746 |
+| 13:08 | 31.31 | 1,000 | -₹1,722 |
+| 13:09 | 31.59 | 1,000 | -₹2,202 |
+| 13:11 | 30.91 | 1,000 | -₹2,606 |
+| 13:25 | 29.98 | 1,000 | -₹2,481 |
+| 13:29 | 28.89 | 1,000 | -₹1,781 |
+| 13:29 | 28.89 | 1,000 | -₹2,377 |
+| 13:55 | 28.71 | 9,000 | +₹6,103 |
+| 14:25 | 26.19 | 1,000 | -₹2,204 |
+
+Seven losing re-entries in 80 minutes into the same falling contract.
+
+### 4. Size jumped exactly when the day was going wrong
+Morning trades: 200–1,600 quantity. Afternoon: 8,000 and 9,000, with
+₹5.02 lakh and ₹2.65 lakh of premium at stake. The afternoon's 13 trades lost
+-₹52,769 against the morning's -₹10,690. Size went up as quality went down.
+
+### 5. Giving back winners
+7 trades ran +5% or more and still closed red, -₹65,409 together. Worst one:
+13:07, 8,000 quantity, ran **+15.8%** (about +₹42,000 open) and closed -6.9%.
+The app's own review line on it: "EXIT was the mistake — you were +15.8% up and
+gave it all back (-6.9%)."
+
+### 6. Entries a few seconds before the stop
+12 of the trades that ended on the stop were entered under a minute before.
+Even with a wider stop, entering straight into a down tick cannot work. 13
+sub-one-minute trades cost -₹54,967.
+
+### 7. Trading through every warning
+188 BLOCKED setups and 122 lock decisions were printed. Manual entries are not
+gated by the lockout, so the clicking continued anyway. The lock data was wrong
+(see app issue 1) but the direction of the advice — stop trading — was right.
+
+---
+
+## What to fix first
+
+| Priority | Fix | Side |
+|---|---|---|
+| 1 | Stop counting ghost `partial` rows in `todayStats()` — `money()` must skip rows with `buy == null`. Fixes day P&L, loss streak and the trade cap in one line. | App |
+| 2 | Set `slBasis` to `3m` or `1h` so the stop sits outside one minute of noise. | App |
+| 3 | Fix the Mongo connect so the process stops crash-looping; never restart chartApp while a position is open. | App |
+| 4 | Log `u.status_message` on every rejection, and make alerts fall back to the console/page when no device is registered. | App |
+| 5 | One contract, one side, one entry per setup. No re-entry into a contract that stopped you out. | You |
+| 6 | Fix the lot size for the day in the morning. No 8,000 after a losing morning. | You |
+| 7 | Take the +10% lock when it is offered. 7 winners became losers today. | You |
+| 8 | Hard stop for the day after 8 real trades or -₹25,000, whichever comes first. | You |
+
+The reverse-SL fix (`0d3c973`) and the `slBasis` setting (`aee2e40`) are already
+committed. chartApp stays stopped until you say otherwise.
