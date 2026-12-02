@@ -3066,11 +3066,21 @@ function applyChartFilter() {
   the entry. Only the hidden -> visible turn beeps, never the first paint
   and never the other way round (the curtain itself is loud enough).
   */
-  const setHide = (slot, box, cur, hide, html) => {
+  const setHide = (slot, box, cur, hide, html, why) => {
+    const name = document.getElementById('t' + slot).textContent.split(' ')[0];
     if (cfHidden[slot] === true && !hide) {
-      const name = document.getElementById('t' + slot).textContent.split(' ')[0];
       msg(`👀 ${name} is back — it passes the filter again`);
       beep(990, 2, `${name} is back on screen`);
+    }
+    /*
+    02/12/2026 ("when filter hiddnen no beep sound"). Going behind the
+    curtain now makes a sound too -- a low double, the opposite of the high
+    double that brings a chart back. Only the shown -> hidden turn sounds,
+    never the first paint and never a repaint while it stays hidden.
+    */
+    if (cfHidden[slot] === false && hide) {
+      msg(`🙈 ${name} hidden — ${why || 'it does not pass the filter'}`);
+      beep(392, 2, `${name} is hidden: ${why || 'it does not pass the filter'}`);
     }
     cfHidden[slot] = hide;
     box.classList.toggle('cfhide', hide);
@@ -3079,7 +3089,7 @@ function applyChartFilter() {
   for (const slot of [0, 1, 2]) {
     const box = document.getElementById('c' + slot).parentElement;
     const cur = document.getElementById('cfc' + slot);
-    let hide = false, html = '';
+    let hide = false, html = '', why = '';
     const name0 = document.getElementById('t' + slot).textContent.split(' ')[0];
     if (f.on && f.dead && !posBySlot[slot] && (spotDead || deadNow[slot])) {
       hide = true;
@@ -3087,7 +3097,8 @@ function applyChartFilter() {
         + `<br>candles ≤0.35× normal — nothing is moving`
         + `<br><span style="font-size:11px">a dead tape pays the spread and theta and gives nothing back.`
         + ` Comes back when the candles do — or untick “dead” up top</span></div>`;
-      setHide(slot, box, cur, true, html);
+      setHide(slot, box, cur, true, html,
+        spotDead && slot != 0 ? 'SPOT has gone dead' : 'dead chart, candles 0.35× normal or smaller');
       continue;
     }
     if (slot == 0) { setHide(slot, box, cur, false, ''); continue; }
@@ -3107,6 +3118,8 @@ function applyChartFilter() {
       if (known.length) {
         hide = !(f.mode == 'any' ? known.some(t => t[1]) : known.every(t => t[1]));
         if (hide) {
+          // the words for the beep: the tests it actually failed
+          why = known.filter(t => !t[1]).map(t => t[0]).slice(0, 2).join(' · ') || 'the filter';
           const name = document.getElementById('t' + slot).textContent.split(' ')[0];
           html = `<div><b>${name}</b> — hidden by the filter<br>`
             + tests.map(t => t[1] == null ? `· ${t[0]}: not enough bars yet`
@@ -3115,7 +3128,7 @@ function applyChartFilter() {
         }
       }
     }
-    setHide(slot, box, cur, hide, html);
+    setHide(slot, box, cur, hide, html, why);
   }
   paintFilterReads();   // after the verdicts, so the summary line matches them
 }

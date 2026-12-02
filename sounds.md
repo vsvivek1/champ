@@ -12,6 +12,7 @@ Low pitch = bad or quiet, high pitch = loud or good. Count = how many beeps.
 | MOVING FAST | 1320 x2 | Candles 2x or more of normal size |
 | Dead chart | 330 x1 | Candles 0.35x or less of normal size |
 | Hidden chart is back | 990 x2 | A chart that was behind the filter curtain passes again |
+| Chart goes behind the curtain | 392 x2 | A chart stops passing the filter and is hidden; the message line says which test it failed |
 | Impulsive click (SOS) | 1046, morse S-O-S | The impulse rule is in the answer: the click came too soon after the last fill |
 | BUY ALERT, lower-low run ended | 1480 x2 | Green candle closed and its low is holding |
 | COIL RELEASED | 1180 x3 | Coil watch says the squeeze has broken out |
