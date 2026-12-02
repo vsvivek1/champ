@@ -3894,13 +3894,20 @@ function renderOrderLines(positions) {
 
     With "on fill -> SL" there is no resting target at all, so there was
     no target line to grab -- the only way to set one was the click menu.
-    Now every open position without a resting target gets a faint teal
-    line at 1.5x the fill price (1 + targetPct, the same number the panel
-    uses), draggable like any other line. It is NOT an order: dropping it
-    asks for the quantity first. Where you leave it is remembered per
-    token, so a repaint does not snap it back to 1.5x.
+    Now EVERY open long gets a faint teal line at 1.5x the fill price
+    (1 + targetPct, the same number the panel uses), draggable like any
+    other line. It is NOT an order: the chips at its left end place it.
+    Where you leave it is remembered per token, so a repaint does not snap
+    it back to 1.5x.
+
+    02/12/2026 ("the resting line is at 10 % for target"): the line used
+    to be drawn only when nothing was resting. But the guard rests its
+    target AT the nearest resistance, which is often only about +10% over
+    the fill -- so on those positions the only target line on screen was
+    that +10% one and the asked-for 1.5x default was nowhere. The free
+    line is now always drawn, next to the resting order's own line.
     */
-    if (!tgts.length && p.quantity > 0 && p.entry > 0) {
+    if (p.quantity > 0 && p.entry > 0) {
       const pct = (guardCfg && guardCfg.targetPct > 0) ? guardCfg.targetPct : 50;
       const mult = 1 + pct / 100;
       const price = freeTgt[p.token] > 0 ? freeTgt[p.token] : roundTick(p.entry * mult);
