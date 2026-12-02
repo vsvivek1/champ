@@ -4041,10 +4041,15 @@ function olTitle(l, pending) {
       + (l.chunks > 1 ? ` (${l.chunks} freeze chunks, one stop)` : '')
       + (l.split ? ` ⚠ SPLIT ${l.split.join(' / ')} — collapsing` : '');
   } else if (l.mode == 'newtarget') {
-    // not an order yet: the label has to say that, or it reads as resting
-    n = `TGT +${((l.mult - 1) * 100).toFixed(1)}% \u2800 drag & drop to place`;
+    /*
+    02/12/2026 ("label shall be short just T and t"): small t is the free
+    line -- nothing resting, drag it and press a chip to place it. Capital
+    T is a target order actually resting at the exchange. The long words
+    were covering the candles they sit on.
+    */
+    n = 't';
   } else {
-    n = 'TGT ' + l.quantity;
+    n = 'T';
   }
   return n + (pending ? ' …' : '');
 }
@@ -4104,7 +4109,7 @@ function renderOrderLines(positions) {
         mult: price / p.entry, entry: p.entry, price,
         tradingsymbol: p.tradingsymbol, exchange: p.exchange };
       l.line = series[slot].createPriceLine({
-        price, color: 'rgba(38,166,154,.8)', lineStyle: 2, lineWidth: 1, title: olTitle(l)
+        price, color: 'rgba(38,166,154,.95)', lineStyle: 2, lineWidth: 3, title: olTitle(l)
       });
       orderLines.push(l);
     } else {
@@ -4116,7 +4121,7 @@ function renderOrderLines(positions) {
         price: o.price, token: p.token,
         tradingsymbol: p.tradingsymbol, exchange: p.exchange };
       l.line = series[slot].createPriceLine({
-        price: l.price, color: '#26a69a', lineStyle: 2, lineWidth: 2, title: olTitle(l)
+        price: l.price, color: '#26a69a', lineStyle: 2, lineWidth: 3, title: olTitle(l)
       });
       orderLines.push(l);
     }
@@ -7622,7 +7627,14 @@ function resolveQty(o, price) {
 const menu = document.getElementById('ctxMenu');
 let clickCtx = null;            // { slot, price, o, qty } current order line
 let dragging = false, justDragged = false;
-const GRAB_PX = 8;
+/*
+02/12/2026 ("label also should be grabable to move"). The label of a price
+line is drawn on the same row as the line, at the price-axis end, inside
+the same element this mousedown listener sits on -- so grabbing it was only
+failing because 8px is thinner than the label. 14px covers the label row
+without reaching the next line.
+*/
+const GRAB_PX = 14;
 
 function roundTick(p) { return +(Math.round(p / 0.05) * 0.05).toFixed(2); }
 function clearClickLine() {
