@@ -3073,20 +3073,15 @@ function applyChartFilter() {
       beep(990, 2, `${name} is back on screen`);
     }
     /*
-    02/12/2026 ("when filter hiddnen no beep sound"). Going behind the
-    curtain makes a sound too -- a low double, the opposite of the high
-    double that brings a chart back.
-
-    02/12/2026 again ("no beepo if hidden"): it was silent on the FIRST
-    paint, and that is the one that matters most -- a page opened on a thin
-    tape hides the chart straight away, which was exactly the beep that
-    never came. So anything that is not already hidden sounds when it goes
-    behind the curtain: cfHidden[slot] is null before the first paint, and
-    null is not hidden. A repaint while it stays hidden is still silent.
+    GOING BEHIND THE CURTAIN IS SILENT (02/12/2026, after two turns on it:
+    "when filter hiddnen no beep sound", then "no beepo if hidden", then
+    "no should not beep if they are going behind curtain"). A chart being
+    hidden is not news you must act on -- the curtain itself is visible --
+    so it only writes a line. Coming BACK still beeps, because that is the
+    one you may have stopped watching.
     */
     if (cfHidden[slot] !== true && hide) {
       msg(`🙈 ${name} hidden — ${why || 'it does not pass the filter'}`);
-      beep(392, 2, `${name} is hidden: ${why || 'it does not pass the filter'}`);
     }
     cfHidden[slot] = hide;
     box.classList.toggle('cfhide', hide);
