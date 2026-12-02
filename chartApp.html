@@ -3809,6 +3809,8 @@ let orderLines = [];
 let ordDrag = null;
 // where the un-placed target line sits, per token, until it is placed
 const freeTgt = {};
+// where the free target line sits before you drag it: +10% over the fill
+const FREE_TGT_PCT = 10;
 let entryLines = [];   // white ENTRY line per open position; NOT draggable, so kept out of orderLines
 function renderEntryLines(positions) {
   for (const l of entryLines) { try { series[l.slot].removePriceLine(l.line); } catch (e) {} }
@@ -3856,7 +3858,7 @@ function olTitle(l, pending) {
       + (l.split ? ` ⚠ SPLIT ${l.split.join(' / ')} — collapsing` : '');
   } else if (l.mode == 'newtarget') {
     // not an order yet: the label has to say that, or it reads as resting
-    n = `TGT ${l.mult.toFixed(2)}× \u2800 drag & drop to place`;
+    n = `TGT +${((l.mult - 1) * 100).toFixed(1)}% \u2800 drag & drop to place`;
   } else {
     n = 'TGT ' + l.quantity;
   }
@@ -3903,12 +3905,14 @@ function renderOrderLines(positions) {
     02/12/2026 ("the resting line is at 10 % for target"): the line used
     to be drawn only when nothing was resting. But the guard rests its
     target AT the nearest resistance, which is often only about +10% over
-    the fill -- so on those positions the only target line on screen was
-    that +10% one and the asked-for 1.5x default was nowhere. The free
-    line is now always drawn, next to the resting order's own line.
+    the fill -- so on those positions there was no free line at all. The
+    free line is now always drawn, next to the resting order's own line.
+
+    02/12/2026 ("give it at +10 % dragabble"): the default is now +10%
+    over the fill, not 1.5x. Drag it anywhere you like after that.
     */
     if (p.quantity > 0 && p.entry > 0) {
-      const pct = (guardCfg && guardCfg.targetPct > 0) ? guardCfg.targetPct : 50;
+      const pct = FREE_TGT_PCT;
       const mult = 1 + pct / 100;
       const price = freeTgt[p.token] > 0 ? freeTgt[p.token] : roundTick(p.entry * mult);
       freeTgt[p.token] = price;
