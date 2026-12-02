@@ -119,10 +119,13 @@
   chosen multiple, red when it does not.
   */
   .chartbox .vb { position:absolute; z-index:5; top:84px; left:8px; font-size:11px; font-weight:700;
-      padding:2px 6px; border-radius:3px; white-space:nowrap; background:rgba(120,144,156,.18); color:var(--dim);
-      display:flex; align-items:center; gap:5px; }
-  .chartbox .vb.pass { background:rgba(38,166,154,.16); color:var(--green); }
-  .chartbox .vb.fail { background:rgba(239,83,80,.16); color:var(--red); }
+      padding:3px 6px; border-radius:4px; white-space:nowrap; background:rgba(16,20,24,.72); color:var(--dim);
+      display:flex; flex-direction:column; gap:2px; }
+  .chartbox .vb .vbrow { display:flex; align-items:center; gap:4px; }
+  .chartbox .vb .vbname { min-width:58px; }
+  .chartbox .vb .vbrow.pass { color:var(--green); }
+  .chartbox .vb .vbrow.fail { color:var(--red); }
+  .chartbox .vb .vbrow.off { opacity:.55; }
   /*
   02/12/2026 ("tick volume select where is that . for filter . do it like
   that"): the tick and the multiple select of the vol>= filter now sit on
@@ -2885,65 +2888,87 @@ function kshort(v) {
   return String(Math.round(v));
 }
 /*
-The volume badge on each option chart. Shown whether the thin-bar filter is
-ticked or not -- unticked it is only a reading, ticked it also says whether
-this chart is about to go behind the curtain.
+THE VOLUME BOX ON EACH CHART (02/12/2026: "volume 1.5 is seen in chart for
+hiding ? in the chart view . selction of one doestn change other").
+
+Both volume tests that can hide a chart now sit on the chart itself, each
+with its own tick, its own live number and -- for the last-bar test -- the
+same multiple select as the row. They are not copies of the settings, they
+ARE the settings: tick here and the row ticks, pick there and this box
+changes. Nothing is left to find somewhere else.
 */
-// the tick and the select are built once per chart, then only kept in step
-function buildVolBadge(el, slot) {
-  el.innerHTML = '';
+function volRow(el, label, title) {
+  const row = document.createElement('div');
+  row.className = 'vbrow';
   const chk = document.createElement('input');
-  chk.type = 'checkbox';
-  chk.title = 'The same vol≥ tick as the filter row. ON = a chart whose last completed bar traded less than the chosen multiple goes behind the curtain.';
-  chk.onchange = () => {
-    document.getElementById('cfThin').checked = chk.checked;
+  chk.type = 'checkbox'; chk.title = title;
+  const name = document.createElement('span');
+  name.className = 'vbname'; name.textContent = label;
+  const txt = document.createElement('span');
+  row.appendChild(chk); row.appendChild(name); row.appendChild(txt);
+  el.appendChild(row);
+  return { row, chk, txt };
+}
+function buildVolBadge(el) {
+  el.innerHTML = '';
+  // test 1: the last 2 bars against the 10 before them -- the tape waking up
+  const wake = volRow(el, 'waking up',
+    'The same "volume waking up" tick as the row: the last 2 bars must average at least 1.5× the 10 bars before them.');
+  wake.chk.onchange = () => {
+    document.getElementById('cfVol').checked = wake.chk.checked;
     saveCf(); applyChartFilter();
   };
-  const txt = document.createElement('span');
+  // test 2: the last COMPLETED bar against the 10 before it, your multiple
+  const thin = volRow(el, 'last bar',
+    'The same "last bar volume ≥" tick as the row: the last completed bar must trade at least the chosen multiple of the 10 bars before it.');
   const sel = document.createElement('select');
-  sel.title = 'How many times the average volume the last completed bar must trade. The same select as the filter row.';
+  sel.title = 'How many times the average volume the last completed bar must trade. The same select as the row.';
   for (const o of document.getElementById('cfThinX').options) {
     const n = document.createElement('option');
     n.value = o.value; n.textContent = o.text;
     sel.appendChild(n);
   }
+  thin.chk.onchange = () => {
+    document.getElementById('cfThin').checked = thin.chk.checked;
+    saveCf(); applyChartFilter();
+  };
   sel.onchange = () => {
     document.getElementById('cfThinX').value = sel.value;
     saveCf(); applyChartFilter();
   };
-  el.appendChild(txt); el.appendChild(chk); el.appendChild(sel);
-  el._txt = txt; el._chk = chk; el._sel = sel;
+  thin.row.appendChild(sel);
+  el._wake = wake; el._thin = thin; el._sel = sel;
 }
-/*
-The volume reading on each option chart. Shown whether the vol>= filter is
-ticked or not -- unticked it is only a reading, ticked it also says whether
-this chart is about to go behind the curtain. The tick and the select ride
-on the badge and drive the one filter setting.
-*/
 function paintVolBadges() {
   const f = cfState();
   const xbox = document.getElementById('cfThinX');
   for (const slot of [1, 2]) {
     const el = document.getElementById('vb' + slot);
     if (!el) continue;
-    if (!el._txt) buildVolBadge(el, slot);
-    if (el._chk !== document.activeElement) el._chk.checked = !!f.thin;
+    if (!el._wake) buildVolBadge(el);
+    // the controls follow the settings, unless you are using this one now
+    if (el._wake.chk !== document.activeElement) el._wake.chk.checked = !!f.vol;
+    if (el._thin.chk !== document.activeElement) el._thin.chk.checked = !!f.thin;
     if (el._sel !== document.activeElement) el._sel.value = xbox.value;
+
     const r = cfReads(slot);
+    const mark = (row, on, val, ok, txt) => {
+      row.row.className = 'vbrow' + (on ? (val == null ? '' : (ok ? ' pass' : ' fail')) : ' off');
+      row.txt.textContent = txt;
+    };
     if (!r || r.thinX == null) {
-      el.className = 'vb';
-      el._txt.textContent = 'vol — need 12 bars ·';
+      mark(el._wake, f.vol, null, false, '— need 12 bars');
+      mark(el._thin, f.thin, null, false, '— need 12 bars');
       continue;
     }
-    const need = f.thinX || 1;
-    const ok = r.thinX >= need;
-    el.className = 'vb ' + (f.thin ? (ok ? 'pass' : 'fail') : '');
-    el._txt.textContent = `vol ${r.thinX.toFixed(2)}× (last bar ${kshort(r.volLast)} vs avg ${kshort(r.volAvg)})`
-      + (f.thin ? (ok ? ' · need' : ' · hiding, need') : ' · off, need');
-    el.title = `The last COMPLETED 1-minute bar traded ${Number(r.volLast).toLocaleString('en-IN')}.`
+    mark(el._wake, f.vol, r.volX, r.volX >= 1.5,
+      `${r.volX.toFixed(2)}× of avg, need 1.5×` + (f.vol ? (r.volX >= 1.5 ? ' ✓' : ' ✗ hiding') : ' (off)'));
+    mark(el._thin, f.thin, r.thinX, r.thinX >= f.thinX,
+      `${r.thinX.toFixed(2)}× (${kshort(r.volLast)} vs ${kshort(r.volAvg)})`
+      + (f.thin ? (r.thinX >= f.thinX ? ' ✓ need' : ' ✗ hiding, need') : ' (off) need'));
+    el.title = `Last completed 1-minute bar: ${Number(r.volLast).toLocaleString('en-IN')}.`
       + ` The 10 bars before it averaged ${Number(r.volAvg).toLocaleString('en-IN')}.`
-      + ` That is ${r.thinX.toFixed(2)}× the average, against the ${need}× in the tick and select next to it.`
-      + (f.thin ? '' : ' The vol≥ tick is off, so this is a reading only and hides nothing.');
+      + ` Both ticks here are the same settings as the filter row.`;
   }
 }
 
