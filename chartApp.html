@@ -2804,6 +2804,23 @@ function applyChartFilter() {
   still never hidden: you must be able to watch what you are holding.
   */
   const spotDead = f.on && f.dead && deadNow[0];
+  /*
+  A CHART COMING BACK MAKES A SOUND (02/12/2026: "also when a hidden chart
+  re appears . give sound"). You stop watching a curtained chart, so the
+  moment it passes the filter again you need to be told -- that is often
+  the entry. Only the hidden -> visible turn beeps, never the first paint
+  and never the other way round (the curtain itself is loud enough).
+  */
+  const setHide = (slot, box, cur, hide, html) => {
+    if (cfHidden[slot] === true && !hide) {
+      const name = document.getElementById('t' + slot).textContent.split(' ')[0];
+      msg(`👀 ${name} is back — it passes the filter again`);
+      beep(990, 2);
+    }
+    cfHidden[slot] = hide;
+    box.classList.toggle('cfhide', hide);
+    if (cur) cur.innerHTML = html || '';
+  };
   for (const slot of [0, 1, 2]) {
     const box = document.getElementById('c' + slot).parentElement;
     const cur = document.getElementById('cfc' + slot);
@@ -2815,11 +2832,10 @@ function applyChartFilter() {
         + `<br>candles ≤0.35× normal — nothing is moving`
         + `<br><span style="font-size:11px">a dead tape pays the spread and theta and gives nothing back.`
         + ` Comes back when the candles do — or untick “dead” up top</span></div>`;
-      box.classList.toggle('cfhide', true);
-      if (cur) cur.innerHTML = html;
+      setHide(slot, box, cur, true, html);
       continue;
     }
-    if (slot == 0) { box.classList.toggle('cfhide', false); if (cur) cur.innerHTML = ''; continue; }
+    if (slot == 0) { setHide(slot, box, cur, false, ''); continue; }
     const r = f.on && !posBySlot[slot] ? cfReads(slot) : null;
     if (r) {
       const tests = [];
@@ -2844,8 +2860,7 @@ function applyChartFilter() {
         }
       }
     }
-    box.classList.toggle('cfhide', hide);
-    cur.innerHTML = html;
+    setHide(slot, box, cur, hide, html);
   }
 }
 for (const id of ['cfOn', 'cfOpen', 'cfMa20', 'cfMa50', 'cfVol', 'cfThin', 'cfThinX', 'cfDead', 'cfMode']) {
@@ -3193,6 +3208,8 @@ const fastBefore = [false, false, false];
 const deadBefore = [false, false, false];
 // the live dead verdict per chart, read by applyChartFilter
 let deadNow = [false, false, false];
+// was this chart behind the curtain on the last pass? null = never painted yet
+const cfHidden = [null, null, null];
 function renderCommentary() {
   for (const s of [0, 1, 2]) {
     const el = document.getElementById('cm' + s);
