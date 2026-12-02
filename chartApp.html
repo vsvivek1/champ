@@ -51,12 +51,26 @@
   #strikeStrip .otmb { padding:2px 8px; font-size:11px; font-weight:700; flex:0 0 auto; }
   #strikeStrip .schips { position:relative; display:flex; gap:4px; flex:1; min-width:0;
                          overflow-x:auto; padding:2px 0; scrollbar-width:thin; }
-  #strikeStrip .chip { flex:0 0 auto; font-size:11px; font-weight:600; padding:3px 7px; border-radius:3px;
+  /* every chip is three lines: IV on top, then the strike with its
+     strikes-away count, then the open-interest bar */
+  #strikeStrip .chip { flex:0 0 auto; display:flex; flex-direction:column; align-items:center; gap:1px;
+                       min-width:52px; padding:2px 6px; border-radius:3px;
                        background:var(--bg); border:1px solid var(--border); color:var(--dim); cursor:pointer; }
   #strikeStrip .chip:hover { color:var(--text); }
   #strikeStrip .chip.otm { color:var(--text); }
   #strikeStrip .chip.atm { border-color:#f0b90b; color:#f0b90b; }
   #strikeStrip .chip.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  #strikeStrip .chip .iv { font-size:9px; line-height:1; color:var(--dim); }
+  #strikeStrip .chip .k { font-size:11px; font-weight:600; line-height:1.1; white-space:nowrap; }
+  #strikeStrip .chip .aw { font-size:9px; font-weight:400; color:var(--dim); margin-left:3px; }
+  #strikeStrip .chip.atm .aw, #strikeStrip .chip.atm .iv { color:#f0b90b; }
+  #strikeStrip .chip.on .aw, #strikeStrip .chip.on .iv { color:#fff; }
+  #strikeStrip .chip .oib { width:100%; height:3px; border-radius:2px; background:var(--border); overflow:hidden; }
+  #strikeStrip .chip .oib i { display:block; height:100%; }
+  #strikeStrip .srow.ce .chip .oib i { background:var(--green); }
+  #strikeStrip .srow.pe .chip .oib i { background:var(--red); }
+  #strikeStrip .chip.on .oib { background:rgba(255,255,255,.25); }
+  #strikeStrip .chip.on .oib i { background:#fff; }
   #strikeStrip .snote { font-size:11px; color:var(--dim); }
   .chartbox { background:var(--bg); position:relative; flex:1 1 360px; min-width:300px; }
   .chartbox h3 { position:absolute; z-index:5; top:6px; left:8px; font-size:12px; font-weight:600; color:var(--dim); }
@@ -1074,7 +1088,7 @@
      press. The two <select>s stay here, hidden, so every older code path
      (Load, the steppers, /api/setup) keeps reading the same value. -->
 <div id="strikeStrip">
-  <div class="srow">
+  <div class="srow ce">
     <span class="slab ce">CE</span>
     <button class="sec stepb" id="ceStepDn" title="one strike down (lower strike) and reload">&lsaquo;</button>
     <button class="sec stepb" id="ceStepUp" title="one strike up (higher strike) and reload">&rsaquo;</button>
@@ -1083,7 +1097,7 @@
     <div class="schips" id="ceChips"></div>
     <select id="ceStrikeSel" style="display:none"><option value="">auto</option></select>
   </div>
-  <div class="srow">
+  <div class="srow pe">
     <span class="slab pe">PE</span>
     <button class="sec stepb" id="peStepDn" title="one strike down (lower strike) and reload">&lsaquo;</button>
     <button class="sec stepb" id="peStepUp" title="one strike up (higher strike) and reload">&rsaquo;</button>
@@ -1390,6 +1404,18 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
   loads that leg at once</b> — no Load press needed. The amber chip is the <b>ATM</b>, the filled
   chip is the strike actually on the chart. ITM strikes stay on the line, only dimmer: dropping
   them would make the line jump about as spot moves. Each line scrolls, and opens centred on the money.
+  <br>Every chip carries three things, top to bottom:
+  <b>IV</b> — that strike's own implied vol in %, worked out from its live premium (Black-Scholes,
+  r = 0, time to expiry counted the same way auto (IV) counts it). A dot means no IV: the premium is
+  all intrinsic, or the strike has not traded yet.
+  <b>the strike</b>, with the <b>strikes-away count</b> beside it — <b>0</b> at the money, then
+  1, 2, 3 … counting away on <b>both sides</b>, ITM as well as OTM.
+  <b>the bar</b> — open interest, drawn as a share of the fattest strike on that line, so the
+  crowded strikes stand out at a glance.
+  <br>IV and OI are fetched for <b>20 strikes either side of the ATM</b> and refreshed <b>every 60s</b>
+  (not while the tab is hidden); strikes further out show the strike and the away count only. The
+  away counts and the amber ATM chip move with <b>spot</b>, not with the last fetch. All three are
+  display numbers: nothing on this strip changes an order.
   <br><b>OTM</b> loads the first strike out of the money for that leg — <b>above</b> the ATM for a CE,
   <b>below</b> it for a PE. Press it again and it goes one strike further out, so it is the only
   button needed to walk out of the money. At the end of the chain the message line says so and nothing moves.
@@ -2136,55 +2162,116 @@ remembering it would quietly load yesterday's far-OTM pick tomorrow morning,
 which is the sort of thing that is only noticed after the money is in.
 */
 let chain = null;        // the last /api/strikes answer — the strip draws from it
-async function fillStrikeSels() {
+
+/*
+keepPick = true on the 60s IV/OI refresh: refilling the two <select>s would
+otherwise throw away a hand-picked strike every minute. false on an index
+change, where the old strike means nothing anyway.
+*/
+async function fillStrikeSels(keepPick) {
   const index = document.getElementById('indexSel').value;
   const ceSel = document.getElementById('ceStrikeSel');
   const peSel = document.getElementById('peStrikeSel');
+  const had = { ce: ceSel.value, pe: peSel.value };
   const blank = '<option value="">auto</option>';
   let d = null;
-  try { d = await (await fetch(`${BASE}/api/strikes?index=${index}`)).json(); } catch (e) { }
+  // iv=1 brings the per-strike IV and OI for 20 steps either side of the ATM
+  try { d = await (await fetch(`${BASE}/api/strikes?index=${index}&iv=1&span=20`)).json(); } catch (e) { }
   if (!d || d.error || !Array.isArray(d.strikes) || !d.strikes.length) {
-    ceSel.innerHTML = blank; peSel.innerHTML = blank;   // auto still works
-    chain = null; renderStrikeChips();
+    if (!keepPick) { ceSel.innerHTML = blank; peSel.innerHTML = blank; }   // auto still works
+    chain = null; renderStrikeChips(true);
     return;
   }
   const opts = leg => blank + d.strikes.filter(x => x[leg]).map(x =>
     `<option value="${x.strike}">${x.strike}${x.strike == d.atm ? ' · ATM' : ''}</option>`).join('');
   ceSel.innerHTML = opts('ce');
   peSel.innerHTML = opts('pe');
+  if (keepPick) for (const leg of ['ce', 'pe']) {
+    const sel = document.getElementById(leg + 'StrikeSel');
+    if (had[leg] && [...sel.options].some(o => o.value == had[leg])) sel.value = had[leg];
+  }
   chain = d;
-  renderStrikeChips();
+  renderStrikeChips(true);
 }
 
-/*
-THE STRIKE STRIP (01/12/2026). The same chain as the pickers, but drawn as
-two lines of taps -- CE above, PE below -- sitting on top of the charts, so
-the strike is picked where the eyes already are. Works for every index, not
-only NIFTY and SENSEX.
+// the chain, the IVs and the OI every 60s. One call, well inside Kite's
+// limits, and the strip is the only thing reading it.
+setInterval(() => { if (!document.hidden) fillStrikeSels(true); }, 60000);
 
-ITM strikes stay on the list, only dimmer: hiding them would mean the list
-jumps around as spot moves. The ATM chip is the amber one, the loaded strike
-is the filled one.
+/*
+THE STRIKE STRIP (01/12/2026, IV + OI 02/12/2026). The same chain as the
+pickers, but drawn as two lines of taps -- CE above, PE below -- sitting on
+top of the charts, so the strike is picked where the eyes already are. Works
+for every index, not only NIFTY and SENSEX.
+
+Each chip is three lines:
+  IV      the strike's own implied vol in %, from its live premium. Blank
+          when the premium is all intrinsic or the strike has no trade yet.
+  strike  with the strikes-away count beside it: 0 at the money, then
+          1, 2, 3 ... counting away on BOTH sides, ITM as well as OTM.
+  bar     open interest, as a share of the fattest strike on that line.
+
+ITM strikes stay on the line, only dimmer: dropping them would make the
+line jump about as spot moves. The ATM chip is the amber one, the loaded
+strike is the filled one.
 */
-function renderStrikeChips() {
+
+// the ATM as it is right now: the chain's own ATM is from the last fetch,
+// but spot moves between fetches and the away counts must follow it
+function liveAtm() {
+  if (!chain) return null;
+  const step = chain.step > 0 ? chain.step : strikeStep();
+  if (lastSpotLtp > 0) return Math.round(lastSpotLtp / step) * step;
+  return chain.atm;
+}
+
+let chipAtm = null;        // the ATM the chips were last drawn against
+
+function renderStrikeChips(center) {
+  const atm = liveAtm();
+  chipAtm = atm;
   for (const leg of ['ce', 'pe']) {
     const box = document.getElementById(leg + 'Chips');
     if (!box) continue;
+    const keep = box.scrollLeft;
     if (!chain || !Array.isArray(chain.strikes)) {
       box.innerHTML = '<span class="snote">no chain yet — press Load</span>';
       continue;
     }
-    box.innerHTML = chain.strikes.filter(x => x[leg]).map(x => {
-      const otm = leg == 'ce' ? x.strike > chain.atm : x.strike < chain.atm;
-      const where = x.strike == chain.atm ? 'ATM' : (otm ? 'OTM' : 'ITM');
-      const cls = x.strike == chain.atm ? 'atm' : (otm ? 'otm' : 'itm');
-      return `<button class="chip ${cls}" data-leg="${leg}" data-strike="${x.strike}"`
-        + ` title="${leg.toUpperCase()} ${x.strike} — ${where} · ATM ${chain.atm} · exp ${chain.expiry}">`
-        + `${x.strike}</button>`;
+    const rows = chain.strikes.filter(x => x[leg]);
+    const maxOi = Math.max(1, ...rows.map(x => Number(x[leg + 'Oi']) || 0));
+    const step = chain.step > 0 ? chain.step : strikeStep();
+    box.innerHTML = rows.map(x => {
+      const otm = leg == 'ce' ? x.strike > atm : x.strike < atm;
+      const where = x.strike == atm ? 'ATM' : (otm ? 'OTM' : 'ITM');
+      const cls = x.strike == atm ? 'atm' : (otm ? 'otm' : 'itm');
+      const away = Math.round(Math.abs(x.strike - atm) / step);
+      const iv = Number(x[leg + 'Iv']);
+      const oi = Number(x[leg + 'Oi']) || 0;
+      const ltp = Number(x[leg + 'Ltp']);
+      const title = `${leg.toUpperCase()} ${x.strike} — ${where}, ${away} step${away == 1 ? '' : 's'} off the ATM ${atm}`
+        + (iv > 0 ? ` · IV ${(iv * 100).toFixed(1)}%` : ' · IV n/a')
+        + (ltp > 0 ? ` · LTP ₹${ltp}` : '')
+        + (oi > 0 ? ` · OI ${oi.toLocaleString('en-IN')}` : ' · OI n/a')
+        + ` · exp ${chain.expiry}`;
+      return `<button class="chip ${cls}" data-leg="${leg}" data-strike="${x.strike}" title="${title}">`
+        + `<span class="iv">${iv > 0 ? (iv * 100).toFixed(1) : '·'}</span>`
+        + `<span class="k">${x.strike}<span class="aw">${away}</span></span>`
+        + `<span class="oib"><i style="width:${Math.round(oi / maxOi * 100)}%"></i></span>`
+        + `</button>`;
     }).join('');
+    if (!center) box.scrollLeft = keep;
   }
   markActiveChips();
-  scrollChipsToMoney();
+  if (center) scrollChipsToMoney();
+}
+
+// spot drifts and the ATM steps with it, so the away counts and the amber
+// chip have to move too. Only redraws when the ATM actually changed step.
+function syncChipAtm() {
+  if (!chain) return;
+  const atm = liveAtm();
+  if (atm != null && atm !== chipAtm) renderStrikeChips(false);
 }
 
 // the filled chip = the strike that is actually on the chart (or the hand pick
@@ -2239,8 +2326,9 @@ money. At the end of the chain it says so and nothing moves.
 */
 async function loadOtm(leg) {
   if (!chain || !Array.isArray(chain.strikes)) { msg('no chain yet — press Load first'); return; }
+  const atm = liveAtm();
   const list = chain.strikes
-    .filter(x => x[leg] && (leg == 'ce' ? x.strike > chain.atm : x.strike < chain.atm))
+    .filter(x => x[leg] && (leg == 'ce' ? x.strike > atm : x.strike < atm))
     .map(x => x.strike)
     .sort((a, b) => leg == 'ce' ? a - b : b - a);          // nearest OTM first
   if (!list.length) { msg(`${leg.toUpperCase()}: no OTM strike listed on this expiry`); return; }
@@ -2253,7 +2341,7 @@ async function loadOtm(leg) {
   }
   const next = i < 0 ? list[0] : list[i + 1];
   const steps = list.indexOf(next) + 1;
-  msg(`${leg.toUpperCase()} OTM ${next} — ${steps} step${steps > 1 ? 's' : ''} off ATM ${chain.atm}, loading…`);
+  msg(`${leg.toUpperCase()} OTM ${next} — ${steps} step${steps > 1 ? 's' : ''} off ATM ${atm}, loading…`);
   await pickStrike(leg, next);
 }
 
@@ -2428,6 +2516,7 @@ function updateSpot(ltp) {
   document.getElementById('spotLtp').textContent = fmt(ltp);
   lastSpotLtp = ltp;
   updateStrikeDist();   // the ATM moved, so the strikes-away badges may have too
+  syncChipAtm();        // and so may the strike strip's away counts
   checkBreakLevels(ltp);
   const b = document.getElementById('rangeBadge');
   if (cfg && cfg.spot.yday) {

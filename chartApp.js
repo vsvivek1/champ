@@ -1232,6 +1232,60 @@ async function premiumStrikes(indexKey, spot, expiry, lo, hi) {
 }
 
 /*
+IMPLIED VOL PER STRIKE (02/12/2026). The strike strip shows the IV of every
+strike near the money, so a chain that is priced oddly on one strike can be
+seen before the money goes in. Nothing here trades: it is a display number.
+
+Black-Scholes with r = 0 and no dividend, inverted by bisection. r = 0 is
+fine for a weekly: a 7% rate on 2 days of a 1% option is far below the
+tick. Bisection, not Newton, because vega goes to nothing on a deep OTM
+strike and Newton then walks off to a silly number.
+*/
+function erf(x) {
+    const s = x < 0 ? -1 : 1;
+    x = Math.abs(x);
+    const t = 1 / (1 + 0.3275911 * x);
+    const y = 1 - ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t
+        - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x);
+    return s * y;
+}
+function normCdf(x) { return 0.5 * (1 + erf(x / Math.SQRT2)); }
+
+function bsPrice(type, S, K, T, v) {
+    if (!(S > 0) || !(K > 0) || !(T > 0) || !(v > 0)) return 0;
+    const sd = v * Math.sqrt(T);
+    const d1 = (Math.log(S / K) + 0.5 * sd * sd) / sd;
+    const d2 = d1 - sd;
+    return type == 'CE'
+        ? S * normCdf(d1) - K * normCdf(d2)
+        : K * normCdf(-d2) - S * normCdf(-d1);
+}
+
+// returns the IV as a fraction (0.142 = 14.2%), or null when the premium
+// cannot come from any vol -- below intrinsic, zero bid, or past the cap
+function impliedVol(type, S, K, T, price) {
+    if (!(price > 0) || !(S > 0) || !(K > 0) || !(T > 0)) return null;
+    const intrinsic = type == 'CE' ? Math.max(0, S - K) : Math.max(0, K - S);
+    if (price <= intrinsic + 1e-6) return null;      // all intrinsic, no vol in it
+    let lo = 0.005, hi = 5;
+    if (bsPrice(type, S, K, T, hi) < price) return null;   // off the top of the scale
+    for (let i = 0; i < 60; i++) {
+        const mid = (lo + hi) / 2;
+        if (bsPrice(type, S, K, T, mid) < price) lo = mid; else hi = mid;
+    }
+    const v = (lo + hi) / 2;
+    return v > 0.0051 && v < 4.99 ? +v.toFixed(4) : null;
+}
+
+// days to expiry the same way autoStrikes counts them: today is 1, and half
+// a day once the expiry afternoon starts
+function daysToExpiry(expiry) {
+    let D = dayjs(expiry).startOf('day').diff(dayjs().startOf('day'), 'day') + 1;
+    if (D <= 1 && dayjs().hour() >= 12) D = 0.5;
+    return D;
+}
+
+/*
 Auto-strike: OTM strike = spot ± 0.6 × spot × IV × √(D/365), rounded to the
 index's own strike step (50 NIFTY, 100 SENSEX, 25 MIDCPNIFTY, and so on).
 + for CE, − for PE.
@@ -7216,9 +7270,43 @@ async function main() {
                 rows.set(k, row);
             }
 
+            const atm = Math.round(spot / idx.strikeStep) * idx.strikeStep;
+            const D = daysToExpiry(expiry);
+
+            /*
+            IV only when asked for, and only near the money: the full chain
+            is hundreds of strikes and every one of them is an LTP to fetch.
+            span is in strike steps either side of the ATM, capped at 30, so
+            the worst case is 61 strikes x 2 sides.
+            */
+            if (String(req.query.iv || '') == '1') {
+                const span = Math.min(30, Math.max(1, parseInt(req.query.span || '20', 10) || 20));
+                const near = atExpiry.filter(i =>
+                    Math.abs(Number(i.strike) - atm) <= span * idx.strikeStep);
+                const keys = near.map(i => `${i.exchange}:${i.tradingsymbol}`);
+                const q = {};
+                // getQuote, not getLTP: the OI only comes with the full quote
+                for (let i = 0; i < keys.length; i += 100) {
+                    Object.assign(q, await kiteRetry(() => kite.getQuote(keys.slice(i, i + 100))));
+                }
+                const T = D / 365;
+                for (const i of near) {
+                    const row = rows.get(Number(i.strike));
+                    if (!row) continue;
+                    const r = q[`${i.exchange}:${i.tradingsymbol}`];
+                    if (!r) continue;
+                    const leg = i.instrument_type == 'CE' ? 'ce' : 'pe';
+                    const prem = Number(r.last_price);
+                    if (Number(r.oi) > 0) row[leg + 'Oi'] = Number(r.oi);
+                    if (!(prem > 0)) continue;
+                    row[leg + 'Ltp'] = prem;
+                    const v = impliedVol(i.instrument_type, spot, Number(i.strike), T, prem);
+                    if (v != null) row[leg + 'Iv'] = v;
+                }
+            }
+
             res.json({
-                index: indexKey, expiry, step: idx.strikeStep, spot,
-                atm: Math.round(spot / idx.strikeStep) * idx.strikeStep,
+                index: indexKey, expiry, step: idx.strikeStep, spot, atm, D,
                 strikes: [...rows.values()].sort((a, b) => a.strike - b.strike),
             });
         } catch (e) {
