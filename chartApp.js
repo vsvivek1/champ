@@ -121,7 +121,8 @@ const AccessTokens = require('./models/AccessTokens');
 const { getKiteConnectInstance, getTickerInstance } = require('./getKiteConnectInstance.js');
 const { placeOrderInFreezeChunks: placeChunksRaw } = require('./placeOrderInFreezeChunks.js');
 const { getFreezeLimit } = require('./getFreezeLimit.js');
-const { initAlerts, alertPhone, marketOpenIst, alertStatus } = require('./chartAlerts.js');
+const { initAlerts, alertPhone, marketOpenIst, alertStatus, setAlertSink } = require('./chartAlerts.js');
+const warnLog = require('./warnLog.js');
 const claudeLock = require('./claudeLock.js');
 const { createMockBroker } = require('./mockBroker.js');
 const { createAutoPilot } = require('./autoPilot.js');
@@ -162,6 +163,29 @@ const ALERTS_ON = !MOCK || process.env.CHART_MOCK_ALERTS == '1';
 function dataFile(name) {
     return path.join(__dirname, MOCK ? 'mock-' + name : name);
 }
+
+/* ---------------------------------------------------------------------
+EVERY WARNING AND EVERY ALERT, WRITTEN DOWN
+
+Warnings only ever existed as console lines, and PM2 rotates those away.
+By the next morning there was no way to ask what the app had warned about
+before a trade -- which gate spoke, which brake was overruled, which SELL
+the exchange refused and why. If it is not written, it cannot be checked,
+and what cannot be checked cannot be fixed.
+
+Two taps, set up here before anything else can log:
+
+  console.log   any line carrying ⚠️ ‼️ 🔴 🚫 ❌ 🚨 🔒 is appended to
+                warnLog.jsonl as well as printed. A tap, not 80 edited
+                call sites, so warnings added later are caught too.
+  alertPhone    every phone alert with its title AND body, delivered or
+                not. The dropped ones matter most: channel off, no device
+                registered, or a repeat inside the dedup minute.
+
+Read it back at GET /api/warnLog.
+--------------------------------------------------------------------- */
+warnLog.tapConsole(dataFile('warnLog.jsonl'));
+setAlertSink(warnLog.logAlert);
 
 const PORT = Number(process.env.CHART_PORT) || 3456;
 const TICK = 0.05;
@@ -9180,6 +9204,27 @@ async function main() {
             refused: count('refused'), asked: count('asked'), taken: count('taken'),
             rows: rows.slice(-200).reverse(),
         });
+    });
+
+    /*
+    THE WARNING AND ALERT LOG.
+
+    Everything the app shouted, kept on disk instead of in a console that
+    gets rotated away. `?date=YYYY-MM-DD` for one day, `?level=alert|warn|
+    reject|lock|alert-dropped` for one severity, `?q=26400CE` to search the
+    text, `?limit=n` for how many (newest last, same order as the file).
+    `totals` counts the whole day, not only the rows shown.
+    */
+    app.get('/api/warnLog', async (req, res) => {
+        const out = warnLog.readWarn({
+            date: req.query.date, level: req.query.level, q: req.query.q,
+            limit: Math.min(Number(req.query.limit) || 200, 2000),
+        });
+        /* channel state alongside the rows: an empty alert list means one of
+           two very different things, and this says which. */
+        let channel = null;
+        try { channel = await alertStatus(); } catch (e) { channel = { why: String(e.message || e) }; }
+        res.json({ autoRun: autoRunState(), channel, ...out });
     });
 
     app.get('/api/lock', (req, res) => res.json(lockInfo()));

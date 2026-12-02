@@ -21,6 +21,25 @@ let admin = null;
 let ready = false;
 const lastSent = new Map();             // key -> ms
 
+/*
+THE SINK -- WHERE EVERY ALERT IS WRITTEN DOWN.
+
+An alert that was never delivered used to leave nothing behind. The channel
+off, no phone registered, a repeat inside the dedup minute: all three return
+early and the only trace was a console line carrying the title, never the
+body. So the log could not say which SELL was refused or why.
+
+chartApp sets this sink at boot (warnLog). Every alertPhone call now reports
+itself here before anything else, with its outcome, so the file holds the
+alerts that reached the phone AND the ones that did not.
+*/
+let sink = null;
+function setAlertSink(fn) { sink = fn; }
+function toSink(row) {
+    if (!sink) return;
+    try { sink(row); } catch (e) { /* logging must never break an alert */ }
+}
+
 function initAlerts() {
     try {
         admin = require('firebase-admin');
@@ -45,14 +64,24 @@ title+body); pass a key like `naked:SYMBOL` to group related alerts.
 Never throws -- an alert failing must not break trading code.
 */
 async function alertPhone(title, body, { key } = {}) {
-    if (!ready) return;
     const k = key || `${title}|${body}`;
+    if (!ready) {
+        toSink({ title, body, key: k, outcome: 'channel-off', detail: 'no Firebase key' });
+        return;
+    }
     const now = Date.now();
-    if (now - (lastSent.get(k) || 0) < DEDUP_MS) return;
+    if (now - (lastSent.get(k) || 0) < DEDUP_MS) {
+        toSink({ title, body, key: k, outcome: 'deduped', detail: `same key inside ${DEDUP_MS / 1000}s` });
+        return;
+    }
     lastSent.set(k, now);
     try {
         const tokens = await deviceTokens();
-        if (tokens.length == 0) { console.log('⚠️ alert skipped, no device registered:', title); return; }
+        if (tokens.length == 0) {
+            toSink({ title, body, key: k, outcome: 'no-device', detail: 'no phone registered' });
+            console.log('⚠️ alert skipped, no device registered:', title, '—', body);
+            return;
+        }
         const res = await admin.messaging().sendEachForMulticast({
             tokens,
             notification: { title, body },
@@ -66,8 +95,14 @@ async function alertPhone(title, body, { key } = {}) {
                 code == 'messaging/invalid-registration-token') dead.push(tokens[i]);
         });
         if (dead.length) await mongoose.connection.db.collection('devices').deleteMany({ fcm_token: { $in: dead } });
+        toSink({
+            title, body, key: k,
+            outcome: res.successCount ? 'sent' : 'none-delivered',
+            detail: `${res.successCount}/${tokens.length} devices`,
+        });
         console.log(`📱 alert → ${res.successCount}/${tokens.length}: ${title} — ${body}`);
     } catch (e) {
+        toSink({ title, body, key: k, outcome: 'failed', detail: String(e.message || e) });
         console.log('⚠️ alert failed:', e.message || e);
     }
 }
@@ -104,4 +139,4 @@ async function alertStatus() {
     }
 }
 
-module.exports = { initAlerts, alertPhone, marketOpenIst, alertStatus };
+module.exports = { initAlerts, alertPhone, marketOpenIst, alertStatus, setAlertSink };

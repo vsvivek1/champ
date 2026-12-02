@@ -63,3 +63,7 @@ backtest/mockbars/
 chartApp.out
 ticks/
 autoLog.jsonl
+warnLog.jsonl
+warnLog.prev.jsonl
+mock-warnLog.jsonl
+mock-warnLog.prev.jsonl
