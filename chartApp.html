@@ -821,6 +821,10 @@
       background:rgba(38,166,154,.14); color:var(--green); white-space:nowrap; }
   #tradeBig.warn { background:rgba(255,183,77,.16); color:var(--amber,#ffb74d); }
   #tradeBig.full { background:rgba(239,83,80,.18); color:var(--red); }
+  #capBig { font:800 22px/1 system-ui,sans-serif; letter-spacing:-.5px; padding:2px 8px; border-radius:5px;
+      background:rgba(41,98,255,.14); color:#7aa2ff; white-space:nowrap; }
+  #capBig.low { background:rgba(255,183,77,.16); color:var(--amber,#ffb74d); }
+  #capBig.none { background:rgba(239,83,80,.18); color:var(--red); }
   #lockBig { font:800 20px/1 system-ui,sans-serif; padding:3px 9px; border-radius:5px;
       background:rgba(239,83,80,.20); color:var(--red); white-space:nowrap; }
   /*
@@ -1216,6 +1220,9 @@
          trading floor" -- the count was only small print inside the walls
          bar. It is the one number that decides whether the day is over. -->
     <span id="tradeBig" title="closed trades today against the day's cap (maxTradesPerDay)">—</span>
+    <!-- 02/12/2026: "also show capital left" -- the money that is still
+         free to spend, in the same big letters as the trade count. -->
+    <span id="capBig" title="cash still free to spend (the broker's available margin)">—</span>
     <span id="lockBig" style="display:none"></span>
     <span id="lockTxt"></span>
     <span id="marginTxt">—</span>
@@ -6754,6 +6761,12 @@ function renderMargin() {
     parts.push(`${tag} max ${lots * o.lot_size} qty (${lots} lots)`);
   }
   document.getElementById('marginTxt').textContent = parts.join('  |  ');
+  // the same number in big letters on the floor
+  const cb = document.getElementById('capBig');
+  if (cb) {
+    cb.textContent = `₹${fmt(marginCash, 0)} LEFT`;
+    cb.className = marginCash <= 0 ? 'none' : (marginCash < 10000 ? 'low' : '');
+  }
 }
 setInterval(fetchMargin, 30000);
 setInterval(renderMargin, 5000);
