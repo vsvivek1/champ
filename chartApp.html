@@ -109,6 +109,19 @@
       padding:0; margin:0; cursor:pointer; outline:none; }
   .chartbox .sd select option { background:var(--panel); color:var(--text); }
   .chartbox .pb { position:absolute; z-index:5; top:64px; left:8px; font-size:11px; font-weight:700; padding:2px 6px; border-radius:3px; white-space:nowrap; }
+  /*
+  THE VOLUME READING, ALWAYS ON SCREEN (02/12/2026: "volume filer should
+  show how much now its not clear"). The thin-bar filter used to show its
+  numbers only on the curtain of a chart it had already hidden, so there
+  was no way to see how close a chart was to being hidden. This badge
+  carries the same three numbers all the time: the last completed bar, the
+  average of the 10 before it, and the multiple -- green when it clears the
+  chosen multiple, red when it does not.
+  */
+  .chartbox .vb { position:absolute; z-index:5; top:84px; left:8px; font-size:11px; font-weight:700;
+      padding:2px 6px; border-radius:3px; white-space:nowrap; background:rgba(120,144,156,.18); color:var(--dim); }
+  .chartbox .vb.pass { background:rgba(38,166,154,.16); color:var(--green); }
+  .chartbox .vb.fail { background:rgba(239,83,80,.16); color:var(--red); }
   .pb.up { background:rgba(38,166,154,.18); color:var(--green); }
   .pb.dn { background:rgba(239,83,80,.18); color:var(--red); }
   .chart { height:clamp(340px, 54vh, 900px); resize:both; overflow:hidden; min-height:180px; min-width:280px; max-width:100%; }
@@ -1203,8 +1216,8 @@
 
 <div class="charts">
   <div class="chartbox"><h3 id="t0">SPOT</h3><div class="quick" id="qk0"></div><div class="tfbox" id="tfbox0"></div><div class="lp" id="lp0"></div><div class="fx" onclick="toggleFull(0)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c0"></div><div class="cm" id="cm0"></div><div class="cfc" id="cfc0"></div></div>
-  <div class="chartbox"><h3 id="t1">CE</h3><div class="quick" id="qk1"></div><div class="tfbox" id="tfbox1"></div><div class="lp" id="lp1"></div><div class="ob" id="ob1"></div><div class="sd" id="sd1"></div><div class="pb" id="pb1"></div><div class="fx" onclick="toggleFull(1)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c1"></div><div class="cm" id="cm1"></div><div class="cfc" id="cfc1"></div></div>
-  <div class="chartbox"><h3 id="t2">PE</h3><div class="quick" id="qk2"></div><div class="tfbox" id="tfbox2"></div><div class="lp" id="lp2"></div><div class="ob" id="ob2"></div><div class="sd" id="sd2"></div><div class="pb" id="pb2"></div><div class="fx" onclick="toggleFull(2)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c2"></div><div class="cm" id="cm2"></div><div class="cfc" id="cfc2"></div></div>
+  <div class="chartbox"><h3 id="t1">CE</h3><div class="quick" id="qk1"></div><div class="tfbox" id="tfbox1"></div><div class="lp" id="lp1"></div><div class="ob" id="ob1"></div><div class="sd" id="sd1"></div><div class="pb" id="pb1"></div><div class="vb" id="vb1"></div><div class="fx" onclick="toggleFull(1)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c1"></div><div class="cm" id="cm1"></div><div class="cfc" id="cfc1"></div></div>
+  <div class="chartbox"><h3 id="t2">PE</h3><div class="quick" id="qk2"></div><div class="tfbox" id="tfbox2"></div><div class="lp" id="lp2"></div><div class="ob" id="ob2"></div><div class="sd" id="sd2"></div><div class="pb" id="pb2"></div><div class="vb" id="vb2"></div><div class="fx" onclick="toggleFull(2)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c2"></div><div class="cm" id="cm2"></div><div class="cfc" id="cfc2"></div></div>
 </div>
 
 <div id="ctxMenu"></div>
@@ -2826,8 +2839,44 @@ function cfReads(slot) {
   }
   return r;
 }
+// short money/volume words: 12400 -> 12.4k, 1240000 -> 1.24L
+function kshort(v) {
+  v = Number(v) || 0;
+  if (v >= 100000) return (v / 100000).toFixed(2) + 'L';
+  if (v >= 1000) return (v / 1000).toFixed(1) + 'k';
+  return String(Math.round(v));
+}
+/*
+The volume badge on each option chart. Shown whether the thin-bar filter is
+ticked or not -- unticked it is only a reading, ticked it also says whether
+this chart is about to go behind the curtain.
+*/
+function paintVolBadges() {
+  const f = cfState();
+  for (const slot of [1, 2]) {
+    const el = document.getElementById('vb' + slot);
+    if (!el) continue;
+    const r = cfReads(slot);
+    if (!r || r.thinX == null) {
+      el.className = 'vb';
+      el.textContent = 'vol — need 12 bars';
+      continue;
+    }
+    const need = f.thinX || 1;
+    const ok = r.thinX >= need;
+    el.className = 'vb ' + (f.thin ? (ok ? 'pass' : 'fail') : '');
+    el.textContent = `vol ${r.thinX.toFixed(2)}× (last bar ${kshort(r.volLast)} vs avg ${kshort(r.volAvg)})`
+      + (f.thin ? ` · need ${need}×${ok ? '' : ' — hiding'}` : ` · need ${need}× (filter off)`);
+    el.title = `The last COMPLETED 1-minute bar traded ${Number(r.volLast).toLocaleString('en-IN')}.`
+      + ` The 10 bars before it averaged ${Number(r.volAvg).toLocaleString('en-IN')}.`
+      + ` That is ${r.thinX.toFixed(2)}× the average, against the ${need}× you picked in the filter row.`
+      + (f.thin ? '' : ' The vol≥ filter is unticked, so this is a reading only and hides nothing.');
+  }
+}
+
 function applyChartFilter() {
   const f = cfState();
+  paintVolBadges();
   /*
   DEAD CHART = CURTAIN (02/12/2026, asked for in these words: "dead chart
   hide all the three from screen ( guarenteed loss)").
