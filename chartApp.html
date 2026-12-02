@@ -359,6 +359,30 @@
   td.naked { color:var(--red); font-weight:bold; }
   button.danger { background:var(--red); font-weight:bold; }
   button.exitrow { background:var(--red); font-size:11px; padding:2px 6px; }
+  /*
+  THE FILTER ROW (02/12/2026: "its not under stabdable modify the ux and ui
+  there"). It used to be seven short ticks -- ">open", "vol×1.5", "vol>=",
+  "dead" -- in the same grey as every other control, with the two selects
+  parked at the end away from the tick they belong to. Nobody can read that
+  and know what it does.
+
+  Now it reads as one sentence: HIDE a leg · unless · ALL of these pass ·
+  <test> · <test>. Each test says what it means in words, each select sits
+  inside the test it belongs to, and each test carries its own live reading
+  for both legs (CE 1.24x OK / PE 0.70x no), so you can see WHY a chart is
+  behind the curtain without unticking anything.
+  */
+  .cfrow { display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px; color:var(--dim);
+      padding:4px 8px; border:1px solid rgba(120,144,156,.35); border-radius:6px; }
+  .cfrow .cfmaster { color:var(--fg, #e6e6e6); }
+  .cfrow .cfword { opacity:.75; }
+  .cfrow .cftest { display:flex; align-items:center; gap:4px; cursor:pointer;
+      padding:2px 6px; border-radius:4px; background:rgba(120,144,156,.12); }
+  .cfrow .cftest.cfalways { background:rgba(255,152,0,.14); }
+  .cfrow .cftest.off { opacity:.5; }
+  .cfrow .fv { font-size:10px; font-weight:700; white-space:nowrap; }
+  .cfrow .cfnote { font-size:11px; opacity:.85; }
+  .cfrow select { font-size:11px; }
   .indsel { display:flex; gap:8px; color:var(--dim); font-size:12px; }
   .indsel label { display:flex; align-items:center; gap:3px; cursor:pointer; }
   /* COMMENTARY STRIP (12/11/2026, two passes). First pass: one chip per
@@ -1073,29 +1097,31 @@
   </span>
   <!-- the chart filter: curtain an option chart whose price is not where
        the ticked tests want it. Display only — nothing here trades. -->
-  <span class="indsel" id="cfBox">
-    <label title="Master switch, ON by default. ON = each option chart is covered by a curtain unless it passes the ticked tests below (all of them, or any one, per the all/any picker). The spot chart is never filtered. A chart with an open position is never curtained. Display only — the guard and every order path ignore this."><input type="checkbox" id="cfOn" checked> filter</label>
-    <label title="LTP above the day's open"><input type="checkbox" id="cfOpen" checked> &gt;open</label>
-    <label title="LTP above the 20-bar moving average on that chart's timeframe"><input type="checkbox" id="cfMa20"> &gt;MA20</label>
-    <label title="LTP above the 50-bar moving average"><input type="checkbox" id="cfMa50"> &gt;MA50</label>
-    <label title="Average volume of the last 2 bars is at least 1.5× the average of the 10 bars before them — the tape is waking up"><input type="checkbox" id="cfVol"> vol×1.5</label>
-    <label title="Hides a thin chart: the LAST COMPLETED bar must have traded at least this many times the average volume of the 10 bars before it. Pick the multiple in the box next to it — 1× is the plain average, 2× asks for twice the average. Under it nobody is behind the move, the spread is wide, and the exit prints worse than the entry. Same curtain as &gt;open — the chart comes back the moment the bar is not thin."><input type="checkbox" id="cfThin"> vol&ge;</label>
-    <label title="A dead chart is hidden: candles 0.35× of this chart's normal size or smaller. Nothing is moving, so the spread and theta are the only things still working — on purpose this beats the all/any picker, a dead tape is not a vote. If SPOT is dead all three charts go behind the curtain, because both legs die with it. A chart you hold a position in is never hidden."><input type="checkbox" id="cfDead" checked> dead</label>
-    <select id="cfThinX" title="How many times the average volume the last completed bar must trade. 0.5× lets a half-average bar through, 1× is the average, 3× asks for a real burst.">
-      <option value="0.5">0.5×avg</option>
-      <option value="0.75">0.75×avg</option>
-      <option value="1" selected>1×avg</option>
-      <option value="1.25">1.25×avg</option>
-      <option value="1.5">1.5×avg</option>
-      <option value="2">2×avg</option>
-      <option value="2.5">2.5×avg</option>
-      <option value="3">3×avg</option>
-    </select>
+  <div class="cfrow" id="cfBox">
+    <label class="cfmaster" title="Master switch, ON by default. ON = an option chart is covered by a curtain unless it passes the ticked tests. The spot chart is never filtered. A chart with an open position is never curtained. Display only — the guard and every order path ignore this."><input type="checkbox" id="cfOn" checked> <b>HIDE a leg</b></label>
+    <span class="cfword">unless</span>
     <select id="cfMode" title="all = every ticked test must pass · any = one passing test is enough">
-      <option value="all">all</option>
-      <option value="any">any</option>
+      <option value="all">ALL of these pass</option>
+      <option value="any">ANY one passes</option>
     </select>
-  </span>
+    <label class="cftest" title="The option's last price is above its own price at the day's open."><input type="checkbox" id="cfOpen" checked> price above day open <span class="fv" id="fvOpen"></span></label>
+    <label class="cftest" title="The option's last price is above the 20-bar average of its own chart."><input type="checkbox" id="cfMa20"> price above MA20 <span class="fv" id="fvMa20"></span></label>
+    <label class="cftest" title="The option's last price is above the 50-bar average of its own chart."><input type="checkbox" id="cfMa50"> price above MA50 <span class="fv" id="fvMa50"></span></label>
+    <label class="cftest" title="The last 2 bars traded, on average, at least 1.5 times the average of the 10 bars before them — the tape is waking up."><input type="checkbox" id="cfVol"> volume waking up (2 bars ≥1.5× avg) <span class="fv" id="fvVol"></span></label>
+    <label class="cftest" title="The LAST COMPLETED bar must have traded at least this many times the average volume of the 10 bars before it. Under it nobody is behind the move, the spread is wide, and the exit prints worse than the entry."><input type="checkbox" id="cfThin"> last bar volume ≥
+      <select id="cfThinX" title="How many times the average volume the last completed bar must trade. 0.5× lets a half-average bar through, 1× is the average, 3× asks for a real burst.">
+        <option value="0.5">0.5× avg</option>
+        <option value="0.75">0.75× avg</option>
+        <option value="1" selected>1× avg</option>
+        <option value="1.25">1.25× avg</option>
+        <option value="1.5">1.5× avg</option>
+        <option value="2">2× avg</option>
+        <option value="2.5">2.5× avg</option>
+        <option value="3">3× avg</option>
+      </select> <span class="fv" id="fvThin"></span></label>
+    <label class="cftest cfalways" title="A dead chart is hidden whatever the ALL/ANY picker says: candles 0.35× of this chart's normal size or smaller. Nothing is moving, so the spread and theta are the only things still working. If SPOT is dead all three charts go behind the curtain, because both legs die with it. A chart you hold a position in is never hidden."><input type="checkbox" id="cfDead" checked> always hide a dead chart <span class="fv" id="fvDead"></span></label>
+    <span class="cfnote" id="cfNow"></span>
+  </div>
   <!-- exit knobs, saved the moment they change (no Save button up here):
        how much comes off at the resistance, and whether the stop trails
        itself or waits for the TRAIL button -->
@@ -2919,6 +2945,66 @@ function paintVolBadges() {
   }
 }
 
+/*
+THE LIVE READING ON EVERY FILTER TEST.
+
+A tick that only says "price above day open" still leaves the question the
+screen was hiding: above by how much, and on which leg? Each test now
+carries both legs' answer next to it -- CE +2.1% OK, PE -0.8% no -- so the
+row explains the curtain by itself. Greyed test = unticked, it votes on
+nothing.
+*/
+function fvPaint(id, fn) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const out = [];
+  for (const slot of [1, 2]) {
+    const name = document.getElementById('t' + slot).textContent.split(' ')[0];
+    const r = cfReads(slot);
+    const v = r ? fn(r, slot) : null;
+    if (!v) { out.push(`<span style="opacity:.55">${name} —</span>`); continue; }
+    out.push(`<span style="color:${v.ok ? 'var(--green)' : 'var(--red)'}">`
+      + `${name} ${v.txt} ${v.ok ? '✓' : '✗'}</span>`);
+  }
+  el.innerHTML = out.join(' <span style="opacity:.4">·</span> ');
+}
+const pctTxt = v => (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
+function paintFilterReads() {
+  const f = cfState();
+  // a test that is not ticked is greyed: it decides nothing
+  for (const [chk, id] of [['cfOpen', 'fvOpen'], ['cfMa20', 'fvMa20'], ['cfMa50', 'fvMa50'],
+                           ['cfVol', 'fvVol'], ['cfThin', 'fvThin'], ['cfDead', 'fvDead']]) {
+    const box = document.getElementById(chk);
+    const lab = box.closest('.cftest');
+    if (lab) lab.classList.toggle('off', !box.checked || !f.on);
+  }
+  fvPaint('fvOpen', r => r.open > 0
+    ? { ok: r.ltp > r.open, txt: pctTxt((r.ltp / r.open - 1) * 100) } : null);
+  fvPaint('fvMa20', r => r.ma20 != null
+    ? { ok: r.ltp > r.ma20, txt: pctTxt((r.ltp / r.ma20 - 1) * 100) } : null);
+  fvPaint('fvMa50', r => r.ma50 != null
+    ? { ok: r.ltp > r.ma50, txt: pctTxt((r.ltp / r.ma50 - 1) * 100) } : null);
+  fvPaint('fvVol', r => r.volX != null
+    ? { ok: r.volX >= 1.5, txt: r.volX.toFixed(2) + '×' } : null);
+  fvPaint('fvThin', r => r.thinX != null
+    ? { ok: r.thinX >= f.thinX, txt: `${r.thinX.toFixed(2)}× (${kshort(r.volLast)} vs ${kshort(r.volAvg)})` } : null);
+  fvPaint('fvDead', (r, slot) => ({ ok: !deadNow[slot] && !deadNow[0],
+    txt: deadNow[0] && slot != 0 ? 'SPOT dead' : (deadNow[slot] ? 'dead' : 'alive') }));
+  // the one line that says what the filter is doing right now
+  const now = document.getElementById('cfNow');
+  if (now) {
+    if (!f.on) { now.textContent = 'filter off — both legs always on screen'; }
+    else {
+      const bits = [1, 2].map(slot => {
+        const name = document.getElementById('t' + slot).textContent.split(' ')[0];
+        if (posBySlot[slot]) return `${name} held (never hidden)`;
+        return `${name} ${cfHidden[slot] ? 'HIDDEN' : 'shown'}`;
+      });
+      now.textContent = '→ ' + bits.join(' · ');
+    }
+  }
+}
+
 function applyChartFilter() {
   const f = cfState();
   paintVolBadges();
@@ -2992,6 +3078,7 @@ function applyChartFilter() {
     }
     setHide(slot, box, cur, hide, html);
   }
+  paintFilterReads();   // after the verdicts, so the summary line matches them
 }
 for (const id of ['cfOn', 'cfOpen', 'cfMa20', 'cfMa50', 'cfVol', 'cfThin', 'cfThinX', 'cfDead', 'cfMode']) {
   document.getElementById(id).onchange = () => { saveCf(); applyChartFilter(); };
