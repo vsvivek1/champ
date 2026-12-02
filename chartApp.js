@@ -7272,6 +7272,7 @@ async function main() {
 
             const atm = Math.round(spot / idx.strikeStep) * idx.strikeStep;
             const D = daysToExpiry(expiry);
+            let ivFwd = null;        // the forward the IVs were priced off
 
             /*
             IV only when asked for, and only near the money: the full chain
@@ -7298,15 +7299,43 @@ async function main() {
                     const leg = i.instrument_type == 'CE' ? 'ce' : 'pe';
                     const prem = Number(r.last_price);
                     if (Number(r.oi) > 0) row[leg + 'Oi'] = Number(r.oi);
-                    if (!(prem > 0)) continue;
-                    row[leg + 'Ltp'] = prem;
-                    const v = impliedVol(i.instrument_type, spot, Number(i.strike), T, prem);
-                    if (v != null) row[leg + 'Iv'] = v;
+                    if (prem > 0) row[leg + 'Ltp'] = prem;
+                }
+
+                /*
+                Price off the FORWARD, not the spot. Options trade off the
+                future, which sits above spot by the cost of carry, and on
+                SENSEX that is a few hundred points. Using spot pushes every
+                call IV up and every put IV down -- the same strike came out
+                24% on the call and 13% on the put, which is nonsense: one
+                strike has one vol.
+
+                The forward comes from the strikes themselves, by put-call
+                parity on the strike nearest the money: F = K + C - P. If
+                that lands more than 2% off spot the chain is stale or one
+                leg has not traded, so spot is used instead.
+                */
+                let fwd = spot;
+                const withBoth = [...rows.values()]
+                    .filter(r => r.ceLtp > 0 && r.peLtp > 0)
+                    .sort((a, b) => Math.abs(a.strike - atm) - Math.abs(b.strike - atm));
+                if (withBoth.length) {
+                    const f = withBoth[0].strike + withBoth[0].ceLtp - withBoth[0].peLtp;
+                    if (Math.abs(f - spot) < 0.02 * spot) fwd = +f.toFixed(2);
+                }
+                ivFwd = fwd;
+
+                for (const row of rows.values()) {
+                    for (const leg of ['ce', 'pe']) {
+                        if (!(row[leg + 'Ltp'] > 0)) continue;
+                        const v = impliedVol(leg == 'ce' ? 'CE' : 'PE', fwd, row.strike, T, row[leg + 'Ltp']);
+                        if (v != null) row[leg + 'Iv'] = v;
+                    }
                 }
             }
 
             res.json({
-                index: indexKey, expiry, step: idx.strikeStep, spot, atm, D,
+                index: indexKey, expiry, step: idx.strikeStep, spot, atm, D, fwd: ivFwd,
                 strikes: [...rows.values()].sort((a, b) => a.strike - b.strike),
             });
         } catch (e) {

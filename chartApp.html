@@ -1092,6 +1092,7 @@
     <span class="slab ce">CE</span>
     <button class="sec stepb" id="ceStepDn" title="one strike down (lower strike) and reload">&lsaquo;</button>
     <button class="sec stepb" id="ceStepUp" title="one strike up (higher strike) and reload">&rsaquo;</button>
+    <button class="sec otmb" id="ceAtmBtn" title="Load the strike at the money — the one nearest spot right now. The ATM moves with spot, so this always loads today's ATM, not the one from the last Load.">ATM</button>
     <button class="sec otmb" id="ceOtmBtn" title="Load the first CE strike above the ATM. Press again to go one strike further out. OTM for a call = strike above the ATM.">OTM</button>
     <button class="sec otmb" id="ceAutoBtn" title="Back to auto for this leg: the strike comes from auto (IV) or from &quot;strikes away&quot; again.">auto</button>
     <div class="schips" id="ceChips"></div>
@@ -1101,6 +1102,7 @@
     <span class="slab pe">PE</span>
     <button class="sec stepb" id="peStepDn" title="one strike down (lower strike) and reload">&lsaquo;</button>
     <button class="sec stepb" id="peStepUp" title="one strike up (higher strike) and reload">&rsaquo;</button>
+    <button class="sec otmb" id="peAtmBtn" title="Load the strike at the money — the one nearest spot right now. The ATM moves with spot, so this always loads today's ATM, not the one from the last Load.">ATM</button>
     <button class="sec otmb" id="peOtmBtn" title="Load the first PE strike below the ATM. Press again to go one strike further out. OTM for a put = strike below the ATM.">OTM</button>
     <button class="sec otmb" id="peAutoBtn" title="Back to auto for this leg: the strike comes from auto (IV) or from &quot;strikes away&quot; again.">auto</button>
     <div class="schips" id="peChips"></div>
@@ -1412,6 +1414,12 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
   1, 2, 3 … counting away on <b>both sides</b>, ITM as well as OTM.
   <b>the bar</b> — open interest, drawn as a share of the fattest strike on that line, so the
   crowded strikes stand out at a glance.
+  <br><b>ATM</b> loads the strike at the money right now (the nearest listed one if the exact ATM
+  is not on the chain). <b>OTM</b> loads the first strike out of the money for that leg — above the
+  ATM for a CE, below it for a PE — and another press goes one strike further out.
+  <br>The IV is priced off the <b>forward</b>, not off spot: options trade off the future, which sits
+  above spot, and pricing them off spot makes every call IV look high and every put IV look low. The
+  forward is taken from the chain itself by put-call parity on the strike nearest the money.
   <br>IV and OI are fetched for <b>20 strikes either side of the ATM</b> and refreshed <b>every 60s</b>
   (not while the tab is hidden); strikes further out show the strike and the away count only. The
   away counts and the amber ATM chip move with <b>spot</b>, not with the last fetch. All three are
@@ -2316,6 +2324,22 @@ async function pickStrike(leg, strike) {
   chipBusy = true; setStripBusy(true);
   try { await load(); }
   finally { chipBusy = false; setStripBusy(false); }
+}
+
+/*
+THE ATM BUTTON. Loads the strike at the money -- the one nearest spot right
+now, not the ATM from the last Load, because spot has usually moved since.
+If that exact strike is not listed on this expiry it takes the nearest one
+that is.
+*/
+async function loadAtm(leg) {
+  if (!chain || !Array.isArray(chain.strikes)) { msg('no chain yet — press Load first'); return; }
+  const atm = liveAtm();
+  const listed = chain.strikes.filter(x => x[leg]).map(x => x.strike);
+  if (!listed.length) { msg(`${leg.toUpperCase()}: nothing listed on this expiry`); return; }
+  const near = listed.reduce((a, b) => Math.abs(b - atm) < Math.abs(a - atm) ? b : a);
+  msg(`${leg.toUpperCase()} ATM ${near}${near == atm ? '' : ` (${atm} is not listed)`}, loading…`);
+  await pickStrike(leg, near);
 }
 
 /*
@@ -5702,6 +5726,8 @@ document.getElementById('ceStepDn').onclick = () => stepStrike('ce', -1);
 document.getElementById('ceStepUp').onclick = () => stepStrike('ce', 1);
 document.getElementById('peStepDn').onclick = () => stepStrike('pe', -1);
 document.getElementById('peStepUp').onclick = () => stepStrike('pe', 1);
+document.getElementById('ceAtmBtn').onclick = () => loadAtm('ce');
+document.getElementById('peAtmBtn').onclick = () => loadAtm('pe');
 document.getElementById('ceOtmBtn').onclick = () => loadOtm('ce');
 document.getElementById('peOtmBtn').onclick = () => loadOtm('pe');
 document.getElementById('ceAutoBtn').onclick = () => pickStrike('ce', '');
