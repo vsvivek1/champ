@@ -4095,6 +4095,39 @@ function beep(freq, count) {
 }
 
 /*
+SOS FOR AN IMPULSIVE CLICK (02/12/2026: "impulsive check as sos beeps").
+
+The impulse gate is the one rule that is not about the tape -- it is about
+you: a buy click landing too soon after the last fill. A plain warning beep
+sounds like every other warning on the page, so this one spells S-O-S in
+morse: three short, three long, three short. Nothing else here sounds like
+it, so you know what it is before you read the screen.
+*/
+function sosBeep() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const pat = [0.11, 0.11, 0.11, 0.32, 0.32, 0.32, 0.11, 0.11, 0.11];
+    let t = ctx.currentTime + 0.02;
+    pat.forEach((len, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain();
+      o.connect(g); g.connect(ctx.destination);
+      o.frequency.value = 1046; g.gain.value = 0.18;
+      o.start(t); o.stop(t + len);
+      // a longer gap after the third and the sixth mark: S, O, S
+      t += len + 0.09 + (i == 2 || i == 5 ? 0.2 : 0);
+    });
+  } catch (e) { /* audio may need a user gesture first */ }
+}
+// is the impulse rule in this list of warnings/blockers? Its beep is its own
+function hasImpulse(list) {
+  return (list || []).some(w => w && w.code == 'impulse');
+}
+// warning sound for an answer: SOS when it is the impulse rule, else the usual
+function warnBeep(list) {
+  if (hasImpulse(list)) sosBeep(); else beep(660, 2);
+}
+
+/*
 Emergency exit: dumps the position(s) at a deep marketable LIMIT whatever
 resting target/SL exists (the server modifies the resting order, never
 stacks a second SELL). Two-step: first click arms, second fires.
@@ -4701,7 +4734,7 @@ function blockedByGate(what, slot, warnOnly) {
   file for the 423 path -- machines, and noVeto: false.
   */
   msg(`⚠ ${what}: ${gateReasons().join(' | ')} — warning only, the click goes through`);
-  try { beep(660, 2); } catch (e) { }
+  try { warnBeep(gateState && gateState.blockers); } catch (e) { }
   return false;
 }
 
@@ -4966,7 +4999,7 @@ function handled423(r, d, what, retry) {
   if (r.status == 428) {
     if (d.autoRun) paintAutoRun(d.autoRun);
     msg('⚠ ' + (d.error || `${what}: warnings`));
-    try { beep(660, 2); } catch (e) { }
+    try { warnBeep(d.warnings || d.blockers); } catch (e) { }
     if (d.lock) applyLock(d.lock);
     showWarnOverlay(what, d, retry);
     refreshGate();
@@ -4976,6 +5009,7 @@ function handled423(r, d, what, retry) {
   // the server's reading at the instant of the refusal beats the last poll
   if (d.autoRun) paintAutoRun(d.autoRun);
   msg('⛔ ' + (d.error || `${what} blocked`) + ` — ${autoRunText()}`);
+  if (hasImpulse(d.blockers)) { try { sosBeep(); } catch (e) { } }
   showBlockModal(what, d.blockers || null, d.confirm || null, retry);
   if (d.lock) applyLock(d.lock);
   refreshGate();

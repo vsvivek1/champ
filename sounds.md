@@ -11,6 +11,8 @@ Low pitch = bad or quiet, high pitch = loud or good. Count = how many beeps.
 | Short covering / OI crash | 880 x1 | Price up with OI down on a charted strike |
 | MOVING FAST | 1320 x2 | Candles 2x or more of normal size |
 | Dead chart | 330 x1 | Candles 0.35x or less of normal size |
+| Hidden chart is back | 990 x2 | A chart that was behind the filter curtain passes again |
+| Impulsive click (SOS) | 1046, morse S-O-S | The impulse rule is in the answer: the click came too soon after the last fill |
 | BUY ALERT, lower-low run ended | 1480 x2 | Green candle closed and its low is holding |
 | COIL RELEASED | 1180 x3 | Coil watch says the squeeze has broken out |
 | Coil armed | 760 x2 | Coil watch arms a side (once per arming, not per poll) |
