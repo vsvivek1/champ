@@ -2808,6 +2808,21 @@ const NO_TRADE_DEFAULTS = {
     minVolumePct: 60,         // block lunch/late if volume < this % of opening vol (1-min candle)
     minPrice: 1,              // INR minimum price for entry (09/11/2026: was 3)
     blockLunch: false,        // off: volume-based participation block now, not clocked
+    /*
+    THE CLOCK LOCK (02/12/2026, user's own instruction: "lock the trading at
+    10:30 am as testing and open it at 2:15 pm ... dont trade in these times
+    u will be fucked").
+
+    A plain window on the clock with NO way past it. Every other rule can be
+    taken by hand now (noVeto gives the overlay with 1/4, 1/2, full), but
+    this one refuses the entry outright -- by hand, by trigger, by autopilot,
+    by the OI auto-buy. Exits are never touched: you can always get out.
+
+    Set blockWindow false to switch it off.
+    */
+    blockWindow: true,
+    windowFrom: '10:30',      // trading locks at this time
+    windowTo: '14:15',        // and opens again at this time
     maxDayLoss: 3000,         // INR realised, today
     maxLossStreak: 3,         // consecutive losing trades today
     maxTradesPerDay: 8,       // closed trades today
@@ -3341,7 +3356,7 @@ WHAT STILL REFUSES, with no button of any kind:
             few lines below, so they must not fall into the general quarter
             ticket as well.
 */
-const NEVER_WAIVED = ['guarded', 'minprice', 'slwide', 'runup'];
+const NEVER_WAIVED = ['guarded', 'minprice', 'slwide', 'runup', 'window'];
 
 /*
 A LEVEL BUY ONLY WARNS (01/12/2026, user's instruction: "for level buy just
@@ -3415,7 +3430,7 @@ GRAVITY, and why these numbers:
      own
 --------------------------------------------------------------------- */
 const GRAVITY = {
-    dayloss: 4, streak: 4, guarded: 4, lock: 4,
+    dayloss: 4, streak: 4, guarded: 4, lock: 4, window: 4,
     slwide: 3, cap: 3, same_symbol: 3, impulse: 3, open_count: 3, runup: 3, minprice: 3,
     chop: 2, wrongway: 2, redcandle: 2, steep: 2, dead: 2, slow: 2, thin: 2, premium: 2, voloi: 2,
     open: 1, late: 1, lunch: 1,
@@ -3641,6 +3656,14 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
     add('open', `No entry before ${s.noEntryBefore}`,
         before != null && mins < before,
         `now ${now.format('HH:mm')} — the first minutes are a spread-widening coin flip`);
+
+    // the clock lock -- see blockWindow in the defaults. Hard, never waived.
+    const wFrom = hhmmToMin(s.windowFrom), wTo = hhmmToMin(s.windowTo);
+    const inLockWindow = s.blockWindow !== false && wFrom != null && wTo != null
+        && mins >= wFrom && mins < wTo;
+    add('window', `TRADING LOCKED ${s.windowFrom}–${s.windowTo} — do not trade in this window`,
+        inLockWindow,
+        `now ${now.format('HH:mm')} — the clock lock is on. Entries open again at ${s.windowTo}.`);
 
     /* ------------------------------------------------------------------
     LUNCH AND LATE, ON VOLUME.
@@ -4338,6 +4361,22 @@ function entryBlocked(res, opts) {
     Same one-shot ticket and the same price band as the wide-stop question:
     a yes given at one premium is not a yes at another.
     */
+    /*
+    THE CLOCK LOCK IS NOT A WARNING (02/12/2026). noVeto lets a hand click
+    past every other rule; this one it cannot pass. No ticket, no overlay,
+    no 1/4 -- the entry is refused until the window ends.
+    */
+    const winBlock = (g.blockers || []).find(b => b.code == 'window');
+    if (winBlock) {
+        const ar = autoRunState();
+        console.log(`🔒 entry refused by the clock lock: ${winBlock.label} — ${winBlock.detail} — ${ar.text}`);
+        res.status(423).json({
+            error: `🔒 ${winBlock.label} — ${winBlock.detail}`,
+            blockers: g.blockers, lock: g.lock, confirm: null, autoRun: ar, clockLock: true,
+        });
+        return true;
+    }
+
     if (o.confirmable && s.noVeto !== false) {
         const warnings = gateWarnings(g, o);
         sweepWarnTickets(s.maxStopAskSec);

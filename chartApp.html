@@ -813,6 +813,13 @@
   #gateBar.no { background:rgba(239,83,80,.16); color:var(--red); }
   #gateBar.ok { background:rgba(38,166,154,.12); color:var(--green); }
   #gateBar .n { font-weight:400; color:var(--dim); }
+  /* the two big readings on the floor: trades done, and the clock lock */
+  #tradeBig { font:800 22px/1 system-ui,sans-serif; letter-spacing:-.5px; padding:2px 8px; border-radius:5px;
+      background:rgba(38,166,154,.14); color:var(--green); white-space:nowrap; }
+  #tradeBig.warn { background:rgba(255,183,77,.16); color:var(--amber,#ffb74d); }
+  #tradeBig.full { background:rgba(239,83,80,.18); color:var(--red); }
+  #lockBig { font:800 20px/1 system-ui,sans-serif; padding:3px 9px; border-radius:5px;
+      background:rgba(239,83,80,.20); color:var(--red); white-space:nowrap; }
   /*
   DEFINITE DANGER (02/12/2026: "if there is any defenite danger for buying
   show as message with red blinking", "as if buying at that time"). Only
@@ -1202,6 +1209,11 @@
        do not belong next to EXIT ALL. -->
   <div class="pbar">
     <span class="ph">POSITIONS</span>
+    <!-- 02/12/2026: "also show number of trades in big letters in the
+         trading floor" -- the count was only small print inside the walls
+         bar. It is the one number that decides whether the day is over. -->
+    <span id="tradeBig" title="closed trades today against the day's cap (maxTradesPerDay)">—</span>
+    <span id="lockBig" style="display:none"></span>
     <span id="lockTxt"></span>
     <span id="marginTxt">—</span>
     <span id="guardTxt">guard: …</span>
@@ -4693,6 +4705,7 @@ new rule without an entry still shows its full label — nothing is lost.
 */
 const PLAIN_SHORT = {
   open: 'too early in the day', lunch: 'lunch hour', late: 'too late in the day',
+  window: 'trading is locked on the clock',
   lock: 'cooling off after the last exit', dayloss: 'day loss limit hit',
   streak: 'too many losses in a row', cap: 'daily trade count used up',
   chop: 'index is going nowhere', wrongway: 'bet is against the index',
@@ -4707,6 +4720,7 @@ const PLAIN_SHORT = {
 const PLAIN_WHY = {
   open: 'Too early. The first minutes are a coin flip with wide spreads.',
   lunch: 'Lunch time. Volume is low, moves do not carry.',
+  window: 'Trading is LOCKED for this window. Do not trade in these hours — nothing can take this click past it.',
   late: 'Too late in the day. No time left to be right.',
   lock: 'You just exited. Wait for the lockout so one loss does not become a chase.',
   dayloss: 'Today’s loss has reached the limit. Stop for the day.',
@@ -4832,8 +4846,34 @@ function paintGate() {
   const money = v => (v == null ? '—' : (v >= 0 ? '+' : '') + fmt(v));
   const hard = gateBlocked();
 
+  /*
+  THE CLOCK LOCK IS NOT A WARNING (02/12/2026, user's instruction: "lock the
+  trading at 10:30 am ... open it at 2:15 pm ... dont trade in these times u
+  will be fucked"). Every other rule only warns now, so the bar must not say
+  "NOT BLOCKED" while the server is refusing every entry.
+  */
+  const clock = (gateState.checks || []).find(c => c.code == 'window' && !c.ok);
+  const lb = document.getElementById('lockBig');
+  if (lb) {
+    lb.style.display = clock ? '' : 'none';
+    lb.textContent = clock ? '🔒 TRADING LOCKED' : '';
+    lb.title = clock ? `${clock.label} — ${clock.detail}` : '';
+  }
+  // the big trade count, right beside it
+  const tb = document.getElementById('tradeBig');
+  if (tb) {
+    const capN = gateState.settings.maxTradesPerDay || 0;
+    const doneN = st.trades || 0;
+    tb.textContent = `${doneN} / ${capN} TRADES`;
+    tb.className = capN && doneN >= capN ? 'full' : (capN && doneN >= capN - 1 ? 'warn' : '');
+    tb.title = `${doneN} closed trade(s) today against the cap of ${capN}`
+      + (st.countFrom ? ` — counted from ${st.countFrom}, ${st.tradesAllDay} all day` : '');
+  }
+
   bar.className = (hard || !dead.ok) ? 'no' : 'ok';
-  bar.innerHTML = (hard
+  bar.innerHTML = (clock
+      ? `🔒 ${clock.label} — DO NOT TRADE NOW. Every entry is refused: hand, trigger, autopilot.`
+      : hard
       ? `⚠ ${(gateState.blockers || []).length || 1} WARNING(S), NOT BLOCKED — ${gateReasons().join(' · ')}`
       : (!dead.ok ? `⚠ CAUTION — ${dead.detail}` : `✅ ENTRIES ALLOWED`))
     + ` <span class="n">· ${st.trades || 0}/${gateState.settings.maxTradesPerDay} trades`
