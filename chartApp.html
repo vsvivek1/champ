@@ -3087,9 +3087,22 @@ function applyChartFilter() {
   */
   const setHide = (slot, box, cur, hide, html, why) => {
     const name = document.getElementById('t' + slot).textContent.split(' ')[0];
+    /*
+    THE COME-BACK SOUND WAITS (02/12/2026: "filter trigger sound shall come
+    only after say a 15 seconds later"). A chart on the edge of a test
+    flickers in and out, and a beep on every flicker is noise you learn to
+    ignore. So coming back only writes the line; the clock starts, and the
+    beep comes on a later tick once the chart has stayed back for 15s. Going
+    behind the curtain again before that kills the clock, so nothing sounds.
+    */
     if (cfHidden[slot] === true && !hide) {
-      msg(`👀 ${name} is back — it passes the filter again`);
-      beep(990, 2, `${name} is back on screen`);
+      msg(`👀 ${name} is back — it passes the filter again (sound in 15s if it holds)`);
+      cfBackAt[slot] = Date.now();
+    }
+    if (hide) cfBackAt[slot] = null;
+    if (cfBackAt[slot] && !hide && Date.now() - cfBackAt[slot] >= 15000) {
+      cfBackAt[slot] = null;
+      beep(990, 2, `${name} has been back on screen for 15s`);
     }
     /*
     GOING BEHIND THE CURTAIN IS SILENT (02/12/2026, after two turns on it:
@@ -3499,6 +3512,8 @@ const deadBefore = [false, false, false];
 let deadNow = [false, false, false];
 // was this chart behind the curtain on the last pass? null = never painted yet
 const cfHidden = [null, null, null];
+// when each chart came back from behind the curtain: the 15s sound clock
+const cfBackAt = [null, null, null];
 function renderCommentary() {
   for (const s of [0, 1, 2]) {
     const el = document.getElementById('cm' + s);
@@ -3525,7 +3540,16 @@ function renderCommentary() {
       phone(`⚡ MOVING FAST: ${slotName(s)}`, `candles ≥2× normal size${ltpTxt}`, `fast:${slotName(s)}`);
     }
     if (dead && !deadBefore[s]) {                   // low single = gone dead
-      beep(330, 1, `${slotName(s)} has gone dead — candles 0.35× normal`);
+      /*
+      02/12/2026 ("still sound on hidden chart"). This beep and the dead
+      filter fire on the same tick, so a chart being curtained still made a
+      noise even after the hide beep was taken out. With the dead filter
+      ticked the curtain is the message, so the option charts stay silent
+      here; SPOT is never curtained, so it still sounds.
+      */
+      const willHide = s != 0 && cfState().on && cfState().dead;
+      if (!willHide) beep(330, 1, `${slotName(s)} has gone dead — candles 0.35× normal`);
+      else msg(`💤 ${slotName(s)} has gone dead — candles 0.35× normal, going behind the curtain`);
       phone(`💤 Dead chart: ${slotName(s)}`, `candles ≤0.35× normal size${ltpTxt}`, `dead:${slotName(s)}`);
     }
     scBefore[s] = sc; fastBefore[s] = fast; deadBefore[s] = dead;
