@@ -6364,13 +6364,19 @@ function stopCoverQty(position, resting) {
     return Math.max(0, held - tgt);
 }
 
-async function mergeStops(token, position, resting, tag) {
+/*
+`wantOverride` is for a caller that already knows what the stop must cover
+-- /api/target shrinking the stop to make room for a target that is about
+to be placed. Without it the sum is read off the book, which is right for
+every guard pass.
+*/
+async function mergeStops(token, position, resting, tag, wantOverride) {
     const t = Number(token);
     if (exitInProgressByToken.has(t) || trailInProgress.has(t)) return 0;
     const left = o => Math.max(0, (o.quantity || 0) - (o.filled_quantity || 0));
     const sls = (resting || []).filter(o => o.order_type == 'SL');
     if (!sls.length) return 0;
-    const want = stopCoverQty(position, resting);
+    const want = wantOverride != null ? wantOverride : stopCoverQty(position, resting);
     if (!(want > 0)) return 0;
     const have = sls.reduce((a, o) => a + left(o), 0);
     if (sls.length == 1 && have == want) return 0;          // already one order, right size
@@ -9373,10 +9379,20 @@ async function main() {
             const pos = (positions.net || []).find(p => p.tradingsymbol == tradingsymbol && p.quantity > 0);
             if (!pos) return res.status(400).json({ error: `no open long position in ${tradingsymbol}` });
 
-            const resting = orders.filter(o =>
+            const restingAll = orders.filter(o =>
                 o.tradingsymbol == tradingsymbol && o.transaction_type == "SELL" &&
                 RESTING_ORDER_STATUSES.includes(o.status)
             );
+            /*
+            NEVER CROSS THE TWO (02/12/2026). This used to modify EVERY
+            resting SELL into whatever mode was asked, so setting a target
+            on a position whose stop was resting turned the SL itself into
+            a plain LIMIT -- the stop silently stopped existing. A target
+            now only ever touches resting LIMIT orders, and a stop only
+            ever touches resting SL orders.
+            */
+            const resting = restingAll.filter(o =>
+                mode == 'target' ? o.order_type == 'LIMIT' : o.order_type == 'SL');
 
             let params;
             if (mode == 'target') {
@@ -9417,6 +9433,118 @@ async function main() {
 
         } catch (e) {
             console.log(e, "❌ /api/order");
+            res.status(500).json({ error: String(e.message || e) });
+        }
+    });
+
+    /*
+    THE FREE TARGET LINE (02/12/2026, asked for in these words: "i need a
+    resting target line of freely available and could be placed. deffault
+    at 1.5x", "draggable and settable").
+
+    The page draws a teal target line on every open position whether a
+    target is resting or not -- at 1.5x the fill price by default -- and
+    drops it here with a price and a fraction of the quantity.
+
+    Two things this has to get right, because the exchange will not:
+      1. ONE TARGET, ONE ORDER. Same rule as the stop. Extra LIMIT orders
+         are cancelled, the biggest is modified to the asked price.
+      2. THE RESTING SELL CAN NEVER BE MORE THAN WHAT IS HELD. A stop for
+         the whole lot plus a target for the whole lot is a naked short at
+         the exchange. So a target on part of the lot shrinks the stop to
+         the rest (mergeStops does that sum), and a target on the WHOLE lot
+         cancels the resting stop -- which leaves the app-side breach level
+         as the only stop, exactly like the "on fill -> Target" mode. The
+         answer says so, and so does the log.
+    */
+    app.post('/api/target', async (req, res) => {
+        try {
+            const b = req.body || {};
+            const price = Number(b.price);
+            const frac = b.frac != null ? Number(b.frac) : 1;
+            if (!(price > 0)) return res.status(400).json({ error: 'price required' });
+            if (!(frac > 0 && frac <= 1)) return res.status(400).json({ error: 'frac must be between 0 and 1' });
+
+            const [positions, orders] = await Promise.all([kite.getPositions(), kite.getOrders()]);
+            const pos = (positions.net || []).find(p => p.quantity > 0 && (b.tradingsymbol
+                ? p.tradingsymbol == b.tradingsymbol
+                : Number(p.instrument_token) == Number(b.token)));
+            if (!pos) return res.status(400).json({ error: `no open long position in ${b.tradingsymbol || b.token}` });
+
+            const token = Number(pos.instrument_token);
+            if (exitInProgressByToken.has(token)) return res.status(409).json({ error: 'this position is being exited' });
+
+            const want = roundUpToTick(price);
+            const ltp = lastLtpByToken.get(token);
+            if (ltp != null && !(want > ltp))
+                return res.status(400).json({ error: `a target at ${want} is not above the price ${ltp} — it would sell at market` });
+
+            const held = Math.abs(pos.quantity);
+            const lot = lotSizeByToken.get(token) || held;
+            // floored, so "1/4" can never come out as a third of the lot
+            let qty = Math.floor(held * frac / lot) * lot;
+            if (!(qty > 0)) qty = Math.min(lot, held);
+            if (qty > held || frac >= 1) qty = held;
+
+            const resting = orders.filter(o => o.tradingsymbol == pos.tradingsymbol &&
+                o.transaction_type == 'SELL' && RESTING_ORDER_STATUSES.includes(o.status));
+            const tgts = resting.filter(o => o.order_type == 'LIMIT');
+            const sls = resting.filter(o => o.order_type == 'SL');
+
+            /*
+            MAKE ROOM FIRST. Held quantity is the only thing a resting SELL
+            may cover, and the reverse-SL guard rightly blocks any SELL
+            beyond it. So the stop is shrunk to held - qty (or cancelled
+            when the target takes the whole lot) BEFORE the target is sent,
+            never after.
+            */
+            const coverAfter = Math.max(0, held - qty);
+            let stopGone = 0, stopNow = null;
+            if (sls.length) {
+                if (coverAfter <= 0) {
+                    for (const o of sls) {
+                        try { await kite.cancelOrder('regular', o.order_id); o.gone = true; stopGone++; }
+                        catch (err) { console.log(err, `❌ /api/target: could not cancel the SL ${o.order_id}`); }
+                    }
+                } else {
+                    await mergeStops(token, pos, resting, 'making room for a target', coverAfter);
+                    stopNow = coverAfter;
+                }
+            }
+
+            let action, ids = [];
+            if (tgts.length) {
+                const keep = tgts.slice().sort((a, b) => Math.abs(b.quantity) - Math.abs(a.quantity))[0];
+                for (const o of tgts) {
+                    if (o.order_id == keep.order_id) continue;
+                    try { await kite.cancelOrder('regular', o.order_id); o.gone = true; }
+                    catch (err) { console.log(err, `❌ /api/target: could not cancel the extra target ${o.order_id}`); }
+                }
+                await kite.modifyOrder('regular', keep.order_id, { order_type: 'LIMIT', price: want, quantity: qty, trigger_price: 0 });
+                keep.price = want; keep.quantity = qty;
+                action = 'modified'; ids = [keep.order_id];
+            } else {
+                ids = await placeOrderInFreezeChunks(kite, {
+                    exchange: pos.exchange, tradingsymbol: pos.tradingsymbol,
+                    transaction_type: 'SELL', quantity: qty, order_type: 'LIMIT',
+                    price: want, product: 'NRML', validity: 'DAY', tag: 'CHARTAPP'
+                }, lot);
+                action = 'placed';
+            }
+
+            console.log(`🎯 ${pos.tradingsymbol}: target ${action} at ${want} for ${qty}/${held}`
+                + (stopGone ? ` — ${stopGone} resting SL cancelled, the ${breachLabel(readGuardSettings())} line is the only stop now`
+                            : (stopNow ? ` — the resting stop now covers ${stopNow}` : ''))
+                + ` [free target line]`);
+            res.json({
+                token, tradingsymbol: pos.tradingsymbol, action, order_ids: ids,
+                price: want, qty, held, stopCancelled: stopGone, stopQty: stopNow,
+                note: stopGone
+                    ? 'the whole lot is on the target, so the resting stop was cancelled — the app-side breach level is the only stop now'
+                    : (stopNow ? `the resting stop keeps the other ${stopNow}` : null)
+            });
+        } catch (e) {
+            console.log(e, '❌ /api/target');
             res.status(500).json({ error: String(e.message || e) });
         }
     });
