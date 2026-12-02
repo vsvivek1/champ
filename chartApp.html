@@ -58,12 +58,17 @@
                        background:var(--bg); border:1px solid var(--border); color:var(--dim); cursor:pointer; }
   #strikeStrip .chip:hover { color:var(--text); }
   #strikeStrip .chip.otm { color:var(--text); }
-  #strikeStrip .chip.atm { border-color:#f0b90b; color:#f0b90b; }
+  /* the ATM chip is GOLD, so the eye finds the money without reading numbers */
+  #strikeStrip .chip.atm { border-color:#ffd700; color:#ffd700; background:rgba(255,215,0,.12);
+      box-shadow:0 0 0 1px rgba(255,215,0,.35); font-weight:700; }
   #strikeStrip .chip.on { background:var(--accent); border-color:var(--accent); color:#fff; }
   #strikeStrip .chip .iv { font-size:9px; line-height:1; color:var(--dim); }
   #strikeStrip .chip .k { font-size:11px; font-weight:600; line-height:1.1; white-space:nowrap; }
   #strikeStrip .chip .aw { font-size:9px; font-weight:400; color:var(--dim); margin-left:3px; }
-  #strikeStrip .chip.atm .aw, #strikeStrip .chip.atm .iv { color:#f0b90b; }
+  #strikeStrip .chip.atm .aw, #strikeStrip .chip.atm .iv { color:#ffd700; }
+  #strikeStrip .chip.atm.on { background:var(--accent); border-color:#ffd700; color:#fff;
+      box-shadow:0 0 0 2px rgba(255,215,0,.6); }
+  #strikeStrip .chip.atm.on .aw, #strikeStrip .chip.atm.on .iv { color:#ffd700; }
   #strikeStrip .chip.on .aw, #strikeStrip .chip.on .iv { color:#fff; }
   #strikeStrip .chip .oib { width:100%; height:3px; border-radius:2px; background:var(--border); overflow:hidden; }
   #strikeStrip .chip .oib i { display:block; height:100%; }
@@ -99,6 +104,10 @@
   .sd.otm { background:rgba(120,144,156,.2); color:var(--dim); }
   .sd.atm { background:rgba(255,167,38,.18); color:#ffa726; }
   .sd.itm { background:rgba(38,166,154,.15); color:var(--green); }
+  /* the badge is a picker: the same text, but you can choose the steps */
+  .chartbox .sd select { background:transparent; border:0; color:inherit; font:inherit;
+      padding:0; margin:0; cursor:pointer; outline:none; }
+  .chartbox .sd select option { background:var(--panel); color:var(--text); }
   .chartbox .pb { position:absolute; z-index:5; top:64px; left:8px; font-size:11px; font-weight:700; padding:2px 6px; border-radius:3px; white-space:nowrap; }
   .pb.up { background:rgba(38,166,154,.18); color:var(--green); }
   .pb.dn { background:rgba(239,83,80,.18); color:var(--red); }
@@ -2015,11 +2024,46 @@ function updateStrikeDist() {
     const atm = Math.round(lastSpotLtp / step) * step;
     const away = slot == 1 ? o.strike - atm : atm - o.strike;   // OTM is up for a CE, down for a PE
     const steps = Math.round(away / step);
-    el.textContent = stepsTxt(steps);
+    const tip = `strike ${o.strike} vs the live ATM ${atm} (spot ${fmt(lastSpotLtp)}, step ${step}). `
+      + `${Math.abs(away)} pts ${away > 0 ? 'out of' : away < 0 ? 'in' : 'at'} the money. Moves with spot. `
+      + `Pick any step from 1 ITM to 20 OTM here and that strike loads at once.`;
+    // only rebuild when the count actually changed, or an open dropdown
+    // would shut on the next tick
+    if (sdSteps[slot] !== steps) {
+      sdSteps[slot] = steps;
+      el.innerHTML = `<select data-leg="${slot == 1 ? 'ce' : 'pe'}">${sdOptions(steps)}</select>`;
+      const sel = el.querySelector('select');
+      sel.onchange = () => pickSteps(sel.dataset.leg, Number(sel.value));
+    }
     el.className = 'sd ' + (steps > 0 ? 'otm' : steps < 0 ? 'itm' : 'atm');
-    el.title = `strike ${o.strike} vs the live ATM ${atm} (spot ${fmt(lastSpotLtp)}, step ${step}). `
-      + `${Math.abs(away)} pts ${away > 0 ? 'out of' : away < 0 ? 'in' : 'at'} the money. Moves with spot.`;
+    el.title = tip;
+    const sel = el.querySelector('select');
+    if (sel) { sel.value = String(steps); sel.title = tip; }
   }
+}
+
+/*
+02/12/2026, asked for in these words: "the place where 17 steps of 10 steps
+otm is shown give an option to select how many steps from -1 to 20". So the
+badge is now a dropdown: -1 is one step ITM, 0 is the ATM, 20 is twenty
+steps out. Pick one and that leg loads that strike straight away. If the
+strike on the chart is further out than 20 its own count is added to the
+list, so the box always shows where you really are.
+*/
+let sdSteps = { 1: null, 2: null };
+function sdOptions(cur) {
+  const list = [];
+  for (let n = -1; n <= 20; n++) list.push(n);
+  if (typeof cur == 'number' && isFinite(cur) && !list.includes(cur)) { list.push(cur); list.sort((a, b) => a - b); }
+  return list.map(n => `<option value="${n}"${n == cur ? ' selected' : ''}>${stepsTxt(n)}</option>`).join('');
+}
+async function pickSteps(leg, n) {
+  if (!(lastSpotLtp > 0)) { msg('no spot tick yet — wait a second and pick again'); return; }
+  const step = strikeStep();
+  const atm = Math.round(lastSpotLtp / step) * step;
+  const want = leg == 'ce' ? atm + n * step : atm - n * step;
+  msg(`${leg.toUpperCase()} ${stepsTxt(n)} → strike ${want} (live ATM ${atm}, step ${step})`);
+  await pickStrike(leg, want);
 }
 
 /*
@@ -2294,7 +2338,15 @@ function liveAtm() {
 
 let chipAtm = null;        // the ATM the chips were last drawn against
 
+/*
+02/12/2026: "atm strike shall show in gold and n default must be shown in
+the middle of the place where strike is shown". So the money sits in the
+MIDDLE of the strip every time the strip is drawn -- on load, and again
+whenever spot steps the ATM to the next strike. Pass center === false only
+to hold the scroll on purpose.
+*/
 function renderStrikeChips(center) {
+  if (center === undefined) center = true;
   const atm = liveAtm();
   chipAtm = atm;
   for (const leg of ['ce', 'pe']) {
@@ -2338,7 +2390,8 @@ function renderStrikeChips(center) {
 function syncChipAtm() {
   if (!chain) return;
   const atm = liveAtm();
-  if (atm != null && atm !== chipAtm) renderStrikeChips(false);
+  // the ATM moved a step, so the gold chip moved: put it back in the middle
+  if (atm != null && atm !== chipAtm) renderStrikeChips(true);
 }
 
 // the filled chip = the strike that is actually on the chart (or the hand pick
@@ -2358,8 +2411,9 @@ function scrollChipsToMoney() {
   for (const leg of ['ce', 'pe']) {
     const box = document.getElementById(leg + 'Chips');
     if (!box) continue;
-    const at = box.querySelector('.chip.on') || box.querySelector('.chip.atm');
-    if (at) box.scrollLeft = at.offsetLeft - box.clientWidth / 2 + at.offsetWidth / 2;
+    // the ATM is the middle of the strip; the loaded chip only if there is no ATM
+    const at = box.querySelector('.chip.atm') || box.querySelector('.chip.on');
+    if (at) box.scrollLeft = Math.max(0, at.offsetLeft - box.clientWidth / 2 + at.offsetWidth / 2);
   }
 }
 
