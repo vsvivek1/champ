@@ -366,11 +366,13 @@
   parked at the end away from the tick they belong to. Nobody can read that
   and know what it does.
 
-  Now it reads as one sentence: HIDE a leg · unless · ALL of these pass ·
-  <test> · <test>. Each test says what it means in words, each select sits
-  inside the test it belongs to, and each test carries its own live reading
-  for both legs (CE 1.24x OK / PE 0.70x no), so you can see WHY a chart is
-  behind the curtain without unticking anything.
+  Now it reads as one sentence: HIDE the CE / PE chart · unless · ALL of
+  these pass · <test> · <test>. Each test says what it means in words, each
+  select sits inside the test it belongs to, and each test carries its own
+  live reading for the CE and the PE chart (CE 1.24x OK / PE 0.70x no), so
+  you can see WHY a chart is behind the curtain without unticking anything.
+  No "leg" anywhere in the words: the two charts are called CE and PE,
+  which is what the headings on them say.
   */
   .cfrow { display:flex; flex-wrap:wrap; align-items:center; gap:6px; font-size:12px; color:var(--dim);
       padding:4px 8px; border:1px solid rgba(120,144,156,.35); border-radius:6px; }
@@ -1098,7 +1100,7 @@
   <!-- the chart filter: curtain an option chart whose price is not where
        the ticked tests want it. Display only — nothing here trades. -->
   <div class="cfrow" id="cfBox">
-    <label class="cfmaster" title="Master switch, ON by default. ON = an option chart is covered by a curtain unless it passes the ticked tests. The spot chart is never filtered. A chart with an open position is never curtained. Display only — the guard and every order path ignore this."><input type="checkbox" id="cfOn" checked> <b>HIDE a leg</b></label>
+    <label class="cfmaster" title="Master switch, ON by default. ON = an option chart is covered by a curtain unless it passes the ticked tests. The spot chart is never filtered. A chart with an open position is never curtained. Display only — the guard and every order path ignore this."><input type="checkbox" id="cfOn" checked> <b>HIDE the CE / PE chart</b></label>
     <span class="cfword">unless</span>
     <select id="cfMode" title="all = every ticked test must pass · any = one passing test is enough">
       <option value="all">ALL of these pass</option>
@@ -1119,7 +1121,7 @@
         <option value="2.5">2.5× avg</option>
         <option value="3">3× avg</option>
       </select> <span class="fv" id="fvThin"></span></label>
-    <label class="cftest cfalways" title="A dead chart is hidden whatever the ALL/ANY picker says: candles 0.35× of this chart's normal size or smaller. Nothing is moving, so the spread and theta are the only things still working. If SPOT is dead all three charts go behind the curtain, because both legs die with it. A chart you hold a position in is never hidden."><input type="checkbox" id="cfDead" checked> always hide a dead chart <span class="fv" id="fvDead"></span></label>
+    <label class="cftest cfalways" title="A dead chart is hidden whatever the ALL/ANY picker says: candles 0.35× of this chart's normal size or smaller. Nothing is moving, so the spread and theta are the only things still working. If SPOT is dead all three charts go behind the curtain, because the CE and the PE die with it. A chart you hold a position in is never hidden."><input type="checkbox" id="cfDead" checked> always hide a dead chart <span class="fv" id="fvDead"></span></label>
     <span class="cfnote" id="cfNow"></span>
   </div>
   <!-- exit knobs, saved the moment they change (no Save button up here):
@@ -2993,7 +2995,7 @@ function paintFilterReads() {
   // the one line that says what the filter is doing right now
   const now = document.getElementById('cfNow');
   if (now) {
-    if (!f.on) { now.textContent = 'filter off — both legs always on screen'; }
+    if (!f.on) { now.textContent = 'filter off — the CE and PE charts always stay on screen'; }
     else {
       const bits = [1, 2].map(slot => {
         const name = document.getElementById('t' + slot).textContent.split(' ')[0];
