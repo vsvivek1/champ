@@ -2257,7 +2257,7 @@ function renderOiAlert() {
   el.style.display = 'block';
   el.title = `Fires while a position is open and that strike's OI is at least ${POS_OI_ALERT_PCT}% above its OI at entry.`;
   const fresh = hits.filter(h => !oiFiredByToken[h.tok]);
-  if (fresh.length) beep(990, 3);        // mid triple = OI rising on a holding
+  if (fresh.length) beep(990, 3, 'OI is rising on the strike you hold');   // mid triple
   for (const h of hits) oiFiredByToken[h.tok] = true;
 }
 
@@ -2706,14 +2706,14 @@ function checkBreakLevels(ltp) {
   const dn = parseFloat(document.getElementById('brkDn').value);
   if (up > 0) {
     if (ltp >= up && !brkFired.up) {
-      brkFired.up = true; msg(`🚀 BREAKOUT: spot ${fmt(ltp)} crossed ${fmt(up)}`); beep(1320, 3);
+      brkFired.up = true; msg(`🚀 BREAKOUT: spot ${fmt(ltp)} crossed ${fmt(up)}`); beep(1320, 3, 'spot broke out above the level');
       phone(`🚀 BREAKOUT ${slotName(0)}`, `spot ${fmt(ltp)} crossed ${fmt(up)}`, `brk:up:${up}`);
     }
     else if (brkFired.up && ltp < up * 0.9995) brkFired.up = false;
   }
   if (dn > 0) {
     if (ltp <= dn && !brkFired.dn) {
-      brkFired.dn = true; msg(`📉 BREAKDOWN: spot ${fmt(ltp)} crossed ${fmt(dn)}`); beep(440, 3);
+      brkFired.dn = true; msg(`📉 BREAKDOWN: spot ${fmt(ltp)} crossed ${fmt(dn)}`); beep(440, 3, 'spot broke down below the level');
       phone(`📉 BREAKDOWN ${slotName(0)}`, `spot ${fmt(ltp)} crossed ${fmt(dn)}`, `brk:dn:${dn}`);
     }
     else if (brkFired.dn && ltp > dn * 1.0005) brkFired.dn = false;
@@ -2945,7 +2945,7 @@ function applyChartFilter() {
     if (cfHidden[slot] === true && !hide) {
       const name = document.getElementById('t' + slot).textContent.split(' ')[0];
       msg(`👀 ${name} is back — it passes the filter again`);
-      beep(990, 2);
+      beep(990, 2, `${name} is back on screen`);
     }
     cfHidden[slot] = hide;
     box.classList.toggle('cfhide', hide);
@@ -3356,17 +3356,17 @@ function renderCommentary() {
     el.classList.toggle('fast', fast && !sc);
     const ltpTxt = lastLtp[s] != null ? ` · ltp ${fmt(lastLtp[s])}` : '';
     if (sc && !scBefore[s]) {                       // 880Hz single
-      beep();
+      beep(880, 1, `short covering on ${slotName(s)} — price up, OI down`);
       const crash = html.includes('covering rally likely');
       phone(`🟢 ${crash ? 'OI CRASH — covering rally likely' : 'Short covering'}: ${slotName(s)}`,
         `price ↑ OI ↓ (writers buying back)${ltpTxt}`, `sc:${slotName(s)}`);
     }
     if (fast && !fastBefore[s]) {                   // high double = moving fast
-      beep(1320, 2);
+      beep(1320, 2, `${slotName(s)} is moving fast — candles 2× normal`);
       phone(`⚡ MOVING FAST: ${slotName(s)}`, `candles ≥2× normal size${ltpTxt}`, `fast:${slotName(s)}`);
     }
     if (dead && !deadBefore[s]) {                   // low single = gone dead
-      beep(330);
+      beep(330, 1, `${slotName(s)} has gone dead — candles 0.35× normal`);
       phone(`💤 Dead chart: ${slotName(s)}`, `candles ≤0.35× normal size${ltpTxt}`, `dead:${slotName(s)}`);
     }
     scBefore[s] = sc; fastBefore[s] = fast; deadBefore[s] = dead;
@@ -3496,7 +3496,7 @@ function checkLlReversal(slot, c) {
 function llRevFire(slot, c, p1, again) {
   const tag = again ? ' (still holding)' : '';
   msg(`🟢 BUY ALERT ${slotName(slot)} @ ${fmt(c.close)}: lower-low run ended — green candle closed ${fmt(p1.close)}, its low ${fmt(p1.low)} is holding${tag}`);
-  beep(1480, 2);
+  beep(1480, 2, `buy alert on ${slotName(slot)} — lower-low run ended`);
   phone(`🟢 BUY ALERT ${slotName(slot)}`, `lower-low run ended @ ${fmt(c.close)}, green candle low ${fmt(p1.low)} holding${tag}`, `llrev:${slot}:${Date.now()}`);
 }
 
@@ -3525,7 +3525,7 @@ function connectWs() {
       }
     }
     if (m.type == 'order_update') refreshPosition();
-    if (m.type == 'trigger_fired') { msg(`⚡ trigger #${m.id} FIRED: ${m.action == 'exitall' ? 'EXIT ALL' : (m.action || 'buy').toUpperCase()} ${m.tradingsymbol} (spot crossed ${m.level})` + (m.warn ? ` — ⚠ over a warning: ${m.warn}` : '')); if (m.warn) beep(660, 2); refreshTriggers(); refreshPosition(); }
+    if (m.type == 'trigger_fired') { msg(`⚡ trigger #${m.id} FIRED: ${m.action == 'exitall' ? 'EXIT ALL' : (m.action || 'buy').toUpperCase()} ${m.tradingsymbol} (spot crossed ${m.level})` + (m.warn ? ` — ⚠ over a warning: ${m.warn}` : '')); if (m.warn) beep(660, 2, `trigger fired over a warning: ${m.warn}`); refreshTriggers(); refreshPosition(); }
     if (m.type == 'trigger_failed') { msg(`❌ trigger #${m.id} order failed: ${m.error}`); refreshTriggers(); }
     if (m.type == 'entry_risk') {
       // the stop is live now, so this is the real risk, not an estimate
@@ -3555,7 +3555,7 @@ function connectWs() {
         msg(`🧭 COIL RELEASED ${String(m.side || '').toUpperCase()} ${m.score}/${of}`
           + ` → ${m.tradingsymbol || ''} @ ${m.ltp} — stop ${m.stop} — ${m.verdict}`
           + (m.blockers && m.blockers.length ? ': ' + m.blockers.join(' | ') : ''));
-        beep(1180, 3);
+        beep(1180, 3, 'the coil has released');
       } else if (m.event == 'order') {
         msg(`🧭 coil order on ${m.tradingsymbol}: ${m.action || ''} ${m.why || m.error || ''}`);
         refreshPosition();
@@ -3581,7 +3581,7 @@ function connectWs() {
         if (m.why) msg(`💡 why: ${m.why}`);
         if (m.confWhy) msg(`📊 confidence ${m.confidence != null ? m.confidence + '%' : 'unknown'} — ${m.confWhy}`);
         if (m.exit) msg(`🚪 exit: ${m.exit}`);
-        beep(880, 3);
+        beep(880, 3, `autopilot bought ${m.tradingsymbol}`);
         refreshPosition();
       } else if (m.action == 'would') {
         /*
@@ -3594,10 +3594,10 @@ function connectWs() {
         msg(`💤 autopilot is OFF — would have bought ${m.qty} ${m.tradingsymbol} @ ${m.price}`
           + ` (${m.setup || ''}, stop ${m.stop}`
           + (m.riskRs != null ? `, risk ₹${m.riskRs}` : '') + ')');
-        if (autoPilotOn()) beep(620, 2);
+        if (autoPilotOn()) beep(620, 2, `a setup was takeable on ${m.tradingsymbol}`);
       } else if (m.action == 'blocked') {
         msg(`⛔ autopilot refused ${m.tradingsymbol} (${m.setup || ''} was takeable) — ${m.why}`);
-        if (autoPilotOn()) beep(420, 1);
+        if (autoPilotOn()) beep(420, 1, `autopilot refused ${m.tradingsymbol}`);
       } else if (m.action == 'error') {
         msg(`❌ autopilot error on ${m.tradingsymbol}: ${m.why}`);
       }
@@ -3628,7 +3628,7 @@ function connectWs() {
       // the server raised a new question -- show it and make a noise
       lockAsks[m.token] = m;
       renderLockAsk();
-      beep(760, 2);
+      beep(760, 2, 'the guard is asking about locking profit');
     }
     if (m.type == 'lock_answer') {
       delete lockAsks[m.token];
@@ -4194,7 +4194,7 @@ function renderNakedAlert(naked) {
   el.textContent = `⚠ NO RESTING SELL on ${naked.join(', ')} — position is unprotected (set a Target/SL or check the guard)`;
   el.style.display = 'block';
   if (naked.some(s => !nakedBefore.has(s))) {
-    beep();
+    beep(880, 1, `no resting sell on ${naked.join(', ')} — unprotected`);
     for (const sym of naked.filter(x => !nakedBefore.has(x))) {
       // same key as the server's own 30s watch, so the phone gets it once
       phone(`⚠️ No reverse order: ${sym}`, 'position open with no resting SELL (target/SL). Check simpleGuard.', `naked:${sym}`);
@@ -4233,7 +4233,7 @@ function renderManualBar(positions, stale) {
   if (stale) { manualBefore = new Set(off.map(p => p.tradingsymbol)); return; }
   const fresh = off.filter(p => p.manual && !manualBefore.has(p.tradingsymbol));
   if (fresh.length) {
-    beep(880, 2);
+    beep(880, 2, `a manual position is open: ${fresh.map(p => p.tradingsymbol).join(', ')}`);
     for (const p of fresh) {
       msg(`🖐 manual position seen: ${p.tradingsymbol} ×${p.quantity} @ ${fmt(p.entry)} — not on a chart, click it in the amber bar`);
       phone(`🖐 Manual position: ${p.tradingsymbol}`,
@@ -4258,8 +4258,9 @@ function slotName(s) {
   return (exSymbols[s] && exSymbols[s].tradingsymbol) || (s == 1 ? 'CE' : 'PE');
 }
 
-function beep(freq, count) {
+function beep(freq, count, why) {
   freq = freq || 880; count = count || 1;
+  beepWhy(why);
   try {
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     for (let i = 0; i < count; i++) {
@@ -4281,7 +4282,8 @@ sounds like every other warning on the page, so this one spells S-O-S in
 morse: three short, three long, three short. Nothing else here sounds like
 it, so you know what it is before you read the screen.
 */
-function sosBeep() {
+function sosBeep(why) {
+  beepWhy(why);
   try {
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     const pat = [0.11, 0.11, 0.11, 0.32, 0.32, 0.32, 0.11, 0.11, 0.11];
@@ -4302,7 +4304,9 @@ function hasImpulse(list) {
 }
 // warning sound for an answer: SOS when it is the impulse rule, else the usual
 function warnBeep(list) {
-  if (hasImpulse(list)) sosBeep(); else beep(660, 2);
+  const codes = (list || []).map(w => w && (w.plain || w.msg || w.code)).filter(Boolean);
+  const why = codes.length ? codes.slice(0, 2).join(' · ') : 'a warning on this buy';
+  if (hasImpulse(list)) sosBeep('impulsive click — ' + why); else beep(660, 2, why);
 }
 
 /*
@@ -5916,7 +5920,21 @@ btnExitAll.onclick = () => {
 };
 setInterval(refreshPosition, 5000);
 
-function msg(s) { document.getElementById('msg').textContent = s; }
+/*
+02/12/2026 ("when beep reason for beep must be show in the notification
+area"). Every beep now carries its reason in words, and beep() writes that
+reason into the message line. Some beeps already have a fuller line written
+a moment before them (an autopilot buy, a coil release); for those the short
+reason would be a downgrade, so beep() only writes when the line is older
+than 1.2s. lastMsgAt is how that is known.
+*/
+let lastMsgAt = 0;
+function msg(s) { document.getElementById('msg').textContent = s; lastMsgAt = Date.now(); }
+function beepWhy(why) {
+  if (!why) return;
+  if (Date.now() - lastMsgAt < 1200) return;   // a fuller line is already up
+  msg('🔔 beep: ' + why);
+}
 
 /* ---------------------------------------------------------------------
 THE LOSS-IF-WRONG BOX, AND THE PANEL'S LIGHT/DARK SWITCH
@@ -6885,7 +6903,8 @@ function onSetupAlert(a) {
   while (list.children.length > 40) list.lastElementChild.remove();
   setupSeen.add(a.at + a.tradingsymbol + a.kind);
   // only a takeable setup earns a loud beep; a blocked one gets a low single
-  if (a.verdict == 'TAKE') beep(1180, 2); else beep(420, 1);
+  if (a.verdict == 'TAKE') beep(1180, 2, `${a.kind} setup on ${a.tradingsymbol} is takeable`);
+  else beep(420, 1, `${a.kind} setup on ${a.tradingsymbol} was blocked`);
   msg(`🔔 ${a.verdict} · ${a.kind} ${a.tradingsymbol} @ ${a.ltp}`
     + (a.rr != null ? ` — stop ${a.stop}, partial ${a.target}, ${a.rr}R` : '')
     + (a.verdict == 'BLOCKED' ? ' — ' + a.blockers.join(' | ') : ''));
@@ -7049,12 +7068,12 @@ function paintCoil(d) {
   front of the screen, and it has to stay quiet or it gets ignored.
   */
   const armedSide = d.armed ? d.armed.side : null;
-  if (armedSide && armedSide != coilArmedSide) { beep(760, 2); }
+  if (armedSide && armedSide != coilArmedSide) { beep(760, 2, `the coil is armed ${armedSide}`); }
   coilArmedSide = armedSide;
 
   if (d.armed && r && r.ok) {
     const nowMin = Math.floor(Date.now() / 60000);
-    if (nowMin - coilRelBeeped >= 3) { coilRelBeeped = nowMin; beep(1180, 3); }
+    if (nowMin - coilRelBeeped >= 3) { coilRelBeeped = nowMin; beep(1180, 3, 'the coil is released and the entry is open'); }
   }
 }
 
@@ -7354,7 +7373,7 @@ async function setArmed(on) {
     msg(on
       ? '🤖 AUTOPILOT ARMED — it will send real orders on a TAKE setup'
       : '💤 autopilot switched off — it keeps deciding, it just will not buy');
-    beep(on ? 880 : 420, on ? 3 : 1);
+    beep(on ? 880 : 420, on ? 3 : 1, on ? 'autopilot is armed' : 'autopilot is off');
   } catch (e) {
     msg(`⚠️ autopilot switch failed: ${e.message || e}`);
   }
@@ -7971,7 +7990,7 @@ async function sendFreeTarget(od, frac, label) {
     clearTgtChips(od.slot);
     msg(`✅ target ${d.action} at ${d.price} for ${d.qty}/${d.held}`
       + (d.stopCancelled ? ' — ⚠ the resting stop was cancelled, the breach level is the only stop now' : ''));
-    if (d.stopCancelled) beep(420, 2);
+    if (d.stopCancelled) beep(420, 2, 'the resting stop was cancelled for this target');
     refreshPosition();
   } catch (e) {
     msg('❌ target: ' + (e.message || e));
