@@ -4403,11 +4403,53 @@ function slotName(s) {
   return (exSymbols[s] && exSymbols[s].tradingsymbol) || (s == 1 ? 'CE' : 'PE');
 }
 
+/*
+ONE AUDIO CONTEXT FOR THE WHOLE PAGE (02/12/2026: "when come back beep
+shall be there . its not played").
+
+Every beep used to do `new AudioContext()`. A browser allows only a handful
+of them per page -- Chrome throws after about six -- and this page beeps all
+day, so after the first few alerts every later beep threw and the catch
+swallowed it. That is why a chart coming back was silent while the message
+line still said it came back.
+
+Now there is one context, made on demand and resumed on any click, because
+a browser keeps audio suspended until the person has touched the page once.
+If it is still suspended the message line says so, instead of the page
+pretending it made a sound.
+*/
+let audioCtx = null;
+function audio() {
+  try {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state == 'suspended') audioCtx.resume();
+    return audioCtx;
+  } catch (e) { return null; }
+}
+// any touch on the page is the gesture a browser waits for
+for (const ev of ['pointerdown', 'keydown']) {
+  window.addEventListener(ev, () => { const c = audio(); if (c && c.state == 'suspended') c.resume(); }, true);
+}
+let audioWarned = false;
+function audioBlocked() {
+  const c = audioCtx;
+  if (!c || c.state != 'running') {
+    if (!audioWarned) {
+      audioWarned = true;
+      msg('🔇 the browser is holding the sound — click anywhere on this page once and the beeps start');
+    }
+    return true;
+  }
+  audioWarned = false;
+  return false;
+}
 function beep(freq, count, why) {
   freq = freq || 880; count = count || 1;
   beepWhy(why);
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const ctx = audio();
+    if (!ctx) return;
+    audioBlocked();
     for (let i = 0; i < count; i++) {
       const o = ctx.createOscillator(), g = ctx.createGain();
       o.connect(g); g.connect(ctx.destination);
@@ -4430,7 +4472,9 @@ it, so you know what it is before you read the screen.
 function sosBeep(why) {
   beepWhy(why);
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const ctx = audio();
+    if (!ctx) return;
+    audioBlocked();
     const pat = [0.11, 0.11, 0.11, 0.32, 0.32, 0.32, 0.11, 0.11, 0.11];
     let t = ctx.currentTime + 0.02;
     pat.forEach((len, i) => {
