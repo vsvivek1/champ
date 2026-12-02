@@ -4740,6 +4740,8 @@ async function placeFirstOrderInner({ instrument_token, tradingsymbol, exchange,
             tag: TARGET_ORDER_TAG
         }, lotSizeByToken.get(Number(instrument_token)));
         console.log(`🎯 ${tradingsymbol} ×${qty}: ${desc}${note}${perEntry ? ' [per-entry choice from the chart]' : ''}. Order ID(s): ${ids.join(', ')}`);
+        // one stop, one price: the watched level IS this trigger, not a tick above it
+        if (kind == 'sl' && ids.length) oneStopPrice(instrument_token, tradingsymbol, planned.stop, 'first order');
         return ids;
     };
 
@@ -5932,6 +5934,70 @@ Returns { ok, moved, prev, why }. Never moves a stop DOWN, and never puts
 one at or above the price it is protecting. The caller owns trailInProgress
 (it has to, because the caller decides what else is part of its lock).
 --------------------------------------------------------------------- */
+/*
+ONE STOP, ONE PRICE (02/12/2026, the user's rule: "single sl, no split").
+
+The watched level and the resting SL trigger used to be a tick apart -- the
+level on the 3-candle low, the order one tick under it. Two numbers meant
+two lines on the chart, two separate drags, and either one could be moved
+without the other. Now there is ONE price: the moment an SL rests, the
+watched level is set to that same trigger, and collapseStops() keeps them
+equal for the life of the trade.
+*/
+function oneStopPrice(token, tradingsymbol, price, why) {
+    const t = Number(token);
+    const p = +Number(price).toFixed(2);
+    if (!(p > 0)) return;
+    if (breachLevelByToken.get(t) === p) return;     // already the one price
+    breachLevelByToken.set(t, p);
+    if (tradingsymbol) breachSymbolByToken.set(t, tradingsymbol);
+    saveBreachOverride(t, p);   // else applyBreachOverrides() puts the raw low back
+    writeGuardState();
+    const st = trailByToken.get(t);
+    if (st) st.stop = p;
+    console.log(`\ud83d\udccf ${tradingsymbol || t}: one stop ${p} \u2014 the watched level is the resting SL trigger (${why})`);
+}
+
+/*
+Keeps the promise above true on every guard pass. Freeze chunks are allowed
+-- the exchange forces them over the freeze limit -- but they must all rest
+on the SAME trigger, and the watched level must be that same number. If
+anything has drifted apart, everything is tightened onto the TIGHTEST of
+them (the trigger that fires first on a fall, or a hand-tightened level
+that is still under the price). Tightening is the only safe direction to
+resolve a disagreement automatically.
+*/
+async function collapseStops(token, position, resting) {
+    const t = Number(token);
+    if (exitInProgressByToken.has(t) || trailInProgress.has(t)) return;
+    const sls = (resting || []).filter(o => o.order_type == 'SL');
+    if (!sls.length) return;
+    const prices = sls.map(o => +Number(o.trigger_price).toFixed(2));
+    const lvl = breachLevelByToken.get(t);
+    const ltp = lastLtpByToken.get(t);
+    let want = Math.max(...prices);
+    // a hand-tightened level wins, but only while it is still under the price
+    if (lvl > 0 && lvl > want && (ltp == null || lvl < ltp)) want = +Number(lvl).toFixed(2);
+    const spread = prices.some(p => p != want);
+    if (!spread && lvl === want) return;             // already one price
+    if (spread) {
+        const limit = roundDownToTick(want * 0.99);
+        for (const o of sls) {
+            if (+Number(o.trigger_price).toFixed(2) == want) continue;
+            try {
+                await kite.modifyOrder('regular', o.order_id, {
+                    order_type: 'SL', price: limit, trigger_price: want
+                });
+                console.log(`\ud83d\udccf ${position.tradingsymbol}: SL ${o.order_id} was resting at ${o.trigger_price} \u2014 moved onto the one stop ${want}`);
+                o.trigger_price = want; o.price = limit;
+            } catch (err) {
+                console.log(err, `\u274c ${position.tradingsymbol}: could not move SL ${o.order_id} onto the one stop ${want}`);
+            }
+        }
+    }
+    oneStopPrice(t, position.tradingsymbol, want, 'kept equal to the resting SL');
+}
+
 async function raiseStopTo(token, want, { ltp, tag, step } = {}) {
     const t = Number(token);
     if (!(want > 0)) return { ok: false, moved: 0, why: 'no stop to move to' };
@@ -6654,6 +6720,9 @@ async function guardRefresh() {
             );
             guardRestingByToken.set(token, resting);
             if (resting.length) markProtected(token);
+
+            // one stop, one price: every SL chunk and the watched level agree
+            await collapseStops(token, position, resting);
 
             // The level is FROZEN at entry -- computed once (at the BUY fill,
             // or here once after a restart) and never recomputed while the
@@ -8161,6 +8230,54 @@ async function main() {
         writeGuardState();
         console.log(`✏️ breach level for ${breachSymbolByToken.get(token) || token} → ${lvl} (live)`);
         res.json({ token, level: lvl, applied: true });
+    });
+
+    /*
+    ONE STOP, ONE DRAG (02/12/2026). The chart draws a single stop line, so a
+    drag has to move the whole stop: the watched level AND every resting SL
+    order onto the same price, in one call, so the two can never disagree.
+    POST /api/breach still moves the level alone (it is the older API); this
+    is what the chart posts to.
+
+    Down is allowed here. raiseStopTo refuses a down-move on purpose -- the
+    trail must never loosen by itself -- but a hand drag is a decision, and
+    the only hard rule kept is that a stop must sit under the price.
+    */
+    app.post('/api/stop', async (req, res) => {
+        const b = req.body || {};
+        const token = Number(b.token);
+        const price = Number(b.stop || b.level);
+        if (!(token > 0) || !(price > 0)) return res.status(400).json({ error: 'token and stop required' });
+        const want = +roundDownToTick(price).toFixed(2);
+        if (!(want > 0)) return res.status(400).json({ error: 'that stop rounds to zero' });
+        if (exitInProgressByToken.has(token)) return res.status(409).json({ error: 'this position is being exited' });
+        if (trailInProgress.has(token)) return res.status(409).json({ error: 'the trail is moving this stop right now, try again' });
+        const ltp = lastLtpByToken.get(token);
+        if (ltp != null && !(want < ltp)) return res.status(400).json({ error: `a stop at ${want} is not under the price ${ltp}` });
+
+        const sls = (guardRestingByToken.get(token) || []).filter(o => o.order_type == 'SL');
+        const limit = roundDownToTick(want * 0.99);
+        let moved = 0, failed = null;
+        trailInProgress.add(token);   // keep the trail and collapseStops off this token
+        try {
+            for (const o of sls) {
+                try {
+                    await kite.modifyOrder('regular', o.order_id, {
+                        order_type: 'SL', price: limit, trigger_price: want
+                    });
+                    o.trigger_price = want; o.price = limit;   // cache honest until the next refresh
+                    moved++;
+                } catch (err) {
+                    failed = String(err.message || err);
+                    console.log(err, `❌ /api/stop: SL ${o.order_id} refused`);
+                }
+            }
+        } finally { trailInProgress.delete(token); }
+        oneStopPrice(token, breachSymbolByToken.get(token) || '', want, 'dragged on the chart');
+        const sym = breachSymbolByToken.get(token) || token;
+        console.log(`✏️ one stop for ${sym} → ${want} (watched level + ${moved}/${sls.length} SL order${sls.length == 1 ? '' : 's'})`
+            + (failed ? ` [exchange refused: ${failed}]` : ''));
+        res.json({ token, stop: want, level: want, moved, orders: sls.length, failed, applied: true });
     });
 
     /*

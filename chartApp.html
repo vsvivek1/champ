@@ -3556,10 +3556,19 @@ has no resting SELL, say so on the line itself: on 28/10 the guard line was
 drawn, the resting target had been rejected by the circuit band, and nothing
 executed the stop at all.
 */
-function olTitle(l, pending, bare) {
-  const n = l.mode == 'guard'
-    ? ('GUARD SL' + (bare ? ' ⚠ NO ORDER RESTING' : ' (app-side)'))
-    : (l.mode == 'sl' ? 'SL ' : 'TGT ') + l.quantity;
+function olTitle(l, pending) {
+  let n;
+  if (l.mode == 'guard') {
+    // this line is only ever drawn when NO stop is resting at the exchange,
+    // so it is not a label detail -- it is the whole warning
+    n = 'GUARD SL (app-side) ⚠ NO STOP RESTING';
+  } else if (l.mode == 'sl') {
+    n = 'SL ' + l.quantity
+      + (l.chunks > 1 ? ` (${l.chunks} freeze chunks, one stop)` : '')
+      + (l.split ? ` ⚠ SPLIT ${l.split.join(' / ')} — collapsing` : '');
+  } else {
+    n = 'TGT ' + l.quantity;
+  }
   return n + (pending ? ' …' : '');
 }
 function renderOrderLines(positions) {
@@ -3570,28 +3579,59 @@ function renderOrderLines(positions) {
   for (const p of positions) {
     const slot = p.tradingsymbol == cfg.ce.tradingsymbol ? 1 : (p.tradingsymbol == cfg.pe.tradingsymbol ? 2 : null);
     if (slot == null) continue;
-    for (const o of p.resting) {
-      const mode = o.order_type == 'SL' ? 'sl' : 'target';
-      const l = { slot, order_id: o.order_id, mode, quantity: o.quantity,
-        price: mode == 'sl' ? o.trigger_price : o.price,
+    /*
+    ONE STOP, ONE LINE (02/12/2026, the user's rule: "single sl, no split").
+
+    Two lines used to be drawn for one stop: the red resting SL order and
+    the orange watched level a tick above it. Two lines meant two drags and
+    they could be moved apart. Now the stop is ONE price -- the server keeps
+    the watched level equal to the resting trigger -- so it is one line.
+
+    Several SL orders can still exist, but only because the exchange forces
+    the quantity into freeze chunks over its limit. They rest on the same
+    price, they are one stop, and they move together, so they get one line
+    with the chunk count in the label. If they are ever found on different
+    prices the label says SPLIT and the server collapses them within 15s.
+    */
+    const sls = [], tgts = [];
+    for (const o of p.resting) (o.order_type == 'SL' ? sls : tgts).push(o);
+
+    for (const o of tgts) {
+      const l = { slot, order_id: o.order_id, mode: 'target', quantity: o.quantity,
+        price: o.price, token: p.token,
         tradingsymbol: p.tradingsymbol, exchange: p.exchange };
       l.line = series[slot].createPriceLine({
-        price: l.price, color: mode == 'sl' ? '#ef5350' : '#26a69a',
-        lineStyle: 2, lineWidth: 2, title: olTitle(l)
+        price: l.price, color: '#26a69a', lineStyle: 2, lineWidth: 2, title: olTitle(l)
       });
       orderLines.push(l);
     }
-    // the guard's proposed SL (3-candle-low breach level), orange dotted —
-    // draggable: a drag writes an override the guard applies within 15s
-    const b = breachLevels[p.token];
-    if (p.quantity > 0 && b && b.level > 0) {
-      const g = { slot, mode: 'guard', token: p.token, price: b.level,
+
+    if (sls.length) {
+      const prices = [...new Set(sls.map(o => +Number(o.trigger_price).toFixed(2)))];
+      const l = { slot, mode: 'sl', token: p.token,
+        order_id: sls[0].order_id, order_ids: sls.map(o => o.order_id),
+        quantity: sls.reduce((a, o) => a + Math.abs(o.quantity), 0),
+        chunks: sls.length,
+        price: Math.max(...prices),            // on a fall this one fires first
+        split: prices.length > 1 ? prices.slice().sort((a, b) => b - a) : null,
         tradingsymbol: p.tradingsymbol, exchange: p.exchange };
-      g.line = series[slot].createPriceLine({
-        price: g.price, color: '#ff9800', lineStyle: 1, lineWidth: 1,
-        title: olTitle(g, b.pending, !(p.resting && p.resting.length))
+      l.line = series[slot].createPriceLine({
+        price: l.price, color: '#ef5350', lineStyle: 2, lineWidth: 2, title: olTitle(l)
       });
-      orderLines.push(g);
+      orderLines.push(l);
+    } else {
+      // nothing is resting as a stop: the app-side watched level is the only
+      // stop there is, and the label says so
+      const b = breachLevels[p.token];
+      if (p.quantity > 0 && b && b.level > 0) {
+        const g = { slot, mode: 'guard', token: p.token, price: b.level,
+          tradingsymbol: p.tradingsymbol, exchange: p.exchange };
+        g.line = series[slot].createPriceLine({
+          price: g.price, color: '#ff9800', lineStyle: 1, lineWidth: 1,
+          title: olTitle(g, b.pending)
+        });
+        orderLines.push(g);
+      }
     }
   }
 }
@@ -6899,7 +6939,7 @@ for (const slot of [0, 1, 2]) {
       if (p != null && p > 0) {
         ordDrag.price = roundTick(p);
         ordDrag.line.applyOptions({ price: ordDrag.price, title: olTitle(ordDrag, true) });
-        msg(`${ordDrag.mode == 'guard' ? 'guard SL' : ordDrag.mode == 'sl' ? 'SL' : 'target'} → ${ordDrag.price.toFixed(2)} (release to ${ordDrag.mode == 'guard' ? 'set' : 'modify'})`);
+        msg(`${ordDrag.mode == 'target' ? 'target' : 'stop'} → ${ordDrag.price.toFixed(2)} (release to ${ordDrag.mode == 'target' ? 'modify' : 'move the whole stop'})`);
       }
       justDragged = true;
       return;
@@ -6928,12 +6968,18 @@ window.addEventListener('mouseup', async () => {
     ordDrag = null;
     charts[od.slot].applyOptions({ handleScroll: true, handleScale: true });
     od.line.applyOptions({ title: olTitle(od, true) });
-    if (od.mode == 'guard') {
-      // not an order — just the level the built-in guard exits at (applied live)
-      const r = await fetch(BASE+'/api/breach', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: od.token, level: od.price }) });
+    if (od.mode == 'guard' || od.mode == 'sl') {
+      /*
+      ONE STOP, ONE DRAG. /api/stop moves the watched level AND every
+      resting SL order onto the dragged price in one call, so the app can
+      never be watching one number while the exchange holds another.
+      */
+      const r = await fetch(BASE+'/api/stop', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: od.token, stop: od.price }) });
       const dd = await r.json();
-      msg(dd.error ? ('❌ guard SL: ' + dd.error) : (`✅ guard SL → ${dd.level} (live)`));
+      msg(dd.error ? ('❌ stop: ' + dd.error)
+        : `✅ stop → ${dd.stop} (watched level + ${dd.moved}/${dd.orders} SL order${dd.orders == 1 ? '' : 's'})`
+          + (dd.failed ? ` ⚠ exchange refused: ${dd.failed}` : ''));
       refreshPosition();
     } else {
       await chartOrder({ tradingsymbol: od.tradingsymbol, exchange: od.exchange }, od.mode, od.price);
