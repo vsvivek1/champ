@@ -383,6 +383,7 @@
   .cfrow .cfword { opacity:.75; }
   .cfrow .cftest { display:flex; align-items:center; gap:4px; cursor:pointer;
       padding:2px 6px; border-radius:4px; background:rgba(120,144,156,.12); }
+  .cfrow .cftest label { display:flex; align-items:center; gap:4px; cursor:pointer; }
   .cfrow .cftest.cfalways { background:rgba(255,152,0,.14); }
   .cfrow .cftest.off { opacity:.5; }
   .cfrow .fv { font-size:10px; font-weight:700; white-space:nowrap; }
@@ -1113,7 +1114,16 @@
     <label class="cftest" title="The option's last price is above the 20-bar average of its own chart."><input type="checkbox" id="cfMa20"> price above MA20 <span class="fv" id="fvMa20"></span></label>
     <label class="cftest" title="The option's last price is above the 50-bar average of its own chart."><input type="checkbox" id="cfMa50"> price above MA50 <span class="fv" id="fvMa50"></span></label>
     <label class="cftest" title="The last 2 bars traded, on average, at least 1.5 times the average of the 10 bars before them — the tape is waking up."><input type="checkbox" id="cfVol"> volume waking up (2 bars ≥1.5× avg) <span class="fv" id="fvVol"></span></label>
-    <label class="cftest" title="The LAST COMPLETED bar must have traded at least this many times the average volume of the 10 bars before it. Under it nobody is behind the move, the spread is wide, and the exit prints worse than the entry."><input type="checkbox" id="cfThin"> last bar volume ≥
+    <!--
+    02/12/2026 ("when i cahnge the filter in the top it mst reflext in chart
+    view also"). This select USED to sit inside the <label>, and a label
+    with a checkbox in it forwards a click on any child to that checkbox --
+    so picking a multiple also unticked the test. The chart box then said
+    "(off)" and it looked like the top row was not reaching it. The select
+    is now a sibling of the label, inside the same pill.
+    -->
+    <span class="cftest" id="cfThinWrap" title="The LAST COMPLETED bar must have traded at least this many times the average volume of the 10 bars before it. Under it nobody is behind the move, the spread is wide, and the exit prints worse than the entry.">
+      <label><input type="checkbox" id="cfThin"> last bar volume ≥</label>
       <select id="cfThinX" title="How many times the average volume the last completed bar must trade. 0.5× lets a half-average bar through, 1× is the average, 3× asks for a real burst.">
         <option value="0.5">0.5× avg</option>
         <option value="0.75">0.75× avg</option>
@@ -1123,7 +1133,9 @@
         <option value="2">2× avg</option>
         <option value="2.5">2.5× avg</option>
         <option value="3">3× avg</option>
-      </select> <span class="fv" id="fvThin"></span></label>
+      </select>
+      <span class="fv" id="fvThin"></span>
+    </span>
     <label class="cftest cfalways" title="A dead chart is hidden whatever the ALL/ANY picker says: candles 0.35× of this chart's normal size or smaller. Nothing is moving, so the spread and theta are the only things still working. If SPOT is dead all three charts go behind the curtain, because the CE and the PE die with it. A chart you hold a position in is never hidden."><input type="checkbox" id="cfDead" checked> always hide a dead chart <span class="fv" id="fvDead"></span></label>
     <span class="cfnote" id="cfNow"></span>
   </div>
