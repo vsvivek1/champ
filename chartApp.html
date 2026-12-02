@@ -1026,7 +1026,17 @@
     <label title="LTP above the 20-bar moving average on that chart's timeframe"><input type="checkbox" id="cfMa20"> &gt;MA20</label>
     <label title="LTP above the 50-bar moving average"><input type="checkbox" id="cfMa50"> &gt;MA50</label>
     <label title="Average volume of the last 2 bars is at least 1.5× the average of the 10 bars before them — the tape is waking up"><input type="checkbox" id="cfVol"> vol×1.5</label>
-    <label title="Hides a thin chart: the LAST COMPLETED bar must have traded at least the average volume of the 10 bars before it. Under that average nobody is behind the move, the spread is wide, and the exit prints worse than the entry. Same curtain as &gt;open — the chart comes back the moment the bar is not thin."><input type="checkbox" id="cfThin"> vol&ge;avg</label>
+    <label title="Hides a thin chart: the LAST COMPLETED bar must have traded at least this many times the average volume of the 10 bars before it. Pick the multiple in the box next to it — 1× is the plain average, 2× asks for twice the average. Under it nobody is behind the move, the spread is wide, and the exit prints worse than the entry. Same curtain as &gt;open — the chart comes back the moment the bar is not thin."><input type="checkbox" id="cfThin"> vol&ge;</label>
+    <select id="cfThinX" title="How many times the average volume the last completed bar must trade. 0.5× lets a half-average bar through, 1× is the average, 3× asks for a real burst.">
+      <option value="0.5">0.5×avg</option>
+      <option value="0.75">0.75×avg</option>
+      <option value="1" selected>1×avg</option>
+      <option value="1.25">1.25×avg</option>
+      <option value="1.5">1.5×avg</option>
+      <option value="2">2×avg</option>
+      <option value="2.5">2.5×avg</option>
+      <option value="3">3×avg</option>
+    </select>
     <select id="cfMode" title="all = every ticked test must pass · any = one passing test is enough">
       <option value="all">all</option>
       <option value="any">any</option>
@@ -2752,6 +2762,7 @@ function cfState() {
     ma50: document.getElementById('cfMa50').checked,
     vol: document.getElementById('cfVol').checked,
     thin: document.getElementById('cfThin').checked,
+    thinX: Number(document.getElementById('cfThinX').value) || 1,
     mode: document.getElementById('cfMode').value
   };
 }
@@ -2792,9 +2803,9 @@ function applyChartFilter() {
       if (f.vol) tests.push(['vol ×1.5', r.volX != null ? r.volX >= 1.5 : null]);
       if (f.thin) tests.push([
         r.thinX != null
-          ? `vol ≥ avg (last bar ${r.volLast.toLocaleString('en-IN')} vs avg ${r.volAvg.toLocaleString('en-IN')}, ${r.thinX.toFixed(2)}×)`
-          : 'vol ≥ avg',
-        r.thinX != null ? r.thinX >= 1 : null]);
+          ? `vol ≥ ${f.thinX}× avg (last bar ${r.volLast.toLocaleString('en-IN')} vs avg ${r.volAvg.toLocaleString('en-IN')}, ${r.thinX.toFixed(2)}×)`
+          : `vol ≥ ${f.thinX}× avg`,
+        r.thinX != null ? r.thinX >= f.thinX : null]);
       const known = tests.filter(t => t[1] != null);
       if (known.length) {
         hide = !(f.mode == 'any' ? known.some(t => t[1]) : known.every(t => t[1]));
@@ -2811,7 +2822,7 @@ function applyChartFilter() {
     cur.innerHTML = html;
   }
 }
-for (const id of ['cfOn', 'cfOpen', 'cfMa20', 'cfMa50', 'cfVol', 'cfThin', 'cfMode']) {
+for (const id of ['cfOn', 'cfOpen', 'cfMa20', 'cfMa50', 'cfVol', 'cfThin', 'cfThinX', 'cfMode']) {
   document.getElementById(id).onchange = () => { saveCf(); applyChartFilter(); };
 }
 /*
@@ -2838,6 +2849,10 @@ function saveCf() { try { localStorage.setItem(CF_KEY, JSON.stringify(cfState())
     document.getElementById('cfMa50').checked = !!s.ma50;
     document.getElementById('cfVol').checked = !!s.vol;
     document.getElementById('cfThin').checked = !!s.thin;
+    if (s.thinX > 0) {
+      const box = document.getElementById('cfThinX');
+      if ([...box.options].some(o => o.value == String(s.thinX))) box.value = String(s.thinX);
+    }
     if (['all', 'any'].includes(s.mode)) document.getElementById('cfMode').value = s.mode;
   } catch (e) {}
 })();
