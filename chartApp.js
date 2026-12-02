@@ -2825,7 +2825,14 @@ const NO_TRADE_DEFAULTS = {
     windowTo: '14:15',        // and opens again at this time
     maxDayLoss: 3000,         // INR realised, today
     maxLossStreak: 3,         // consecutive losing trades today
-    maxTradesPerDay: 8,       // closed trades today
+    maxTradesPerDay: 10,      // closed trades today
+    /*
+    THE CAP IS ENFORCED (02/12/2026, user's instruction: "enforce trade
+    limits 10 trades"). Like the clock lock, this one is a flat refusal:
+    noVeto cannot warn past it and there is no 1/4 button. Set capHard
+    false to put it back to a warning.
+    */
+    capHard: true,
     /*
     HARD ENFORCEMENT. 20/11/2026: every rule above was skipped by buying
     straight from the Kite app -- this process never had a veto, only its
@@ -4366,13 +4373,16 @@ function entryBlocked(res, opts) {
     past every other rule; this one it cannot pass. No ticket, no overlay,
     no 1/4 -- the entry is refused until the window ends.
     */
-    const winBlock = (g.blockers || []).find(b => b.code == 'window');
+    const hardCodes = ['window'];
+    if (s.capHard !== false) hardCodes.push('cap');
+    const winBlock = (g.blockers || []).find(b => hardCodes.includes(b.code));
     if (winBlock) {
         const ar = autoRunState();
-        console.log(`🔒 entry refused by the clock lock: ${winBlock.label} — ${winBlock.detail} — ${ar.text}`);
+        console.log(`🔒 entry refused, no way past: ${winBlock.label} — ${winBlock.detail} — ${ar.text}`);
         res.status(423).json({
             error: `🔒 ${winBlock.label} — ${winBlock.detail}`,
-            blockers: g.blockers, lock: g.lock, confirm: null, autoRun: ar, clockLock: true,
+            blockers: g.blockers, lock: g.lock, confirm: null, autoRun: ar,
+            clockLock: winBlock.code == 'window', capLock: winBlock.code == 'cap',
         });
         return true;
     }

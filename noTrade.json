@@ -11,7 +11,7 @@
   "windowTo": "14:15",
   "maxDayLoss": 3000,
   "maxLossStreak": 3,
-  "maxTradesPerDay": 8,
+  "maxTradesPerDay": 10,
   "hardEnforce": false,
   "noVeto": true,
   "lockAllExits": true,
@@ -70,5 +70,6 @@
   "runupPct": 15,
   "speedThreshold": 1.2,
   "countFrom": "11:51:23",
-  "countFromDate": "2026-10-29"
+  "countFromDate": "2026-10-29",
+  "capHard": true
 }

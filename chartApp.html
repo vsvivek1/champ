@@ -177,6 +177,9 @@
   #ctxMenu .px { font-weight:600; margin-bottom:6px; font-size:12px; cursor:move; user-select:none; padding:2px; border-bottom:1px dashed var(--border); }
   #ctxMenu .pxbig { font-size:16px; font-weight:700; color:var(--accent); }
   #ctxMenu .pxdim { color:var(--dim); font-weight:400; font-size:11px; }
+  /* the pre-trade reminder: ten trades a day, this click spends one */
+  #ctxMenu .precious { font:700 11px/1.35 system-ui,sans-serif; margin:4px 0; padding:4px 5px;
+      border-radius:4px; background:rgba(255,183,77,.14); color:var(--amber,#ffb74d); }
   #ctxMenu button { display:block; width:100%; margin-top:4px; }
   #ctxMenu button.buy { background:var(--green); }
   #ctxMenu button.sellb { background:#b71c1c; }
@@ -1693,7 +1696,7 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
 
   <h4>B1 / B100 / B50 / S50 / S100 (top of each option chart)</h4>
   <div>Emergency buttons. <b class="g">B1</b> = BUY exactly ONE LOT at a marketable limit (LTP+2%) — the test size, for checking the whole path (order, fill, guard, resting SELL) with the least money on the line. <b class="g">B100/B50</b> = BUY using 100%/50% of available margin at the same marketable limit. <b class="r">S100</b> = dump the whole position now (resting order modified to LTP−3%, never a second order). <b class="r">S50</b> = sell half: the resting SELL's quantity is cut to half and made marketable; the guard re-covers the remaining half within 15s. First click arms (SURE?), second click within 3s fires — regardless of existing orders.</div>
-  <div>B1 is sized by lot count, the others by percent of margin. B1 is also the one button the tape cannot argue with: chop, wrong-way, steep, red candle, slow mover, dead tape, lunch, late, impulse and the vol/OI caution all stand aside for it, and it never greys out. The money rules do NOT stand aside — day loss cap, loss streak, trade cap, exit lockout, the open-position limit, already holding the symbol and the premium ceiling all still stop the press and ask you to confirm at 1/4 quantity (01/12/2026), and a wide stop or a 3-green run-up still asks its second click. An unguarded open position and the price floor refuse it outright, with no button at all. So B1 always lets you test the path; it does not let you skip the rules that stop one bad afternoon becoming a bad month — it only lets you take them small.</div>
+  <div>B1 is sized by lot count, the others by percent of margin. B1 is also the one button the tape cannot argue with: chop, wrong-way, steep, red candle, slow mover, dead tape, lunch, late, impulse and the vol/OI caution all stand aside for it, and it never greys out. The money rules do NOT stand aside — day loss cap, loss streak, exit lockout, the open-position limit, already holding the symbol and the premium ceiling all still stop the press and ask you to confirm at 1/4 quantity (01/12/2026). The <b>trade cap (10 a day) and the clock lock refuse it outright</b> (02/12/2026): no overlay, no 1/4, nothing takes a click past those two, and a wide stop or a 3-green run-up still asks its second click. An unguarded open position and the price floor refuse it outright, with no button at all. So B1 always lets you test the path; it does not let you skip the rules that stop one bad afternoon becoming a bad month — it only lets you take them small.</div>
 
   <h4>Warnings, not blocks (01/12/2026)</h4>
   <div>A rule that refuses an entry does not stop the trade — it moves the trade to Kite, where there is no stop,
@@ -4852,11 +4855,13 @@ function paintGate() {
   will be fucked"). Every other rule only warns now, so the bar must not say
   "NOT BLOCKED" while the server is refusing every entry.
   */
-  const clock = (gateState.checks || []).find(c => c.code == 'window' && !c.ok);
+  const capHard = gateState.settings && gateState.settings.capHard !== false;
+  const clock = (gateState.checks || []).find(c => !c.ok
+    && (c.code == 'window' || (c.code == 'cap' && capHard)));
   const lb = document.getElementById('lockBig');
   if (lb) {
     lb.style.display = clock ? '' : 'none';
-    lb.textContent = clock ? '🔒 TRADING LOCKED' : '';
+    lb.textContent = clock ? (clock.code == 'cap' ? '🔒 TRADES DONE FOR TODAY' : '🔒 TRADING LOCKED') : '';
     lb.title = clock ? `${clock.label} — ${clock.detail}` : '';
   }
   // the big trade count, right beside it
@@ -4864,7 +4869,7 @@ function paintGate() {
   if (tb) {
     const capN = gateState.settings.maxTradesPerDay || 0;
     const doneN = st.trades || 0;
-    tb.textContent = `${doneN} / ${capN} TRADES`;
+    tb.textContent = `${doneN} / ${capN} TRADES` + (capN ? ` · ${Math.max(capN - doneN, 0)} LEFT` : '');
     tb.className = capN && doneN >= capN ? 'full' : (capN && doneN >= capN - 1 ? 'warn' : '');
     tb.title = `${doneN} closed trade(s) today against the cap of ${capN}`
       + (st.countFrom ? ` — counted from ${st.countFrom}, ${st.tradesAllDay} all day` : '');
@@ -4872,7 +4877,9 @@ function paintGate() {
 
   bar.className = (hard || !dead.ok) ? 'no' : 'ok';
   bar.innerHTML = (clock
-      ? `🔒 ${clock.label} — DO NOT TRADE NOW. Every entry is refused: hand, trigger, autopilot.`
+      ? `🔒 ${clock.label} — ${clock.code == 'cap'
+          ? 'the day is over. Every entry is refused: hand, trigger, autopilot.'
+          : 'DO NOT TRADE NOW. Every entry is refused: hand, trigger, autopilot.'}`
       : hard
       ? `⚠ ${(gateState.blockers || []).length || 1} WARNING(S), NOT BLOCKED — ${gateReasons().join(' · ')}`
       : (!dead.ok ? `⚠ CAUTION — ${dead.detail}` : `✅ ENTRIES ALLOWED`))
@@ -6403,7 +6410,8 @@ async function quickAction(btn, slot, side, pct, lots) {
     if (side == 'buy') {
       const px = lastLtp[slot];
       const q = lots ? lots * o.lot_size : resolveQty(o, px);
-      msg(`${tag} ${o.tradingsymbol} @ ~${px ? px.toFixed(2) : '?'} ×${q}${riskText(px, q, null)} — click again to send`);
+      msg(`${tag} ${o.tradingsymbol} @ ~${px ? px.toFixed(2) : '?'} ×${q}${riskText(px, q, null)}`
+        + ` — ${preciousShort()} — click again to send`);
       // the band first so the box is never empty while the fetch runs,
       // then quickRisk overwrites it with the server's exact stop
       const band = (px > 0 && q > 0) ? riskOf(px, q, null) : null;
@@ -7811,6 +7819,27 @@ function hideMenu() {
   dragging = false;
 }
 
+/*
+TRADES ARE PRECIOUS (02/12/2026, user's instruction: "before each trade show
+me that trades are precious only take if its a bet"). The cap is enforced at
+10 now, so every click spends one of ten. This line is shown on the buy menu
+and in the arm message of the quick buttons, right before the order goes.
+*/
+function tradesLeft() {
+  const st = (gateState && gateState.stats) || {};
+  const cap = (gateState && gateState.settings && gateState.settings.maxTradesPerDay) || 0;
+  const done = st.trades || 0;
+  return { done, cap, left: Math.max(cap - done, 0) };
+}
+function preciousTxt() {
+  const t = tradesLeft();
+  return `TRADES ARE PRECIOUS — ${t.left} of ${t.cap} left today. Take it only if it is a BET.`;
+}
+function preciousShort() {
+  const t = tradesLeft();
+  return `${t.left}/${t.cap} trades left — precious, only a real bet`;
+}
+
 function pxHtml() {
   const c = clickCtx;
   const ltp = lastLtp[c.slot];
@@ -8103,6 +8132,7 @@ function showMenu(slot, price, point) {
   } else {
     menu.innerHTML =
       `<div class="px" id="mPx"></div>` +
+      `<div class="precious" id="mPrec">${esc(preciousTxt())}</div>` +
       `<button class="buy" id="mBuy">BUY ${qty} when price gets here</button>` +
       riskHtml(price, qty, null) +
       firstOrderHtml() +
