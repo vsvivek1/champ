@@ -120,6 +120,7 @@ const { ensureTodaysAccessToken, loginStatus } = require('./ensureAccessToken.js
 const AccessTokens = require('./models/AccessTokens');
 const { getKiteConnectInstance, getTickerInstance } = require('./getKiteConnectInstance.js');
 const { placeOrderInFreezeChunks: placeChunksRaw } = require('./placeOrderInFreezeChunks.js');
+const { getFreezeLimit } = require('./getFreezeLimit.js');
 const { initAlerts, alertPhone, marketOpenIst, alertStatus } = require('./chartAlerts.js');
 const claudeLock = require('./claudeLock.js');
 const { createMockBroker } = require('./mockBroker.js');
@@ -4878,6 +4879,14 @@ where the duplicate SL sets (five for one position on 01/12/2026) came from.
 */
 const placingFirstByToken = new Set();
 
+/*
+Tokens this app has already rested a stop for. The one purpose is speed: the
+first leg of a trade must not wait for two REST calls before its stop goes
+out, so the book is only re-read when something is already known to be there
+(this set, the guard's cached orders, or a position the guard has seen).
+*/
+const stopRestedByToken = new Set();
+
 async function placeFirstOrder(args) {
     const t = Number(args.instrument_token);
     if (placingFirstByToken.has(t)) {
@@ -4886,10 +4895,53 @@ async function placeFirstOrder(args) {
     }
     placingFirstByToken.add(t);
     try {
+        /*
+        A SECOND LEG JOINS THE STOP THAT IS ALREADY THERE (02/12/2026).
+        Every BUY fill used to come here and place its own SL, so an entry
+        taken in three legs ended with three SL orders. Now, if a stop is
+        already resting for this symbol, the new leg is simply added to it
+        -- the one order is resized to cover the whole position -- and no
+        second SL goes out. A per-entry target choice on a later leg is
+        dropped on purpose: the single stop covers everything held, which
+        is the safe side of that trade-off.
+        */
+        const maybeAlready = stopRestedByToken.has(t)
+            || (guardRestingByToken.get(t) || []).some(o => o.order_type == 'SL')
+            || guardPositionByToken.has(t);
+        const joined = maybeAlready ? await joinRestingStop(args.tradingsymbol, t) : null;
+        if (joined) return joined;
         return await placeFirstOrderInner(args);
     } finally {
         placingFirstByToken.delete(t);
     }
+}
+
+// returns the order id(s) of the stop the new leg joined, or null if there
+// is nothing resting yet and the first order still has to be placed
+async function joinRestingStop(tradingsymbol, token) {
+    let positions, orders;
+    try {
+        [positions, orders] = await Promise.all([
+            kiteRetry(() => kite.getPositions()),
+            kiteRetry(() => kite.getOrders())
+        ]);
+    } catch (e) {
+        console.log(`\u26a0\ufe0f ${tradingsymbol}: could not read the book before the first order (${String(e.message || e).slice(0, 70)}) \u2014 placing as usual`);
+        return null;
+    }
+    const pos = (positions.net || []).find(p => p.tradingsymbol == tradingsymbol && p.quantity > 0);
+    const resting = orders.filter(o => o.tradingsymbol == tradingsymbol &&
+        o.transaction_type == 'SELL' && RESTING_ORDER_STATUSES.includes(o.status));
+    const sls = resting.filter(o => o.order_type == 'SL');
+    if (!pos || !sls.length) return null;
+
+    const want = stopCoverQty(pos, resting);
+    await mergeStops(token, pos, resting, 'new leg');
+    const live = (guardRestingByToken.get(Number(token)) || resting)
+        .filter(o => !o.gone && o.order_type == 'SL');
+    console.log(`\ud83d\udccf ${tradingsymbol}: a stop is already resting \u2014 this leg joined it`
+        + `, one stop for ${want} (${live.length} order${live.length == 1 ? '' : 's'}), no second SL placed`);
+    return live.map(o => o.order_id);
 }
 
 async function placeFirstOrderInner({ instrument_token, tradingsymbol, exchange, quantity, buyPrice }) {
@@ -5040,7 +5092,10 @@ async function placeFirstOrderInner({ instrument_token, tradingsymbol, exchange,
         }, lotSizeByToken.get(Number(instrument_token)));
         console.log(`🎯 ${tradingsymbol} ×${qty}: ${desc}${note}${perEntry ? ' [per-entry choice from the chart]' : ''}. Order ID(s): ${ids.join(', ')}`);
         // one stop, one price: the watched level IS this trigger, not a tick above it
-        if (kind == 'sl' && ids.length) oneStopPrice(instrument_token, tradingsymbol, planned.stop, 'first order');
+        if (kind == 'sl' && ids.length) {
+            oneStopPrice(instrument_token, tradingsymbol, planned.stop, 'first order');
+            stopRestedByToken.add(Number(instrument_token));   // a later leg joins THIS stop
+        }
         return ids;
     };
 
@@ -6266,6 +6321,93 @@ them (the trigger that fires first on a fall, or a hand-tightened level
 that is still under the price). Tightening is the only safe direction to
 resolve a disagreement automatically.
 */
+/*
+ONE STOP, ONE ORDER (02/12/2026, the user's words: "u still are putting
+multiple lines for sl ... even i have executed in multiple legs sl must be
+single line").
+
+collapseStops below only put every SL on the SAME PRICE. That still left
+one SL order per leg: buy twice and two SLs rested, buy three times and
+three did. Three orders on one price are still three rows to read, three
+things to cancel by hand, and three ways to end up half covered.
+
+So now the stop is ONE ORDER as well. The extras are cancelled and the one
+that is kept is modified to cover everything held. The only exception is
+the exchange's own freeze limit: over it a single order is rejected, so
+chunks stay -- they rest on one price and the chart draws them as one line.
+
+Order matters: the extras are cancelled FIRST and the keeper is raised
+after. The other way round the resting SELL quantity would add up to more
+than is held for a moment, and a spike in that moment sells short.
+*/
+function freezeCap(tradingsymbol) {
+    try { return getFreezeLimit(tradingsymbol) || 0; } catch (e) { return 0; }
+}
+
+// what the stop must cover: everything held, less whatever a resting LIMIT
+// target has already reserved (the partial split rests that part on purpose)
+function stopCoverQty(position, resting) {
+    const held = Math.abs(position.quantity);
+    const left = o => Math.max(0, (o.quantity || 0) - (o.filled_quantity || 0));
+    const tgt = (resting || []).filter(o => o.order_type == 'LIMIT').reduce((a, o) => a + left(o), 0);
+    return Math.max(0, held - tgt);
+}
+
+async function mergeStops(token, position, resting, tag) {
+    const t = Number(token);
+    if (exitInProgressByToken.has(t) || trailInProgress.has(t)) return 0;
+    const left = o => Math.max(0, (o.quantity || 0) - (o.filled_quantity || 0));
+    const sls = (resting || []).filter(o => o.order_type == 'SL');
+    if (!sls.length) return 0;
+    const want = stopCoverQty(position, resting);
+    if (!(want > 0)) return 0;
+    const have = sls.reduce((a, o) => a + left(o), 0);
+    if (sls.length == 1 && have == want) return 0;          // already one order, right size
+
+    const cap = freezeCap(position.tradingsymbol);
+    if (cap && want > cap) {
+        if (sls.length > 1)
+            console.log(`\u2139\ufe0f ${position.tradingsymbol}: ${sls.length} SL orders kept \u2014 ${want} is over the ${cap} freeze limit, so the exchange forces chunks (one price, one line)`);
+        return 0;
+    }
+
+    // keep the biggest, drop the rest
+    const keep = sls.slice().sort((a, b) => left(b) - left(a))[0];
+    let dropped = 0;
+    for (const o of sls) {
+        if (o.order_id == keep.order_id) continue;
+        try {
+            await kite.cancelOrder('regular', o.order_id);
+            o.gone = true; dropped++;
+        } catch (err) {
+            console.log(err, `\u274c ${position.tradingsymbol}: could not cancel the extra SL ${o.order_id}`);
+        }
+    }
+    let sized = false;
+    if (left(keep) != want) {
+        const trigger = roundDownToTick(Number(keep.trigger_price));
+        const limit = roundDownToTick(trigger * 0.99);
+        try {
+            await kite.modifyOrder('regular', keep.order_id, {
+                order_type: 'SL', quantity: want, price: limit, trigger_price: trigger
+            });
+            keep.quantity = want; keep.filled_quantity = 0; keep.price = limit;
+            sized = true;
+        } catch (err) {
+            console.log(err, `\u274c ${position.tradingsymbol}: could not resize the one stop ${keep.order_id} to ${want}`);
+        }
+    }
+    if (dropped || sized) {
+        console.log(`\ud83d\udccf ${position.tradingsymbol}: ONE STOP, ONE ORDER \u2014 ${sls.length} SL order${sls.length > 1 ? 's' : ''} \u2192 1 for ${want}`
+            + (dropped ? `, ${dropped} cancelled` : '') + (sized ? `, resized` : '')
+            + (tag ? ` [${tag}]` : ''));
+    }
+    // the cache must match the book for the rest of this pass
+    const liveList = (resting || []).filter(o => !o.gone);
+    guardRestingByToken.set(t, liveList);
+    return dropped;
+}
+
 async function collapseStops(token, position, resting) {
     const t = Number(token);
     if (exitInProgressByToken.has(t) || trailInProgress.has(t)) return;
@@ -6846,6 +6988,24 @@ async function computeBreachLevel(instrument_token) {
 }
 
 async function freezeBreachLevel(token, tradingsymbol) {
+    /*
+    A LEG DOES NOT MOVE THE STOP (02/12/2026).
+
+    Every BUY fill used to re-freeze the level, so the second leg of an
+    entry replaced the stop of the first with its own 3-candle low. On the
+    mock book that low sat ABOVE the price (486.75 against an LTP of 481)
+    and the guard sold all 280 within the same second -- a stop above the
+    price is not a stop, it is an instant exit.
+
+    The level is frozen ONCE per position, at the first entry, and from
+    there only the trail or your own drag moves it. If a level is already
+    frozen for this token, this call does nothing.
+    */
+    const tk = Number(token);
+    if (breachLevelByToken.has(tk)) {
+        console.log(`\ud83d\udccf ${tradingsymbol}: the stop is already frozen at ${breachLevelByToken.get(tk)} \u2014 a new leg does not move it`);
+        return;
+    }
     try {
         const level = await computeBreachLevel(token);
         if (level != null) {
@@ -6993,6 +7153,7 @@ async function guardRefresh() {
             enforceQtyByToken.clear();
             enforceSeeded = true; // flat at this pass: anything later is new by definition
             guardRestingByToken.clear();
+            stopRestedByToken.clear();
             trailByToken.clear();
             for (const t of [...unprotectedByToken.keys()]) markProtected(t);
             if (breachLevelByToken.size > 0) {
@@ -7020,8 +7181,10 @@ async function guardRefresh() {
             guardRestingByToken.set(token, resting);
             if (resting.length) markProtected(token);
 
+            // one stop, one ORDER: several legs must not leave several SLs
+            await mergeStops(token, position, resting, 'guard pass');
             // one stop, one price: every SL chunk and the watched level agree
-            await collapseStops(token, position, resting);
+            await collapseStops(token, position, guardRestingByToken.get(token) || resting);
 
             // The level is FROZEN at entry -- computed once (at the BUY fill,
             // or here once after a restart) and never recomputed while the
@@ -7309,6 +7472,7 @@ async function guardOnOrderUpdate(u) {
             trailByToken.delete(token);       // the next trade reads its own levels
             guardPositionByToken.delete(token);
             guardRestingByToken.delete(token);
+            stopRestedByToken.delete(token);
             guardTokens.delete(token);
             writeGuardState();
             clearBreachOverride(token);
