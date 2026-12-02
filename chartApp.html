@@ -627,7 +627,47 @@
   */
   #blockModal #bmTake { background:transparent; color:var(--amber,#ffc857);
       border:1px solid var(--amber,#ffc857); }
-  #blockModal #bmTake:disabled { opacity:.45; }
+  #blockModal #bmTake, #blockModal #bmTakeHalf { background:transparent; color:var(--amber,#ffc857);
+      border:1px solid var(--amber,#ffc857); }
+  #blockModal #bmTakeFull { background:transparent; color:var(--red); border:1px solid var(--red); }
+  #blockModal #bmTake:disabled, #blockModal #bmTakeHalf:disabled, #blockModal #bmTakeFull:disabled { opacity:.45; }
+
+  /* ---- WARNING OVERLAY (02/12/2026) ----
+  No veto any more: a rule cannot stop a hand click, it can only say what
+  the click costs. So this overlay is not a refusal box. It is graded --
+  SEVERE rows in red, SERIOUS in orange, CAUTION in amber, NOTE in grey --
+  and it always ends in a choice: buy 1/4, buy 1/2, buy full, or exit.
+  The buy buttons sit in gravity order on purpose: with a SEVERE row on
+  screen the small size is the one under the hand, and FULL is the bare
+  outline the hand has to travel to. */
+  #warnOverlay { position:fixed; inset:0; z-index:96; background:rgba(8,6,8,.93);
+            display:none; align-items:center; justify-content:center; padding:20px; }
+  #warnOverlay.open { display:flex; }
+  #warnOverlay .woBox { background:var(--panel); border:1px solid #6b4a22; border-top:4px solid var(--amber,#ffc857);
+            border-radius:10px; max-width:660px; width:100%; max-height:90vh; overflow:auto;
+            padding:18px 20px 16px; box-shadow:0 18px 60px rgba(0,0,0,.7); }
+  #warnOverlay .woHead { font-size:24px; font-weight:800; color:var(--amber,#ffc857); letter-spacing:.5px; }
+  #warnOverlay .woWhat { color:var(--dim); font-size:12.5px; margin:4px 0 12px; }
+  #warnOverlay .woRow { background:rgba(255,255,255,.04); border:1px solid var(--border);
+            border-left:3px solid #8a8f98; border-radius:6px; padding:9px 11px; margin:7px 0; }
+  #warnOverlay .woRow.g4 { border-left-color:var(--red); background:rgba(255,90,110,.08); }
+  #warnOverlay .woRow.g3 { border-left-color:#ff8c42; background:rgba(255,140,66,.07); }
+  #warnOverlay .woRow.g2 { border-left-color:var(--amber,#ffc857); background:rgba(255,200,87,.06); }
+  #warnOverlay .woRow .g { font-size:10.5px; font-weight:800; letter-spacing:.6px; padding:1px 6px;
+            border-radius:3px; background:rgba(255,255,255,.08); color:#cfd4dc; margin-right:7px; }
+  #warnOverlay .woRow.g4 .g { background:rgba(239,83,80,.22); color:#ff8d9b; }
+  #warnOverlay .woRow.g3 .g { background:rgba(255,140,66,.2); color:#ffa96b; }
+  #warnOverlay .woRow.g2 .g { background:rgba(255,200,87,.18); color:var(--amber,#ffc857); }
+  #warnOverlay .woRow .l { font-size:14px; font-weight:700; color:#e8ebf0; }
+  #warnOverlay .woRow .r { font-size:12.5px; color:#dfe3ea; margin-top:4px; line-height:1.5; }
+  #warnOverlay .woRow .d { font-size:11.5px; color:#9aa0ab; margin-top:3px; line-height:1.45; }
+  #warnOverlay .woLock { color:var(--amber,#ffc857); font-size:13px; margin:10px 0 0; font-weight:600; }
+  #warnOverlay .woFoot { display:flex; align-items:center; gap:8px; margin-top:16px; flex-wrap:wrap; }
+  #warnOverlay .woFoot button { font-size:14px; padding:8px 16px; font-weight:800; }
+  #warnOverlay .woHint { color:var(--dim); font-size:11.5px; line-height:1.5; margin-top:8px; }
+  #warnOverlay #woHalf { background:transparent; color:var(--amber,#ffc857); border:1px solid var(--amber,#ffc857); }
+  #warnOverlay #woFull { background:transparent; color:var(--red); border:1px solid var(--red); }
+  #warnOverlay #woExit { background:var(--red); color:#1b0e10; border:1px solid var(--red); }
 
   #review.tagentry .why, #analysis.tagentry .why, #review.tagexit .why, #analysis.tagexit .why, #review.taglevel .why, #analysis.taglevel .why, #review.tagrisk .why, #analysis.tagrisk .why, #review.tagtiming .why, #analysis.tagtiming .why, #review.tagtheta .why, #analysis.tagtheta .why { border-left-color:var(--red); }
   #review table, #analysis table { width:100%; border-collapse:collapse; margin-top:6px; }
@@ -1127,9 +1167,28 @@
     <div class="bmFoot">
       <button id="bmClose" class="sec">OK &mdash; stand down</button>
       <button id="bmTake" style="display:none">TAKE IT ANYWAY</button>
+      <button id="bmTakeHalf" style="display:none">1/2 QUANTITY</button>
+      <button id="bmTakeFull" style="display:none">FULL QUANTITY</button>
       <span class="bmHint" id="bmTakeHint" style="display:none"></span>
       <span class="bmHint" id="bmHint">Esc or click outside also closes. Exits are never blocked.</span>
     </div>
+  </div>
+</div>
+
+<div id="warnOverlay" role="alertdialog" aria-modal="true" aria-labelledby="woHead">
+  <div class="woBox">
+    <div class="woHead" id="woHead">&#9888; WARNING &mdash; nothing is blocked</div>
+    <div class="woWhat" id="woWhat"></div>
+    <div id="woRows"></div>
+    <div class="woLock" id="woLock" style="display:none"></div>
+    <div class="woFoot">
+      <button id="woQuarter">BUY 1/4</button>
+      <button id="woHalf">BUY 1/2</button>
+      <button id="woFull">BUY FULL</button>
+      <button id="woExit">EXIT ALL LONGS</button>
+      <button id="woClose" class="sec">do nothing</button>
+    </div>
+    <div class="woHint" id="woHint"></div>
   </div>
 </div>
 
@@ -4078,7 +4137,7 @@ function greyBuys() {
     b.classList.toggle('locked', stop && !quartered);
     b.classList.toggle('warnq', !!quartered);
     b.title = quartered
-      ? ('WARNING — click to be offered 1/4 quantity: '
+      ? ('WARNING — click and the overlay offers 1/4, 1/2, full or exit: '
          + [why, rc.ok ? '' : rc.detail].filter(Boolean).join(' | '))
       : stop
       ? ('NO TRADE: ' + [why, rc.ok ? '' : rc.detail].filter(Boolean).join(' | '))
@@ -4095,7 +4154,7 @@ function paintGate() {
 
   bar.className = (hard || !dead.ok) ? 'no' : 'ok';
   bar.innerHTML = (hard
-      ? `⛔ NO TRADE — ${gateReasons().join(' · ')}`
+      ? `⚠ ${(gateState.blockers || []).length || 1} WARNING(S), NOT BLOCKED — ${gateReasons().join(' · ')}`
       : (!dead.ok ? `⚠ CAUTION — ${dead.detail}` : `✅ ENTRIES ALLOWED`))
     + ` <span class="n">· ${st.trades || 0}/${gateState.settings.maxTradesPerDay} trades`
     + (st.countFrom ? ` since ${st.countFrom} (${st.tradesAllDay} all day)` : '')
@@ -4453,6 +4512,14 @@ rules that ask their own two-click question (slwide, runup).
 */
 const NEVER_QUARTERED = ['guarded', 'minprice', 'slwide', 'runup'];
 function serverMayOfferQuarter() {
+  /*
+  02/12/2026: with noVeto on, EVERY rule is answerable -- the server warns
+  and offers 1/4, 1/2, full or exit on all of them, the lockout included.
+  So no buy button is ever drawn dead; the worst it gets is the orange
+  warning state. The old list below is kept for noVeto: false.
+  */
+  return true;
+  // eslint-disable-next-line no-unreachable
   const bs = (gateState && gateState.blockers) || [];
   /*
   The exit lockout is on the 1/4 path now, so this page's own lock timer is
@@ -4485,19 +4552,16 @@ function blockedByGate(what, slot, warnOnly) {
     // soft: the second click of the existing arm/confirm flow goes through
   }
   if (!gateBlocked()) return false;
-  if (warnOnly) {
-    msg(`⚠ ${what}: ${gateReasons().join(' | ')} — WARNING only, the level stands`);
-    beep(660, 2);
-    return false;
-  }
-  if (serverMayOfferQuarter()) {
-    msg(`⚠ ${what}: gate says no (${gateReasons().join(' | ')}) — asking the server for the 1/4 option`);
-    return false;
-  }
-  msg(`⛔ ${what} blocked — ${gateReasons().join(' | ')}`);
-  showBlockModal(what, (gateState && gateState.blockers) || null);
-  refreshGate();
-  return true;
+  /*
+  02/12/2026: NO VETO. This page does not stop an entry any more, for any
+  rule, lockout included. It says what is wrong and lets the click reach
+  the server, which answers 428 with the graded warnings and the four
+  buttons (1/4, 1/2, full, exit). The old refusal modal is still in the
+  file for the 423 path -- machines, and noVeto: false.
+  */
+  msg(`⚠ ${what}: ${gateReasons().join(' | ')} — warning only, the click goes through`);
+  try { beep(660, 2); } catch (e) { }
+  return false;
 }
 
 /* ---------------------- NO-TRADE BLOCK MODAL ----------------------
@@ -4533,6 +4597,8 @@ function showBlockModal(what, blockers, ask, retry) {
   const box = document.getElementById('blockModal');
   if (!box) return;
   const take = document.getElementById('bmTake');
+  const takeH = document.getElementById('bmTakeHalf');
+  const takeF = document.getElementById('bmTakeFull');
   const hint = document.getElementById('bmTakeHint');
   if (take) {
     if (ask && typeof retry == 'function') {
@@ -4541,8 +4607,15 @@ function showBlockModal(what, blockers, ask, retry) {
       // with a near-stop offer the yes is for the NEARER stop, so the
       // button must say that, not the far number
       const money = (ask.money || []);
+      /*
+      02/12/2026, asked for in these words: "proceed any way have all
+      options 1/4 1/2 full". Every PROCEED ANYWAY is three buttons now --
+      a quarter, a half and full -- so the answer to a caution is a SIZE,
+      not a yes. The first button keeps the wording that says what is
+      being overruled; the other two only carry the size.
+      */
       take.textContent = ask.kind == 'voloi'
-        ? 'PROCEED ANYWAY — volume/OI say nobody is behind this move'
+        ? 'PROCEED ANYWAY — 1/4 (volume/OI say nobody is behind this move)'
         : ask.kind == 'quarter'
         ? (money.length
             ? 'PROCEED ANYWAY — 1/4 QUANTITY (money rule overruled)'
@@ -4550,12 +4623,25 @@ function showBlockModal(what, blockers, ask, retry) {
         : ask.kind == 'runup'
         ? `STILL PROCEED — 1/4 QUANTITY (ran ${ask.span}% in ${ask.bars} green bars)`
         : (ask.fallback
-            ? `TAKE IT — stop moves to the ${ask.fallback.source} ${ask.fallback.level} (${ask.fallback.away}%)`
-            : `TAKE IT ANYWAY — stop ${ask.away}% away`);
+            ? `TAKE IT — 1/4, stop moves to the ${ask.fallback.source} ${ask.fallback.level} (${ask.fallback.away}%)`
+            : `TAKE IT ANYWAY — 1/4, stop ${ask.away}% away`);
+      for (const [b, frac, word] of [[takeH, 0.5, '1/2'], [takeF, 1, 'FULL']]) {
+        if (!b) continue;
+        b.style.display = '';
+        b.disabled = false;
+        b.textContent = `${word} QUANTITY`;
+        b.onclick = async () => {
+          b.disabled = true;
+          b.textContent = 'sending…';
+          hideBlockModal();
+          try { await retry(ask.kind == 'voloi' ? { voloi: true } : ask.id, frac); }
+          finally { b.disabled = false; b.textContent = `${word} QUANTITY`; }
+        };
+      }
       if (hint) {
         hint.style.display = '';
         hint.textContent = ask.kind == 'voloi'
-          ? 'a caution, not a block: the numbers above are the tape right now — proceeding is your call'
+          ? 'a caution, not a block: the numbers above are the tape right now — proceeding is your call, at 1/4, 1/2 or full'
           : (ask.kind == 'quarter' && money.length)
           ? `THIS IS A MONEY RULE, NOT AN OPINION: ${money.join(' | ')}. `
             + `Nothing stops you — but it goes in at ONE QUARTER of the quantity, and the override is written to the log. `
@@ -4575,12 +4661,15 @@ function showBlockModal(what, blockers, ask, retry) {
         take.disabled = true;                 // one click, not three
         take.textContent = 'sending…';
         hideBlockModal();
-        try { await retry(ask.kind == 'voloi' ? { voloi: true } : ask.id); }
-        finally { take.disabled = false; take.textContent = 'TAKE IT ANYWAY'; }
+        try { await retry(ask.kind == 'voloi' ? { voloi: true } : ask.id, 0.25); }
+        finally { take.disabled = false; take.textContent = 'TAKE IT ANYWAY — 1/4'; }
       };
     } else {
-      take.style.display = 'none';
-      take.onclick = null;
+      for (const b of [take, takeH, takeF]) {
+        if (!b) continue;
+        b.style.display = 'none';
+        b.onclick = null;
+      }
       if (hint) hint.style.display = 'none';
     }
   }
@@ -4631,11 +4720,117 @@ function blockModalOpen() {
   const box = document.getElementById('blockModal');
   return !!(box && box.classList.contains('open'));
 }
+/* ---------------------- THE WARNING OVERLAY ----------------------
+02/12/2026, asked for in these words: "no veto gating, but multiple
+warning only based on the gravity of situation", "lock also show as
+overlay but it should not be nver locked", "all warnings only with real
+risk explanations", "buy 1/4 quantity 1/2 quantity full also shall be
+there", "and also exit button".
+
+The server answers a warned hand click with 428 and a one-shot ticket.
+Nothing was refused: the order is only not sent YET, because the size has
+not been picked. Each button here resends the SAME order with that ticket
+and its fraction -- 1/4, 1/2 or full -- and EXIT ALL LONGS goes the other
+way and squares off. Closing the overlay sends nothing at all.
+
+The rows come graded from the server: SEVERE (the account itself is
+bleeding), SERIOUS (the known expensive click), CAUTION (the tape), NOTE.
+Every row carries the real money, because a warning that cannot say the
+rupees is the kind that gets clicked past.
+
+The lockout is in here as a row and as a countdown. It is shown, never
+enforced: "it should not be nver locked".
+--------------------------------------------------------------- */
+let woTimer = null;
+function showWarnOverlay(what, d, retry) {
+  const box = document.getElementById('warnOverlay');
+  if (!box) return;
+  const ws = (d.warnings || d.blockers || []).slice();
+  const ask = d.confirm || {};
+  const worst = ws.length ? Math.max(...ws.map(w => w.gravity || 2)) : 2;
+  document.getElementById('woHead').innerHTML = worst >= 4
+    ? '&#9888; SEVERE WARNING &mdash; and still not blocked'
+    : '&#9888; WARNING &mdash; nothing is blocked';
+  document.getElementById('woWhat').textContent =
+    `${what} — ${ws.length} warning${ws.length == 1 ? '' : 's'}`
+    + (ask.tradingsymbol ? ` on ${ask.tradingsymbol} @ ₹${ask.premium}` : '')
+    + ' · read the money, then pick the size — or get out';
+  document.getElementById('woRows').innerHTML = ws.map(w =>
+    `<div class="woRow g${w.gravity || 2}">`
+    + `<div class="l"><span class="g">${esc(w.word || 'CAUTION')}</span>${esc(w.label || w.code || 'rule')}</div>`
+    + (w.risk ? `<div class="r">${esc(w.risk)}</div>` : '')
+    + (w.detail ? `<div class="d">${esc(w.detail)}</div>` : '')
+    + (w.theory ? `<details class="bmWhy"><summary>why this rule exists</summary>${paras(w.theory)}</details>` : '')
+    + '</div>').join('');
+
+  // the lock: a countdown on the screen, not a door on the order
+  const lk = document.getElementById('woLock');
+  const paintLock = () => {
+    if (lockedNow()) {
+      lk.style.display = '';
+      lk.textContent = `⏱ stop-out pause: ${mmss(lockLeft())} left — shown only, it does not stop this click`;
+    } else lk.style.display = 'none';
+  };
+  paintLock();
+  clearInterval(woTimer); woTimer = setInterval(paintLock, 1000);
+
+  document.getElementById('woHint').textContent =
+    `${autoRunText()} · one shot: the ticket is good for ${ask.validSec || 90}s and only while the price stays `
+    + `within ${ask.bandPct || 2}% of ₹${ask.premium}. Drift past that and the same warnings come back with the new numbers. `
+    + 'Esc or a click outside closes this and sends nothing.';
+
+  const fire = async (frac, label) => {
+    if (typeof retry != 'function') { msg('⚠ nothing to resend — press the buy button again'); hideWarnOverlay(); return; }
+    hideWarnOverlay();
+    msg(`⚠ ${ws.length} warning(s) read — sending ${label}`);
+    await retry(ask.id, frac);
+  };
+  document.getElementById('woQuarter').onclick = () => fire(0.25, '1/4 quantity');
+  document.getElementById('woHalf').onclick = () => fire(0.5, '1/2 quantity');
+  document.getElementById('woFull').onclick = () => fire(1, 'FULL quantity');
+  // exits are never warned and never blocked, so this one goes straight out
+  document.getElementById('woExit').onclick = () => { hideWarnOverlay(); doExit(); };
+
+  box.classList.add('open');
+  const c = document.getElementById('woClose');
+  if (c) c.focus();
+}
+function hideWarnOverlay() {
+  const box = document.getElementById('warnOverlay');
+  if (box) box.classList.remove('open');
+  clearInterval(woTimer); woTimer = null;
+}
+function warnOverlayOpen() {
+  const box = document.getElementById('warnOverlay');
+  return !!(box && box.classList.contains('open'));
+}
+document.getElementById('woClose').onclick = hideWarnOverlay;
+document.getElementById('warnOverlay').addEventListener('click', e => {
+  if (e.target.id == 'warnOverlay') hideWarnOverlay();   // backdrop only
+});
+document.addEventListener('keydown', e => {
+  if (e.key == 'Escape' && warnOverlayOpen()) { e.stopPropagation(); hideWarnOverlay(); }
+}, true);
+
 /*
-Server-side 423. Returns true when it handled the response, so the caller
-stops and does not also print its own error line.
+Server-side 423 (a refusal) and 428 (a warning). Returns true when it
+handled the response, so the caller stops and does not also print its own
+error line.
+
+The two are deliberately different status codes: 423 is the old veto, kept
+for the machines and for noVeto: false; 428 is "read this and pick a size",
+which is what a hand click gets now.
 */
 function handled423(r, d, what, retry) {
+  if (r.status == 428) {
+    if (d.autoRun) paintAutoRun(d.autoRun);
+    msg('⚠ ' + (d.error || `${what}: warnings`));
+    try { beep(660, 2); } catch (e) { }
+    if (d.lock) applyLock(d.lock);
+    showWarnOverlay(what, d, retry);
+    refreshGate();
+    return true;
+  }
   if (r.status != 423) return false;
   // the server's reading at the instant of the refusal beats the last poll
   if (d.autoRun) paintAutoRun(d.autoRun);
@@ -5498,22 +5693,38 @@ async function quickAction(btn, slot, side, pct, lots) {
   the SAME order -- not a new one assembled from stale screen values --
   and a question already answered can never be asked again.
   */
-  let okWide = null, okVolOi = false;
+  /*
+  okFrac is the size picked on the warning overlay (02/12/2026). It rides
+  in the same resend as the ticket, so the order that goes is the one that
+  was warned about -- not a new one assembled from screen values that have
+  moved since.
+  */
+  let okWide = null, okVolOi = false, okFrac = null;
   const send = async () => {
     msg(`⚡ ${side.toUpperCase()} ${lots ? lots + ' lot' : pct + '%'} ${o.tradingsymbol} …`
-      + (okWide ? ' (wide stop, confirmed)' : '')
+      + (okWide ? ' (warnings read, confirmed)' : '')
+      + (okFrac && okFrac < 1 ? ` (${okFrac == 0.25 ? '1/4' : '1/2'} quantity)` : '')
       + (okVolOi ? ' (vol/OI caution, proceeding)' : ''));
     try {
       const r = await fetch(BASE+'/api/quick', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tradingsymbol: o.tradingsymbol, exchange: o.exchange, token: o.token, side,
           ...(lots ? { lots } : { pct }),
-          confirmSlwide: okWide, confirmVolOi: okVolOi })
+          confirmSlwide: okWide, confirmVolOi: okVolOi, sizeFrac: okFrac })
       });
       const j = await r.json();
-      const retry = (ans) => {
+      const retry = (ans, frac) => {
+        if (frac) okFrac = frac;      // every PROCEED ANYWAY carries a size now
         if (ans && ans.voloi) { if (okVolOi) return; okVolOi = true; }
-        else { if (okWide) return; okWide = ans; }
+        else {
+          /*
+          A warning ticket may be answered more than once in a click: if
+          the premium drifts past the band while the overlay is open, the
+          server warns again with the new numbers and this closure carries
+          the new ticket. Each answer is still one human press.
+          */
+          okWide = ans;
+        }
         return send();
       };
       if (handled423(r, j, tag, retry)) return;

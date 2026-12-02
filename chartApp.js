@@ -2821,6 +2821,13 @@ const NO_TRADE_DEFAULTS = {
     */
     hardEnforce: true,        // square off outside entries made past the walls
     /*
+    NO VETO (02/12/2026). With this on, a hand click is never refused: the
+    rules come back as warnings with a gravity and the money at risk, and
+    the overlay offers 1/4, 1/2, full, or exit. The machines still skip --
+    see the GRAVITY block. Set false to get the old refusals back.
+    */
+    noVeto: true,
+    /*
     THE IMPULSE LOCK. Every exit arms the lockout now, not only the
     stop-style ones: the click straight after closing something by hand is
     the same impulse as the click after a stop-out, and it was not blocked.
@@ -3376,6 +3383,218 @@ const WAIVED_BY_KIND = {
     speedgreen: ['chop', 'wrongway', 'steep', 'redcandle', 'dead', 'thin', 'lunch', 'late', 'open', 'impulse'],
     holdlow:    ['chop', 'wrongway', 'steep', 'redcandle', 'dead', 'thin', 'lunch', 'late', 'open', 'impulse'],
 };
+
+/* ---------------------------------------------------------------------
+NO VETO. WARNINGS BY GRAVITY. (02/12/2026, asked for in these words:
+"no veto gating, but multiple warning only based on the gravity of
+situation", "lock also show as overlay but it should not be nver locked",
+"all warnings only with real risk explanations", "buy 1/4 quantity 1/2
+quantity full also shall be there", "and also exit button".)
+
+A HAND CLICK IS NEVER REFUSED ANY MORE. Every rule that used to veto now
+comes back as a warning that carries a gravity and the real money at risk.
+The page throws them as an overlay with four buttons: buy 1/4, buy 1/2,
+buy full, and exit. So no rule can end the click. It can only say what
+this click costs and let you pick the size, or get you out.
+
+THE MACHINES ARE NOT TOUCHED. An armed trigger, the OI auto-buy and the
+autopilot all call noTradeChecks() on their own and still skip, because an
+overlay on a screen nobody is watching is not a warning at all.
+
+Set noVeto false in noTrade.json to get the old refusals back.
+
+GRAVITY, and why these numbers:
+  4  the account itself is bleeding -- day loss, loss streak, a position
+     with no resting stop, the pause after a stop-out
+  3  this click is the known expensive mistake -- stop too far, trade cap
+     passed, the same strike again, seconds after the last entry
+  2  the tape is against the trade -- chop, wrong way, no volume, steep
+     bar, dead strike
+  1  a note: a clock window or a band, nothing that has cost money on its
+     own
+--------------------------------------------------------------------- */
+const GRAVITY = {
+    dayloss: 4, streak: 4, guarded: 4, lock: 4,
+    slwide: 3, cap: 3, same_symbol: 3, impulse: 3, open_count: 3, runup: 3, minprice: 3,
+    chop: 2, wrongway: 2, redcandle: 2, steep: 2, dead: 2, slow: 2, thin: 2, premium: 2, voloi: 2,
+    open: 1, late: 1, lunch: 1,
+};
+const GRAVITY_WORD = { 4: 'SEVERE', 3: 'SERIOUS', 2: 'CAUTION', 1: 'NOTE' };
+const inr = n => '₹' + Math.round(Math.abs(Number(n) || 0)).toLocaleString('en-IN');
+
+/*
+THE REAL COST OF THE CLICK AFTER A LOSS, read out of tradeLog.json itself
+instead of being asserted. A row's entry time is its close time minus
+heldMin, so it can be compared with the previous row's close. Cached for
+ten minutes -- it reads the whole log, and nothing in the log changes in
+the middle of a trade.
+*/
+let reentryCache = null;
+function reentryCost() {
+    if (reentryCache && Date.now() - reentryCache.at < 10 * 60 * 1000) return reentryCache.v;
+    const v = { n: 0, lost: 0, net: 0, ok: false };
+    const secOf = x => {
+        const m = /^(\d{1,2}):(\d{2}):?(\d{2})?/.exec(String(x || ''));
+        return m ? (+m[1]) * 3600 + (+m[2]) * 60 + (+(m[3] || 0)) : null;
+    };
+    try {
+        const log = JSON.parse(fs.readFileSync(TRADE_LOG_FILE, 'utf8'));
+        const money = t => (t.net != null ? t.net : (t.pnl || 0));
+        /*
+        DEDUPE FIRST, and it is not a detail: the log holds 35 repeated
+        rows (the same date, time, strike, quantity and amount written
+        more than once, from retried writes on the heavy days). Counted
+        raw, one tripled -50,753 row turns a 1.2 lakh story into a 16 lakh
+        one, and a warning carrying a number like that gets ignored --
+        correctly. So identical rows collapse to one before anything here
+        is added up.
+        */
+        const seen = new Set(), rowsAll = [];
+        for (const t of log) {
+            const k = [t.date, t.time, t.tradingsymbol, t.quantity, Math.round(money(t))].join('|');
+            if (seen.has(k)) continue;
+            seen.add(k);
+            rowsAll.push(t);
+        }
+        const byDate = {};
+        for (const t of rowsAll) (byDate[t.date] = byDate[t.date] || []).push(t);
+        for (const d of Object.keys(byDate)) {
+            const rows = byDate[d].slice().sort((a, b) => String(a.time).localeCompare(String(b.time)));
+            for (let i = 1; i < rows.length; i++) {
+                const prev = rows[i - 1], cur = rows[i];
+                if (money(prev) >= 0) continue;              // only after a loss
+                const pc = secOf(prev.time), cc = secOf(cur.time);
+                if (pc == null || cc == null) continue;
+                const entry = cc - (cur.heldMin != null ? cur.heldMin * 60 : 0);
+                const gap = entry - pc;
+                if (gap < 0 || gap > 300) continue;          // inside 5 minutes
+                v.n++; v.net += money(cur);
+                if (money(cur) < 0) v.lost++;
+            }
+        }
+        v.net = Math.round(v.net);
+        v.ok = v.n > 0;
+    } catch (e) { }
+    reentryCache = { at: Date.now(), v };
+    return v;
+}
+
+/*
+WHAT IT COSTS, NOT WHAT IT FORBIDS.
+
+One line per rule, in rupees wherever rupees are known: the day's own
+number, the size on the screen, the stop distance, the log's own record of
+the same click. A warning that cannot say the money is only a mood, and a
+mood is exactly what gets clicked past.
+*/
+function riskWords(b, g, o) {
+    const s = g.settings || {}, st = g.stats || {}, l = g.lock || {};
+    const qty = Number(o.quantity) || 0;
+    const px = Number(o.premium) || 0;
+    const stake = qty && px ? qty * px : 0;
+    const onSize = stake ? `, ${inr(stake)} on this size` : '';
+    const re = reentryCost();
+    const reLine = re.ok
+        ? `your own log: ${re.n} entries made inside 5 minutes of a loss, ${re.lost} of them lost, `
+          + `${inr(re.net)} ${re.net < 0 ? 'gone' : 'made'} in that window`
+        : 'the click straight after a loss is a reaction, not a decision';
+
+    switch (b.code) {
+        case 'dayloss': {
+            const past = Math.abs(st.pnl || 0) - Math.abs(s.maxDayLoss || 0);
+            return `today is ${inr(st.pnl)} down and the day limit is ${inr(s.maxDayLoss)}`
+                + (past > 0 ? ` — already ${inr(past)} past it` : '')
+                + `. This click puts ${stake ? inr(stake) : 'more premium'} back on the table on a day that is already losing.`;
+        }
+        case 'streak':
+            return `${st.lossStreak} losses in a row today, ${inr(st.pnl)} on the day. Nothing in your read is paying right now`
+                + `${onSize}. ${reLine}.`;
+        case 'cap':
+            return `${st.trades} trades closed today, limit ${s.maxTradesPerDay}, ${inr(st.pnl)} on the day. `
+                + `Every extra click pays full charges both ways, and by this count the edge is gone while the costs are not.`;
+        case 'lock':
+            return `the last exit was a stop, ${l.secondsLeft || 0}s of the ${l.minutes || 10}-minute pause left. ${reLine}. `
+                + `Nothing is locked — this only says the last trade is still bleeding into this one.`;
+        case 'guarded':
+            return `an open position has NO resting SELL at the exchange. If this process or the line dies now, that position has no stop at all, `
+                + `and buying more while the guard is still fixing one is how a stop ends up on the wrong quantity.`;
+        case 'slwide': {
+            const away = Number(b.away) || 0;
+            const money = stake && away ? `, so one breach is about ${inr(stake * away / 100)} on this size` : '';
+            return `the stop sits ${away}% under the entry against a ${b.limitPct}% limit${money}. `
+                + `A stop that far means the nearest price that proves you wrong is far below: the entry is in open air, not at the edge of a level.`;
+        }
+        case 'runup':
+            return `price already ran ${b.span}% in ${b.bars || 3} green bars. You are paying the top of that move${onSize}; `
+                + `the retest is the cheap entry, the run is the expensive one.`;
+        case 'same_symbol':
+            return `you are already holding this strike. Adding doubles one opinion and one stop level${onSize} — `
+                + `one breach now takes both halves in the same tick.`;
+        case 'open_count':
+            return `${g.openPositions} position(s) open already, limit ${s.maxOpenPositions}. `
+                + `Two stops firing in the same minute is the shape of your worst days.`;
+        case 'impulse':
+            return `${b.detail}. ${reLine}.`;
+        case 'minprice':
+            return `the option is ₹${px}: one tick of 0.05 is ${px > 0 ? (0.05 / px * 100).toFixed(0) : '?'}% of it, `
+                + `so the spread alone can eat a tenth of the stake before the trade does anything.`;
+        case 'premium':
+            return `premium ₹${px} is outside the ₹${s.minPremium}–₹${s.maxPremium} band. Outside it the book thins out `
+                + `and the exit prints worse than the entry${onSize}.`;
+        case 'chop':
+            return `the index is going nowhere (${b.detail}). In chop the stop is hit by noise, not by being wrong${onSize}.`;
+        case 'wrongway':
+            return `${b.detail} — this leg needs the index the other way. You are paying for a view the index is not showing${onSize}.`;
+        case 'redcandle':
+            return `the live 1-minute candle is not red (${b.detail}): you are buying inside a green bar, which is the most expensive tick of it.`;
+        case 'steep':
+            return `the last bar is ${b.detail}. A bar that size usually gives back half of itself, and the stop under it is far${onSize}.`;
+        case 'dead':
+        case 'slow':
+            return `the strike is not moving (${b.detail}). Theta is paid every minute whether it moves or not${onSize}.`;
+        case 'thin':
+        case 'voloi':
+            return `no flow behind this move (${b.detail}). With no volume the exit fills worse than the entry${onSize}.`;
+        default:
+            return b.detail || b.label;
+    }
+}
+
+/*
+Every blocker, turned into a warning: gravity first, the money next, the
+rule's own detail and theory still attached so the overlay can show the
+number and the reasoning side by side. Heaviest first -- the day-loss line
+must not sit under a note about lunch.
+*/
+function gateWarnings(g, o) {
+    return g.blockers
+        .map(b => {
+            const gr = GRAVITY[b.code] || 2;
+            return { ...b, gravity: gr, word: GRAVITY_WORD[gr], money: MONEY_RULES.includes(b.code), risk: riskWords(b, g, o) };
+        })
+        .sort((a, b) => b.gravity - a.gravity);
+}
+
+/*
+One warning ticket per overlay, and it carries the chosen size back. Same
+one-shot, same price band as the wide-stop ticket: a yes given at ₹57 is
+not a yes at ₹63, so a drift past maxStopAskBand asks again with the new
+numbers instead of letting the old answer through.
+*/
+const warnTickets = new Map();   // id -> { tradingsymbol, premium, at, codes }
+let warnTicketSeq = 1;
+
+function sweepWarnTickets(ttlSec) {
+    const cut = Date.now() - ttlSec * 1000;
+    for (const [id, t] of warnTickets) if (t.at < cut) warnTickets.delete(id);
+}
+
+// 0.25 / 0.5 / 1 only -- the overlay's three buttons, nothing in between
+function sizeFracOf(x) {
+    const f = Number(x);
+    return [0.25, 0.5, 1].includes(f) ? f : 1;
+}
+function fracWord(f) { return f == 0.25 ? '1/4' : (f == 0.5 ? '1/2' : 'full'); }
 
 function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
     const s = readNoTrade();
@@ -4091,6 +4310,86 @@ function entryBlocked(res, opts) {
     if (!g.blocked) return false;
 
     const s = g.settings;
+
+    /*
+    NO VETO FOR A HAND CLICK (02/12/2026). While noVeto is on, nothing
+    below this block is reached by hand. The blockers are graded, the money
+    is spelled out, and the page is handed an overlay with four buttons:
+    buy 1/4, buy 1/2, buy full, exit. The next click carries the ticket and
+    the chosen size, and the order goes -- whatever the rules said.
+
+    The refusal path underneath is left exactly as it was, because the
+    machines still use it: an armed trigger, the OI auto-buy and the
+    autopilot read noTradeChecks() themselves, and noVeto: false brings the
+    old two-click questions back for the hand as well.
+
+    Same one-shot ticket and the same price band as the wide-stop question:
+    a yes given at one premium is not a yes at another.
+    */
+    if (o.confirmable && s.noVeto !== false) {
+        const warnings = gateWarnings(g, o);
+        sweepWarnTickets(s.maxStopAskSec);
+        const t = o.confirm ? warnTickets.get(String(o.confirm)) : null;
+        if (t) warnTickets.delete(String(o.confirm));   // read once, destroy at once
+        const band = s.maxStopAskBand / 100;
+        const fits = t && t.tradingsymbol == o.tradingsymbol
+            && o.premium > 0 && t.premium > 0
+            && Math.abs(o.premium - t.premium) <= t.premium * band;
+        if (fits) {
+            const frac = sizeFracOf(o.sizeFrac);
+            g.sizeFrac = frac;
+            g.sizeWhy = `${t.n} warning(s) read on the overlay, taken by hand at ${fracWord(frac)} — ${t.codes}`;
+            const money = String(t.codes || '').split(', ').filter(c => MONEY_RULES.includes(c));
+            console.log(`⚠️ WARNINGS TAKEN BY HAND AT ${fracWord(frac).toUpperCase()}: `
+                + `${o.tradingsymbol} @ ₹${o.premium} — ${t.codes}`);
+            if (money.length) console.log(`‼️ MONEY BRAKE OVERRULED BY HAND: ${money.join(', ')} — `
+                + `${o.tradingsymbol} @ ₹${o.premium} at ${fracWord(frac)} quantity`);
+            if (t.wide) logSlwide({
+                event: 'taken', ticket: String(o.confirm), tradingsymbol: o.tradingsymbol,
+                premium: o.premium, askedAt: t.premium, stop: t.wide.rawStop,
+                away: t.wide.away, limitPct: t.wide.limitPct, sizeFrac: frac,
+                waitedSec: +((Date.now() - t.at) / 1000).toFixed(1),
+            });
+            return false;
+        }
+        if (t) console.log(`↻ warning ticket ${o.confirm} no longer fits `
+            + `(${t.tradingsymbol} @ ₹${t.premium} → ${o.tradingsymbol} @ ₹${o.premium}) — warning again`);
+        const id = `wn${warnTicketSeq++}`;
+        warnTickets.set(id, {
+            tradingsymbol: o.tradingsymbol, premium: o.premium, at: Date.now(),
+            codes: warnings.map(w => w.code).join(', '), n: warnings.length,
+            wide: warnings.find(w => w.code == 'slwide') || null,
+        });
+        const top = warnings[0];
+        const ar = autoRunState();
+        console.log(`⚠️ ${warnings.length} WARNING(S), NOTHING BLOCKED — ${o.tradingsymbol} @ ₹${o.premium}: `
+            + warnings.map(w => `[${w.word}] ${w.label} — ${w.risk}`).join(' | ')
+            + ` — overlay ${id}, waiting for 1/4, 1/2, full or exit — ${ar.text}`);
+        const wr = warnings.find(w => w.code == 'slwide');
+        if (wr) logSlwide({
+            event: 'warned', ticket: id, byHand: true,
+            tradingsymbol: o.tradingsymbol, premium: o.premium,
+            stop: wr.rawStop, away: wr.away, limitPct: wr.limitPct,
+            alsoBlocked: warnings.filter(w => w.code != 'slwide').map(w => w.code),
+        });
+        /*
+        428, not 423: a refusal and a warning must not look the same to the
+        page. 423 still means "the gate said no" (machines, noVeto off);
+        428 means "read this, then pick 1/4, 1/2, full or exit".
+        */
+        res.status(428).json({
+            warn: true,
+            error: `⚠️ ${warnings.length} WARNING${warnings.length > 1 ? 'S' : ''} (worst: ${top.word}) — `
+                + `${warnings.map(w => w.label).join(' | ')} — nothing is blocked, pick a size`,
+            warnings, blockers: warnings, lock: g.lock, autoRun: ar,
+            confirm: {
+                id, kind: 'warn', tradingsymbol: o.tradingsymbol, premium: o.premium,
+                sizes: [0.25, 0.5, 1], top: top.word, gravity: top.gravity,
+                validSec: s.maxStopAskSec, bandPct: s.maxStopAskBand,
+            },
+        });
+        return true;
+    }
     /*
     Two different questions about the same rule, so two variables:
       wideRow  is slwide among the blockers at all? -> it gets logged
@@ -7729,14 +8028,15 @@ async function main() {
     */
     app.post('/api/buy', async (req, res) => {
         try {
-            const { tradingsymbol, exchange, token, quantity, price, firstOrder, confirmSlwide } = req.body;
+            const { tradingsymbol, exchange, token, quantity, price, firstOrder, confirmSlwide, sizeFrac } = req.body;
             let qty = parseInt(quantity, 10);
             const px = Number(price);
             if (!tradingsymbol || !exchange || !qty || qty <= 0 || !px || px <= 0) {
                 return res.status(400).json({ error: "tradingsymbol, exchange, quantity, price required" });
             }
             // confirmable: a hand click, so a wide stop may be confirmed twice
-            const gateOpts = { premium: px, tradingsymbol, confirmable: true, confirm: confirmSlwide };
+            // quantity goes in too: a warning that cannot say the rupees is only a mood
+            const gateOpts = { premium: px, tradingsymbol, quantity: qty, confirmable: true, confirm: confirmSlwide, sizeFrac };
             if (entryBlocked(res, gateOpts)) return;
             /*
             The clicked quantity is a request, not a licence. Cap it at the
@@ -7768,6 +8068,22 @@ async function main() {
                 const was = qty;
                 qty = Math.max(lot, Math.floor(qty / 4 / lot) * lot);
                 console.log(`⚠️ ${tradingsymbol}: ${gateOpts.gate.quarterWhy} — ${was} → ${qty}`);
+            }
+            /*
+            The size picked on the overlay: 1/4, 1/2 or full. Read off the
+            gate when a warning ticket carried it, and off the request
+            otherwise -- the PROCEED ANYWAY buttons (vol/OI caution, and
+            the old refusal modal) send the same three sizes, and a plain
+            "buy a quarter" with nothing wrong is a fair thing to ask for.
+            */
+            {
+                const frac = (gateOpts.gate && gateOpts.gate.sizeFrac) || sizeFracOf(sizeFrac);
+                if (frac < 1) {
+                    const lot = lotSizeByToken.get(Number(token)) || 1;
+                    const was = qty;
+                    qty = Math.max(lot, Math.floor(qty * frac / lot) * lot);
+                    console.log(`⚠️ ${tradingsymbol}: ${(gateOpts.gate && gateOpts.gate.sizeWhy) || `${fracWord(frac)} size asked for by hand`} — ${was} → ${qty}`);
+                }
             }
             // before the BUY: the guard sees the fill the moment it lands
             if (['target', 'sl'].includes(firstOrder)) setFirstOrderOverride(token, firstOrder);
@@ -7809,7 +8125,7 @@ async function main() {
     */
     app.post('/api/quick', async (req, res) => {
         try {
-            const { tradingsymbol, exchange, token, side, pct, lots, firstOrder, confirmSlwide, confirmVolOi } = req.body;
+            const { tradingsymbol, exchange, token, side, pct, lots, firstOrder, confirmSlwide, confirmVolOi, sizeFrac } = req.body;
             const p = Number(pct);
             // lot-sized buys only: there is no "sell N lots" button to serve
             const nLots = parseInt(lots, 10);
@@ -7831,7 +8147,7 @@ async function main() {
 
             if (side == 'buy') {
                 // confirmable: a hand click, so a wide stop may be confirmed twice
-                const gateOpts = { premium: ltp, tradingsymbol, confirmable: true, confirm: confirmSlwide };
+                const gateOpts = { premium: ltp, tradingsymbol, confirmable: true, confirm: confirmSlwide, sizeFrac };
                 /*
                 B1 is a test of the path, not an opinion about the tape, so
                 it waives every tape-opinion rule. The money rules
@@ -7898,6 +8214,15 @@ async function main() {
                     const was = qty;
                     qty = Math.max(lot, Math.floor(qty / 4 / lot) * lot);
                     console.log(`⚠️ ${tradingsymbol}: ${gateOpts.gate.quarterWhy} — ${was} → ${qty}`);
+                }
+                // the size picked on the overlay or on a PROCEED ANYWAY button
+                {
+                    const frac = (gateOpts.gate && gateOpts.gate.sizeFrac) || sizeFracOf(sizeFrac);
+                    if (frac < 1) {
+                        const was = qty;
+                        qty = Math.max(lot, Math.floor(qty * frac / lot) * lot);
+                        console.log(`⚠️ ${tradingsymbol}: ${(gateOpts.gate && gateOpts.gate.sizeWhy) || `${fracWord(frac)} size asked for by hand`} — ${was} → ${qty}`);
+                    }
                 }
                 /*
                 Use the firstOrder setting from guardSettings (target or SL).
