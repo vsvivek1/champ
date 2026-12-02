@@ -1027,6 +1027,7 @@
     <label title="LTP above the 50-bar moving average"><input type="checkbox" id="cfMa50"> &gt;MA50</label>
     <label title="Average volume of the last 2 bars is at least 1.5× the average of the 10 bars before them — the tape is waking up"><input type="checkbox" id="cfVol"> vol×1.5</label>
     <label title="Hides a thin chart: the LAST COMPLETED bar must have traded at least this many times the average volume of the 10 bars before it. Pick the multiple in the box next to it — 1× is the plain average, 2× asks for twice the average. Under it nobody is behind the move, the spread is wide, and the exit prints worse than the entry. Same curtain as &gt;open — the chart comes back the moment the bar is not thin."><input type="checkbox" id="cfThin"> vol&ge;</label>
+    <label title="A dead chart is hidden: candles 0.35× of this chart's normal size or smaller. Nothing is moving, so the spread and theta are the only things still working — on purpose this beats the all/any picker, a dead tape is not a vote. If SPOT is dead all three charts go behind the curtain, because both legs die with it. A chart you hold a position in is never hidden."><input type="checkbox" id="cfDead" checked> dead</label>
     <select id="cfThinX" title="How many times the average volume the last completed bar must trade. 0.5× lets a half-average bar through, 1× is the average, 3× asks for a real burst.">
       <option value="0.5">0.5×avg</option>
       <option value="0.75">0.75×avg</option>
@@ -1171,7 +1172,7 @@
 </div>
 
 <div class="charts">
-  <div class="chartbox"><h3 id="t0">SPOT</h3><div class="quick" id="qk0"></div><div class="tfbox" id="tfbox0"></div><div class="lp" id="lp0"></div><div class="fx" onclick="toggleFull(0)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c0"></div><div class="cm" id="cm0"></div></div>
+  <div class="chartbox"><h3 id="t0">SPOT</h3><div class="quick" id="qk0"></div><div class="tfbox" id="tfbox0"></div><div class="lp" id="lp0"></div><div class="fx" onclick="toggleFull(0)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c0"></div><div class="cm" id="cm0"></div><div class="cfc" id="cfc0"></div></div>
   <div class="chartbox"><h3 id="t1">CE</h3><div class="quick" id="qk1"></div><div class="tfbox" id="tfbox1"></div><div class="lp" id="lp1"></div><div class="ob" id="ob1"></div><div class="sd" id="sd1"></div><div class="pb" id="pb1"></div><div class="fx" onclick="toggleFull(1)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c1"></div><div class="cm" id="cm1"></div><div class="cfc" id="cfc1"></div></div>
   <div class="chartbox"><h3 id="t2">PE</h3><div class="quick" id="qk2"></div><div class="tfbox" id="tfbox2"></div><div class="lp" id="lp2"></div><div class="ob" id="ob2"></div><div class="sd" id="sd2"></div><div class="pb" id="pb2"></div><div class="fx" onclick="toggleFull(2)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c2"></div><div class="cm" id="cm2"></div><div class="cfc" id="cfc2"></div></div>
 </div>
@@ -2763,6 +2764,7 @@ function cfState() {
     vol: document.getElementById('cfVol').checked,
     thin: document.getElementById('cfThin').checked,
     thinX: Number(document.getElementById('cfThinX').value) || 1,
+    dead: document.getElementById('cfDead').checked,
     mode: document.getElementById('cfMode').value
   };
 }
@@ -2790,10 +2792,34 @@ function cfReads(slot) {
 }
 function applyChartFilter() {
   const f = cfState();
-  for (const slot of [1, 2]) {
+  /*
+  DEAD CHART = CURTAIN (02/12/2026, asked for in these words: "dead chart
+  hide all the three from screen ( guarenteed loss)").
+
+  Dead is candles 0.35x of this chart's normal size or smaller. On such a
+  tape the spread and theta are the only things still working, so there is
+  nothing to win -- it is not one vote among the ticked tests, it hides the
+  chart whatever the all/any picker says. A dead SPOT takes both legs with
+  it, so that one hides all three charts. A chart with an open position is
+  still never hidden: you must be able to watch what you are holding.
+  */
+  const spotDead = f.on && f.dead && deadNow[0];
+  for (const slot of [0, 1, 2]) {
     const box = document.getElementById('c' + slot).parentElement;
     const cur = document.getElementById('cfc' + slot);
     let hide = false, html = '';
+    const name0 = document.getElementById('t' + slot).textContent.split(' ')[0];
+    if (f.on && f.dead && !posBySlot[slot] && (spotDead || deadNow[slot])) {
+      hide = true;
+      html = `<div><b>${name0}</b> — ${spotDead && slot != 0 ? 'SPOT is dead' : 'dead chart'}`
+        + `<br>candles ≤0.35× normal — nothing is moving`
+        + `<br><span style="font-size:11px">a dead tape pays the spread and theta and gives nothing back.`
+        + ` Comes back when the candles do — or untick “dead” up top</span></div>`;
+      box.classList.toggle('cfhide', true);
+      if (cur) cur.innerHTML = html;
+      continue;
+    }
+    if (slot == 0) { box.classList.toggle('cfhide', false); if (cur) cur.innerHTML = ''; continue; }
     const r = f.on && !posBySlot[slot] ? cfReads(slot) : null;
     if (r) {
       const tests = [];
@@ -2822,7 +2848,7 @@ function applyChartFilter() {
     cur.innerHTML = html;
   }
 }
-for (const id of ['cfOn', 'cfOpen', 'cfMa20', 'cfMa50', 'cfVol', 'cfThin', 'cfThinX', 'cfMode']) {
+for (const id of ['cfOn', 'cfOpen', 'cfMa20', 'cfMa50', 'cfVol', 'cfThin', 'cfThinX', 'cfDead', 'cfMode']) {
   document.getElementById(id).onchange = () => { saveCf(); applyChartFilter(); };
 }
 /*
@@ -2849,6 +2875,7 @@ function saveCf() { try { localStorage.setItem(CF_KEY, JSON.stringify(cfState())
     document.getElementById('cfMa50').checked = !!s.ma50;
     document.getElementById('cfVol').checked = !!s.vol;
     document.getElementById('cfThin').checked = !!s.thin;
+    document.getElementById('cfDead').checked = s.dead !== false;   // on unless turned off
     if (s.thinX > 0) {
       const box = document.getElementById('cfThinX');
       if ([...box.options].some(o => o.value == String(s.thinX))) box.value = String(s.thinX);
@@ -3164,6 +3191,8 @@ for (const s of [0, 1, 2]) {
 const scBefore = [false, false, false];
 const fastBefore = [false, false, false];
 const deadBefore = [false, false, false];
+// the live dead verdict per chart, read by applyChartFilter
+let deadNow = [false, false, false];
 function renderCommentary() {
   for (const s of [0, 1, 2]) {
     const el = document.getElementById('cm' + s);
@@ -3194,6 +3223,7 @@ function renderCommentary() {
       phone(`💤 Dead chart: ${slotName(s)}`, `candles ≤0.35× normal size${ltpTxt}`, `dead:${slotName(s)}`);
     }
     scBefore[s] = sc; fastBefore[s] = fast; deadBefore[s] = dead;
+    deadNow[s] = dead;
   }
 }
 setInterval(renderCommentary, 5000);
@@ -3404,13 +3434,20 @@ function connectWs() {
         beep(880, 3);
         refreshPosition();
       } else if (m.action == 'would') {
+        /*
+        02/12/2026, the user's rule: "auto pilt options are done only if
+        auto pilot is on". A switched-off autopilot still thinks out loud,
+        and that is worth reading, but it must not make a noise -- nothing
+        is going to happen, so there is nothing to look up for. The line
+        still goes in the log, silently.
+        */
         msg(`💤 autopilot is OFF — would have bought ${m.qty} ${m.tradingsymbol} @ ${m.price}`
           + ` (${m.setup || ''}, stop ${m.stop}`
           + (m.riskRs != null ? `, risk ₹${m.riskRs}` : '') + ')');
-        beep(620, 2);
+        if (autoPilotOn()) beep(620, 2);
       } else if (m.action == 'blocked') {
         msg(`⛔ autopilot refused ${m.tradingsymbol} (${m.setup || ''} was takeable) — ${m.why}`);
-        beep(420, 1);
+        if (autoPilotOn()) beep(420, 1);
       } else if (m.action == 'error') {
         msg(`❌ autopilot error on ${m.tradingsymbol}: ${m.why}`);
       }
@@ -4499,6 +4536,8 @@ keyboard. The question times out after 5 seconds.
 */
 let chipArmPending = 0;     // ms of the first press, while it asks again
 
+// is the autopilot armed right now? Its own alarms are silent when it is not
+function autoPilotOn() { return !!(autoRunState && autoRunState.on); }
 function paintAutoRun(ar) {
   if (ar) autoRunState = ar;
   const el = document.getElementById('autoRunChip');
