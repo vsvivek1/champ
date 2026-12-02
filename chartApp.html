@@ -58,6 +58,14 @@
                        background:var(--bg); border:1px solid var(--border); color:var(--dim); cursor:pointer; }
   #strikeStrip .chip:hover { color:var(--text); }
   #strikeStrip .chip.otm { color:var(--text); }
+  /*
+  02/12/2026 ("lowest oi and highest oi shall be shown in light green ad
+  light red"). The thinnest open interest on the leg is light green, the
+  heaviest is light red. These sit BEFORE the .atm and .on rules on purpose
+  so the gold ATM chip and the loaded chip still win the paint.
+  */
+  #strikeStrip .chip.oilo { background:rgba(38,166,154,.20); border-color:rgba(38,166,154,.55); }
+  #strikeStrip .chip.oihi { background:rgba(239,83,80,.20); border-color:rgba(239,83,80,.55); }
   /* the ATM chip is GOLD, so the eye finds the money without reading numbers */
   #strikeStrip .chip.atm { border-color:#ffd700; color:#ffd700; background:rgba(255,215,0,.12);
       box-shadow:0 0 0 1px rgba(255,215,0,.35); font-weight:700; }
@@ -2473,19 +2481,30 @@ function renderStrikeChips(center) {
     }
     const rows = chain.strikes.filter(x => x[leg]);
     const maxOi = Math.max(1, ...rows.map(x => Number(x[leg + 'Oi']) || 0));
+    /*
+    The thinnest and the heaviest OI on this leg. Strikes with no OI number
+    at all are left out -- a missing reading is not the lowest OI.
+    */
+    const oiVals = rows.map(x => Number(x[leg + 'Oi']) || 0).filter(v => v > 0);
+    const oiLo = oiVals.length ? Math.min(...oiVals) : null;
+    const oiHi = oiVals.length ? Math.max(...oiVals) : null;
     const step = chain.step > 0 ? chain.step : strikeStep();
     box.innerHTML = rows.map(x => {
       const otm = leg == 'ce' ? x.strike > atm : x.strike < atm;
       const where = x.strike == atm ? 'ATM' : (otm ? 'OTM' : 'ITM');
-      const cls = x.strike == atm ? 'atm' : (otm ? 'otm' : 'itm');
+      let cls = x.strike == atm ? 'atm' : (otm ? 'otm' : 'itm');
       const away = Math.round(Math.abs(x.strike - atm) / step);
       const iv = Number(x[leg + 'Iv']);
       const oi = Number(x[leg + 'Oi']) || 0;
       const ltp = Number(x[leg + 'Ltp']);
+      let oiWord = '';
+      if (oiLo != null && oi == oiLo && oiLo != oiHi) { cls += ' oilo'; oiWord = ' · LOWEST OI on this leg'; }
+      else if (oiHi != null && oi == oiHi && oiLo != oiHi) { cls += ' oihi'; oiWord = ' · HIGHEST OI on this leg'; }
       const title = `${leg.toUpperCase()} ${x.strike} — ${where}, ${away} step${away == 1 ? '' : 's'} off the ATM ${atm}`
         + (iv > 0 ? ` · IV ${(iv * 100).toFixed(1)}%` : ' · IV n/a')
         + (ltp > 0 ? ` · LTP ₹${ltp}` : '')
         + (oi > 0 ? ` · OI ${oi.toLocaleString('en-IN')}` : ' · OI n/a')
+        + oiWord
         + ` · exp ${chain.expiry}`;
       return `<button class="chip ${cls}" data-leg="${leg}" data-strike="${x.strike}" title="${title}">`
         + `<span class="iv">${iv > 0 ? (iv * 100).toFixed(1) : '·'}</span>`
