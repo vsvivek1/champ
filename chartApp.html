@@ -724,6 +724,23 @@
   #gateBar.no { background:rgba(239,83,80,.16); color:var(--red); }
   #gateBar.ok { background:rgba(38,166,154,.12); color:var(--green); }
   #gateBar .n { font-weight:400; color:var(--dim); }
+  /*
+  DEFINITE DANGER (02/12/2026: "if there is any defenite danger for buying
+  show as message with red blinking", "as if buying at that time"). Only
+  the gravity-4 rules reach this bar -- the account bleeding, a position
+  with no stop, the pause after a stop-out. Those have cost real money, so
+  this one blinks and does not stay quiet in the strip above.
+  */
+  #dangerBar { padding:9px 12px; margin-top:6px; border-radius:var(--radius-s);
+      border:2px solid var(--red); background:rgba(246,70,93,.16); color:var(--red);
+      font-weight:800; line-height:1.45; animation:dangerBlink 1s steps(1) infinite; }
+  #dangerBar .d { font-weight:500; }
+  @keyframes dangerBlink {
+    0%   { background:rgba(246,70,93,.30); border-color:var(--red); }
+    50%  { background:rgba(246,70,93,.06); border-color:rgba(246,70,93,.35); }
+    100% { background:rgba(246,70,93,.30); border-color:var(--red); }
+  }
+  @media (prefers-reduced-motion:reduce) { #dangerBar { animation:none; } }
   #gatePanel2 { display:none; padding:8px 12px; background:var(--panel); border-bottom:1px solid var(--border); }
   #gatePanel2.open { display:block; }
   /* 12/11/2026 readability pass: the rows were 11px dim text packed at
@@ -1288,6 +1305,7 @@
   <section class="acard" id="acGate">
   <div class="ahd">THE WALLS &mdash; what can refuse a buy right now</div>
   <div id="gateBar" class="ok">checking the no-trade rules…</div>
+  <div id="dangerBar" style="display:none"></div>
   <div id="gatePanel2"></div>
   <div id="nakedAlert"></div>
   <div id="manualBar"></div>
@@ -4317,6 +4335,32 @@ function greyBuys() {
   }
 }
 
+/*
+THE RED BLINKING DANGER LINE.
+
+Not another copy of the gate strip: only gravity 4 lands here -- day loss
+hit, a loss streak, an open position with no resting SELL, the pause after
+a stop-out. Those are the rules that have already cost money, so the page
+says it as if the buy were being pressed this second, and it blinks until
+the reason is gone. Gravity comes from the server with every row, so this
+never has its own opinion about which rule is serious.
+*/
+function dangerRows() {
+  const na = c => /^n\/a/.test(c.detail || '');
+  return (gateState && gateState.checks || [])
+    .filter(c => (c.gravity || 0) >= 4 && !c.ok && !na(c));
+}
+function paintDanger() {
+  const bar = document.getElementById('dangerBar');
+  if (!bar) return;
+  const rows = dangerRows();
+  if (!rows.length) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
+  bar.style.display = '';
+  bar.innerHTML = `🛑 DANGER — buying right now is the worst click on the screen`
+    + rows.map(c => `<div class="d">· ${esc(PLAIN_SHORT[c.code] || c.label)}`
+                  + (c.detail ? ` — ${esc(c.detail)}` : '') + `</div>`).join('');
+}
+
 function paintGate() {
   const bar = document.getElementById('gateBar'), pan = document.getElementById('gatePanel2');
   if (!gateState) return;
@@ -4333,6 +4377,8 @@ function paintGate() {
     + ` · day `
     + `<span class="${(st.pnl || 0) >= 0 ? 'pos' : 'neg'}">${money(st.pnl)}</span>`
     + ` · streak ${st.lossStreak || 0}L · ${gateState.openPositions} open · click for the rules</span>`;
+
+  paintDanger();
 
   /*
   The server reports `redcandle` as one row and, with no symbol in the

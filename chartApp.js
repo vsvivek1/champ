@@ -4146,7 +4146,18 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
     const vRow = chk.find(c => c.code == 'wrongway' && c.vOverride);
     const halfQty = chopHalf || !!vRow;
     const halfWhy = chopHalf ? 'index is chopping' : (vRow ? 'V-reversal is counter-trend' : null);
-    return { checks: chk, blockers, blocked: blockers.length > 0, halfQty, halfWhy, settings: s, stats: st, lock: l, openPositions: open.length, regime: reg, part };
+    /*
+    GRAVITY RIDES ON EVERY ROW (02/12/2026). It used to be stamped only on
+    the warnings handed back with a 428, so a screen polling this result
+    could not tell a clock note from the account bleeding. The page needs
+    that to blink red on a definite danger -- gravity 4 -- "as if buying at
+    that time", so every row carries its gravity and its word now.
+    */
+    const graded = chk.map(c => {
+        const gr = GRAVITY[c.code] || 2;
+        return { ...c, gravity: gr, word: GRAVITY_WORD[gr] };
+    });
+    return { checks: graded, blockers: graded.filter(c => c.blocked), blocked: blockers.length > 0, halfQty, halfWhy, settings: s, stats: st, lock: l, openPositions: open.length, regime: reg, part };
 }
 
 /* ---------------------------------------------------------------------
