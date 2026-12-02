@@ -86,6 +86,13 @@
   #strikeStrip .chip.on .oib i { background:#fff; }
   #strikeStrip .snote { font-size:11px; color:var(--dim); }
   .chartbox { background:var(--bg); position:relative; flex:1 1 360px; min-width:300px; }
+  /*
+  02/12/2026 ("buy set at a price is not able to be dragged"): these badges
+  sit on top of the chart as sisters of the chart div, so a press on one
+  never reached the chart and the line under it could not be grabbed. They
+  are only readings, so they let the mouse pass straight through now.
+  */
+  .chartbox h3, .chartbox .lp, .chartbox .ob, .chartbox .pb { pointer-events:none; }
   .chartbox h3 { position:absolute; z-index:5; top:6px; left:8px; font-size:12px; font-weight:600; color:var(--dim); }
   .chartbox h3 b { color:var(--text); }
   .chartbox .lp { position:absolute; z-index:5; top:6px; right:8px; font-size:13px; font-weight:700; }
@@ -108,6 +115,8 @@
   .chartbox .quick button.armed { background:#ff6d00; white-space:nowrap; letter-spacing:-.2px; }
   .ob.below { background:rgba(239,83,80,.15); color:var(--red); }
   .ob.above { background:rgba(38,166,154,.15); color:var(--green); }
+  .chartbox .sd { pointer-events:none; }
+  .chartbox .sd select { pointer-events:auto; }
   .chartbox .sd { position:absolute; z-index:5; top:44px; left:8px; font-size:11px; font-weight:600; padding:2px 6px; border-radius:3px; }
   .sd.otm { background:rgba(120,144,156,.2); color:var(--dim); }
   .sd.atm { background:rgba(255,167,38,.18); color:#ffa726; }
@@ -129,6 +138,8 @@
   .chartbox .vb { position:absolute; z-index:5; top:84px; left:8px; font-size:11px; font-weight:700;
       padding:3px 6px; border-radius:4px; white-space:nowrap; background:rgba(16,20,24,.72); color:var(--dim);
       display:flex; flex-direction:column; gap:2px; }
+  .chartbox .vb { pointer-events:none; }   /* the readings let a line drag pass */
+  .chartbox .vb input[type=checkbox], .chartbox .vb select { pointer-events:auto; }
   .chartbox .vb .vbrow { display:flex; align-items:center; gap:4px; }
   .chartbox .vb .vbname { min-width:58px; }
   .chartbox .vb .vbrow.pass { color:var(--green); }
@@ -148,6 +159,10 @@
   .chart { height:clamp(340px, 54vh, 900px); resize:both; overflow:hidden; min-height:180px; min-width:280px; max-width:100%; }
   .fx { position:absolute; z-index:7; top:46px; right:8px; cursor:pointer; opacity:.55; font-size:15px; user-select:none; }
   .fx:hover { opacity:1; }
+  /* 02/12/2026: open this one chart in its own tab, already in full view */
+  .nt { position:absolute; z-index:7; top:46px; right:30px; cursor:pointer; opacity:.55; font-size:15px; user-select:none; }
+  .nt:hover { opacity:1; }
+  .chartbox.full .nt { display:none; }
   .depthOverlay { position:absolute; inset:0; z-index:3; pointer-events:none; }
   .chartbox .tfbox { position:absolute; z-index:6; top:24px; left:8px; font-size:11px; color:var(--dim); }
   .chartbox .tfbox select { background:#1e222d; color:var(--text); border:1px solid #2a2e39; border-radius:3px; font-size:11px; padding:1px 3px; cursor:pointer; }
@@ -1276,9 +1291,9 @@
 </div>
 
 <div class="charts">
-  <div class="chartbox"><h3 id="t0">SPOT</h3><div class="quick" id="qk0"></div><div class="tfbox" id="tfbox0"></div><div class="lp" id="lp0"></div><div class="fx" onclick="toggleFull(0)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c0"></div><div class="cm" id="cm0"></div><div class="cfc" id="cfc0"></div></div>
-  <div class="chartbox"><h3 id="t1">CE</h3><div class="quick" id="qk1"></div><div class="tfbox" id="tfbox1"></div><div class="lp" id="lp1"></div><div class="ob" id="ob1"></div><div class="sd" id="sd1"></div><div class="pb" id="pb1"></div><div class="vb" id="vb1"></div><div class="fx" onclick="toggleFull(1)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c1"></div><div class="cm" id="cm1"></div><div class="cfc" id="cfc1"></div></div>
-  <div class="chartbox"><h3 id="t2">PE</h3><div class="quick" id="qk2"></div><div class="tfbox" id="tfbox2"></div><div class="lp" id="lp2"></div><div class="ob" id="ob2"></div><div class="sd" id="sd2"></div><div class="pb" id="pb2"></div><div class="vb" id="vb2"></div><div class="fx" onclick="toggleFull(2)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c2"></div><div class="cm" id="cm2"></div><div class="cfc" id="cfc2"></div></div>
+  <div class="chartbox"><h3 id="t0">SPOT</h3><div class="quick" id="qk0"></div><div class="tfbox" id="tfbox0"></div><div class="lp" id="lp0"></div><div class="nt" onclick="openInTab(0)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(0)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c0"></div><div class="cm" id="cm0"></div><div class="cfc" id="cfc0"></div></div>
+  <div class="chartbox"><h3 id="t1">CE</h3><div class="quick" id="qk1"></div><div class="tfbox" id="tfbox1"></div><div class="lp" id="lp1"></div><div class="ob" id="ob1"></div><div class="sd" id="sd1"></div><div class="pb" id="pb1"></div><div class="vb" id="vb1"></div><div class="nt" onclick="openInTab(1)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(1)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c1"></div><div class="cm" id="cm1"></div><div class="cfc" id="cfc1"></div></div>
+  <div class="chartbox"><h3 id="t2">PE</h3><div class="quick" id="qk2"></div><div class="tfbox" id="tfbox2"></div><div class="lp" id="lp2"></div><div class="ob" id="ob2"></div><div class="sd" id="sd2"></div><div class="pb" id="pb2"></div><div class="vb" id="vb2"></div><div class="nt" onclick="openInTab(2)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(2)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c2"></div><div class="cm" id="cm2"></div><div class="cfc" id="cfc2"></div></div>
 </div>
 
 <div id="ctxMenu"></div>
@@ -2078,6 +2093,25 @@ function setFull(box) {
     document.body.insertBefore(panel, document.querySelector('.charts'));
     document.body.style.overflow = '';
   }
+}
+/*
+OPEN ONE CHART IN ITS OWN TAB (02/12/2026: "also need the featue to open the
+chart in next tab with full view"). The new tab is this same page with
+?full=<slot>, so it has the whole app -- orders, panel, ticks -- and goes
+straight into full view for that chart on boot.
+*/
+function openInTab(slot) {
+  const u = new URL(location.href);
+  u.searchParams.set('full', slot);
+  window.open(u.toString(), '_blank');
+}
+function fullFromUrl() {
+  const v = new URLSearchParams(location.search).get('full');
+  if (v == null) return;
+  const slot = parseInt(v, 10);
+  if (![0, 1, 2].includes(slot)) return;
+  const box = document.getElementById('c' + slot).closest('.chartbox');
+  if (box && !box.classList.contains('full')) setFull(box);
 }
 function toggleFull(slot) {
   const box = document.getElementById('c' + slot).closest('.chartbox');
@@ -8274,6 +8308,7 @@ async function boot() {
   await fillIndexSel();     // before load(), or load() asks for the wrong index
   fillStrikeSels();         // not awaited: the pickers default to auto anyway
   load();
+  fullFromUrl();            // a tab opened by the ⧉ button starts full
 }
 
 function showLoginGate(st) {
