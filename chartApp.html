@@ -3260,6 +3260,9 @@ function renderCommentary() {
     scBefore[s] = sc; fastBefore[s] = fast; deadBefore[s] = dead;
     deadNow[s] = dead;
   }
+  // the FOMO part of the danger line reads the live speed, so repaint it here
+  // instead of waiting for the next gate poll
+  try { paintDanger(); } catch (e) { }
 }
 setInterval(renderCommentary, 5000);
 
@@ -4350,15 +4353,49 @@ function dangerRows() {
   return (gateState && gateState.checks || [])
     .filter(c => (c.gravity || 0) >= 4 && !c.ok && !na(c));
 }
+/*
+FOMO IS A DANGER TOO (02/12/2026: "i mean fomo in play that aslo").
+
+Gravity 4 is the account bleeding. FOMO is the other way the money goes:
+the move already happened and the click is late. Nothing new is measured
+here -- these are rules the page already has, grouped under one word so
+the feeling has a name on the screen while it is happening:
+  runup    the option already ran several green bars
+  impulse  seconds after the last fill -- the hand, not the setup
+  steep    the last candle is vertical, so you are buying the top of it
+  fast     candles 2x normal: the middle of the move, not its start
+Blinks the same red, because a chased entry pays the same as a bad one.
+*/
+const FOMO_CODES = ['runup', 'impulse', 'steep'];
+function fomoRows() {
+  const na = c => /^n\/a/.test(c.detail || '');
+  const out = (gateState && gateState.checks || [])
+    .filter(c => FOMO_CODES.includes(c.code) && !c.ok && !na(c))
+    .map(c => ({ what: PLAIN_SHORT[c.code] || c.label, detail: c.detail }));
+  for (const slot of [1, 2]) {
+    const x = speedFactor(slot);
+    if (x >= 2) out.push({
+      what: `${slotName(slot)} is moving fast`,
+      detail: `candles ${x.toFixed(1)}× normal — you are buying the middle of the move, not the start`
+    });
+  }
+  return out;
+}
 function paintDanger() {
   const bar = document.getElementById('dangerBar');
   if (!bar) return;
-  const rows = dangerRows();
-  if (!rows.length) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
+  const rows = dangerRows(), fomo = fomoRows();
+  if (!rows.length && !fomo.length) { bar.style.display = 'none'; bar.innerHTML = ''; return; }
   bar.style.display = '';
-  bar.innerHTML = `🛑 DANGER — buying right now is the worst click on the screen`
+  const head = rows.length
+    ? `🛑 DANGER — buying right now is the worst click on the screen`
+    : `🛑 FOMO IS IN PLAY — the move already happened, you are the late buyer`;
+  bar.innerHTML = head
     + rows.map(c => `<div class="d">· ${esc(PLAIN_SHORT[c.code] || c.label)}`
-                  + (c.detail ? ` — ${esc(c.detail)}` : '') + `</div>`).join('');
+                  + (c.detail ? ` — ${esc(c.detail)}` : '') + `</div>`).join('')
+    + (fomo.length && rows.length ? `<div class="d">· FOMO is in play too:</div>` : '')
+    + fomo.map(r => `<div class="d">· ${esc(r.what)}`
+                  + (r.detail ? ` — ${esc(r.detail)}` : '') + `</div>`).join('');
 }
 
 function paintGate() {
