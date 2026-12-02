@@ -6,10 +6,14 @@
   "minVolumePct": 60,
   "minPrice": 1,
   "blockLunch": false,
+  "blockWindow": true,
+  "windowFrom": "10:30",
+  "windowTo": "14:15",
   "maxDayLoss": 3000,
   "maxLossStreak": 3,
   "maxTradesPerDay": 8,
   "hardEnforce": false,
+  "noVeto": true,
   "lockAllExits": true,
   "ultraPosPct": 15,
   "minPremium": 1,
@@ -66,8 +70,5 @@
   "runupPct": 15,
   "speedThreshold": 1.2,
   "countFrom": "11:51:23",
-  "countFromDate": "2026-10-29",
-  "blockWindow": true,
-  "windowFrom": "10:30",
-  "windowTo": "14:15"
+  "countFromDate": "2026-10-29"
 }
