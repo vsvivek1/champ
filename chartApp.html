@@ -674,17 +674,19 @@
   #warnOverlay .woFoot { display:flex; align-items:center; gap:8px; margin-top:16px; flex-wrap:wrap; }
   #warnOverlay .woFoot button { font-size:14px; padding:8px 16px; font-weight:800; }
   #warnOverlay .woHint { color:var(--dim); font-size:11.5px; line-height:1.5; margin-top:8px; }
-  /* the free target line's own little dialog */
-  #tgtAsk { position:fixed; inset:0; z-index:96; background:rgba(8,6,8,.9);
-      display:none; align-items:center; justify-content:center; padding:16px; }
-  #tgtAsk.open { display:flex; }
-  #tgtAsk .taBox { background:var(--panel); border:1px solid #1d5a4e; border-top:4px solid var(--green);
-      border-radius:10px; padding:18px 20px; max-width:560px; width:100%; }
-  #tgtAsk .taHead { font-size:21px; font-weight:800; color:var(--green); letter-spacing:.4px; }
-  #tgtAsk .taWhat { color:#dfe3ea; font-size:13.5px; margin:8px 0 2px; line-height:1.55; }
-  #tgtAsk .taFoot { display:flex; align-items:center; gap:8px; margin-top:16px; flex-wrap:wrap; }
-  #tgtAsk .taFoot button { font-size:14px; padding:8px 16px; font-weight:800; }
-  #tgtAsk .taHint { color:var(--dim); font-size:11.5px; line-height:1.5; margin-top:10px; }
+  /*
+  THE SIZES SIT ON THE LINE ITSELF (02/12/2026: "dont ask give a option on
+  line itself to touch on left or rigth side", "give it in left side"). No
+  dialog: three chips ride at the left end of the free target line, and a
+  touch on one places that much. Big enough for a thumb.
+  */
+  .chart { position:relative; }
+  .tgtChips { position:absolute; left:6px; z-index:6; display:flex; gap:4px;
+      transform:translateY(-50%); pointer-events:auto; }
+  .tgtChips button { font:800 12px/1 system-ui,sans-serif; padding:7px 9px; border:0; border-radius:4px;
+      background:rgba(38,166,154,.94); color:#04110e; cursor:pointer; box-shadow:0 1px 4px rgba(0,0,0,.45); }
+  .tgtChips button.all { background:rgba(255,152,0,.95); color:#2a1700; }
+  .tgtChips button:active { transform:translateY(1px); }
   #warnOverlay #woHalf { background:transparent; color:var(--amber,#ffc857); border:1px solid var(--amber,#ffc857); }
   #warnOverlay #woFull { background:transparent; color:var(--red); border:1px solid var(--red); }
   #warnOverlay #woExit { background:var(--red); color:#1b0e10; border:1px solid var(--red); }
@@ -1241,20 +1243,6 @@
   </div>
 </div>
 
-<div id="tgtAsk" role="alertdialog" aria-modal="true" aria-labelledby="taHead">
-  <div class="taBox">
-    <div class="taHead" id="taHead">place a resting target</div>
-    <div class="taWhat" id="taWhat"></div>
-    <div class="taFoot">
-      <button id="taQuarter">1/4 QUANTITY</button>
-      <button id="taHalf">1/2 QUANTITY</button>
-      <button id="taFull">FULL QUANTITY</button>
-      <button id="taClose" class="sec">leave it unplaced</button>
-    </div>
-    <div class="taHint" id="taHint"></div>
-  </div>
-</div>
-
 <div id="review"></div>
 <div id="analysis"></div>
 <div id="pnlView"></div>
@@ -1639,8 +1627,8 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
   <h4>Lines on the chart</h4>
   <div><span style="color:#26a69a">teal dashed TGT</span> = your resting target — drag to modify.<br>
   <span style="color:#26a69a">faint teal TGT 1.50× ⠿</span> = the free target line, drawn on every open position that has
-  no resting target, at 1.5× the fill price (1 + the panel's target %). It is not an order: drag it anywhere and let go,
-  and it asks for 1/4, 1/2 or the FULL lot. Whatever the target takes, the resting stop shrinks by — FULL cancels the
+  no resting target, at 1.5× the fill price (1 + the panel's target %). It is not an order: drag it anywhere, then touch
+  <b>¼</b>, <b>½</b> or <b>ALL</b> on the left end of the line to rest it there. Whatever the target takes, the resting stop shrinks by — FULL cancels the
   resting stop and leaves the app-side breach level as the only stop. Where you drop it is remembered, so a repaint
   does not snap it back.<br>
   <span style="color:#ef5350">red dashed SL</span> = your resting SL trigger — drag to modify.<br>
@@ -3875,6 +3863,8 @@ function renderOrderLines(positions) {
         price, color: 'rgba(38,166,154,.8)', lineStyle: 2, lineWidth: 1, title: olTitle(l)
       });
       orderLines.push(l);
+    } else {
+      clearTgtChips(slot);
     }
 
     for (const o of tgts) {
@@ -7441,6 +7431,8 @@ for (const slot of [0, 1, 2]) {
   const el = document.getElementById('c' + slot);
   // capture phase so the chart never starts a pan when grabbing a line
   el.addEventListener('mousedown', e => {
+    // a touch on the size chips is a press, not a drag of the line under them
+    if (e.target && e.target.closest && e.target.closest('.tgtChips')) return;
     const y = e.clientY - el.getBoundingClientRect().top;
     // the pending-order (blue) line takes priority
     if (clickCtx && clickCtx.slot == slot && clickLine) {
@@ -7474,6 +7466,7 @@ for (const slot of [0, 1, 2]) {
           freeTgt[ordDrag.token] = ordDrag.price;
         }
         ordDrag.line.applyOptions({ price: ordDrag.price, title: olTitle(ordDrag, true) });
+        if (ordDrag.mode == 'newtarget') paintTgtChips();
         msg(ordDrag.mode == 'newtarget'
           ? `target ${ordDrag.price.toFixed(2)} = ${ordDrag.mult.toFixed(2)}× the fill ${ordDrag.entry.toFixed(2)} (release to place it)`
           : `${ordDrag.mode == 'target' ? 'target' : 'stop'} → ${ordDrag.price.toFixed(2)} (release to ${ordDrag.mode == 'target' ? 'modify' : 'move the whole stop'})`);
@@ -7519,7 +7512,10 @@ window.addEventListener('mouseup', async () => {
           + (dd.failed ? ` ⚠ exchange refused: ${dd.failed}` : ''));
       refreshPosition();
     } else if (od.mode == 'newtarget') {
-      askFreeTarget(od);          // not an order yet: the quantity is asked first
+      // nothing is sent by a drag: the chips on the line do the placing
+      paintTgtChips();
+      msg(`target line at ${od.price.toFixed(2)} (${od.mult.toFixed(2)}× the fill)`
+        + ` — touch ¼, ½ or ALL on the line to place it`);
     } else {
       await chartOrder({ tradingsymbol: od.tradingsymbol, exchange: od.exchange }, od.mode, od.price);
     }
@@ -7803,35 +7799,61 @@ function armBuy() {
 }
 
 /*
-"How much of the lot goes on this target?"
+THE SIZES LIVE ON THE LINE.
 
-A target is not free: the exchange will not hold a stop for the whole lot
-AND a target for the whole lot -- that is a naked short. So the quantity is
-asked every time, and the sentence under the buttons says what happens to
-the stop at each size. FULL means the resting stop is cancelled and the
-app-side breach level becomes the only stop.
+No dialog and no second screen: the free target line carries three chips at
+its left end -- 1/4, 1/2, ALL -- and a touch on one places exactly that much
+at wherever the line is sitting. Drag moves the price, a chip sets it.
+
+ALL is orange on purpose. A stop for the whole lot plus a target for the
+whole lot is a naked short at the exchange, so the two always share the lot:
+whatever the target takes, the resting stop shrinks by, and ALL cancels the
+resting stop outright -- the app-side breach level is then the only stop.
+That is the same way the "on fill -> Target" mode has always run, and both
+the chip's tooltip and the line of text after it say so.
 */
-let taAsk = null;
-function hideTgtAsk() { taAsk = null; document.getElementById('tgtAsk').classList.remove('open'); }
-function askFreeTarget(od) {
-  taAsk = od;
-  const box = document.getElementById('tgtAsk');
-  const up = ((od.price - od.entry) / od.entry * 100);
-  document.getElementById('taWhat').innerHTML =
-    `<b>${esc(od.tradingsymbol)}</b> — resting target at <b>${od.price.toFixed(2)}</b>`
-    + ` = ${od.mult.toFixed(2)}× the fill ${od.entry.toFixed(2)} (+${up.toFixed(1)}%)`
-    + `<br>holding ${od.quantity} — pick how much of it sits on this target.`;
-  document.getElementById('taHint').textContent =
-    'A stop for the whole lot plus a target for the whole lot is a naked short, so the two share the lot: '
-    + 'whatever the target takes, the resting stop shrinks by. FULL cancels the resting stop and leaves the '
-    + 'app-side breach level as the only stop — the same way the "on fill → Target" mode runs. '
-    + 'Esc or a click outside places nothing; the line stays where you dropped it.';
-  box.classList.add('open');
+let tgtChipBoxes = {};
+function clearTgtChips(slot) {
+  const b = tgtChipBoxes[slot];
+  if (b) { b.remove(); delete tgtChipBoxes[slot]; }
 }
-async function placeFreeTarget(frac, label) {
-  const od = taAsk;
+function paintTgtChips() {
+  for (const slot of [1, 2]) {
+    const l = orderLines.find(x => x.slot == slot && x.mode == 'newtarget');
+    if (!l) { clearTgtChips(slot); continue; }
+    const y = series[slot].priceToCoordinate(l.price);
+    if (y == null) { clearTgtChips(slot); continue; }
+    let box = tgtChipBoxes[slot];
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'tgtChips';
+      for (const [frac, label, cls] of [[0.25, '¼', ''], [0.5, '½', ''], [1, 'ALL', 'all']]) {
+        const b = document.createElement('button');
+        b.textContent = label;
+        if (cls) b.className = cls;
+        b.onclick = e => {
+          e.stopPropagation();
+          const cur = orderLines.find(x => x.slot == slot && x.mode == 'newtarget');
+          if (cur) sendFreeTarget(cur, frac, label == 'ALL' ? 'the FULL lot' : `${label} of the lot`);
+        };
+        box.appendChild(b);
+      }
+      document.getElementById('c' + slot).appendChild(box);
+      tgtChipBoxes[slot] = box;
+    }
+    box.style.top = y + 'px';
+    const btns = box.querySelectorAll('button');
+    btns[0].title = `rest a target for 1/4 of ${l.quantity} at ${l.price.toFixed(2)} — the stop keeps the rest`;
+    btns[1].title = `rest a target for 1/2 of ${l.quantity} at ${l.price.toFixed(2)} — the stop keeps the rest`;
+    btns[2].title = `rest a target for ALL ${l.quantity} at ${l.price.toFixed(2)} — ⚠ the resting stop is cancelled,`
+      + ` the app-side breach level becomes the only stop`;
+  }
+}
+// the price scale moves with every new candle, so keep the chips on the line
+setInterval(paintTgtChips, 400);
+
+async function sendFreeTarget(od, frac, label) {
   if (!od) return;
-  hideTgtAsk();
   msg(`placing the target at ${od.price.toFixed(2)} for ${label}…`);
   try {
     const r = await fetch(BASE + '/api/target', {
@@ -7841,6 +7863,7 @@ async function placeFreeTarget(frac, label) {
     const d = await r.json();
     if (d.error) { msg('❌ target: ' + d.error); alert('❌ ' + d.error); return; }
     delete freeTgt[od.token];     // a real order line takes over from here
+    clearTgtChips(od.slot);
     msg(`✅ target ${d.action} at ${d.price} for ${d.qty}/${d.held}`
       + (d.stopCancelled ? ' — ⚠ the resting stop was cancelled, the breach level is the only stop now' : ''));
     if (d.stopCancelled) beep(420, 2);
@@ -7849,17 +7872,6 @@ async function placeFreeTarget(frac, label) {
     msg('❌ target: ' + (e.message || e));
   }
 }
-document.getElementById('taQuarter').onclick = () => placeFreeTarget(0.25, '1/4 of the lot');
-document.getElementById('taHalf').onclick = () => placeFreeTarget(0.5, '1/2 of the lot');
-document.getElementById('taFull').onclick = () => placeFreeTarget(1, 'the FULL lot');
-document.getElementById('taClose').onclick = hideTgtAsk;
-document.getElementById('tgtAsk').addEventListener('click', e => {
-  if (e.target.id == 'tgtAsk') hideTgtAsk();        // backdrop only
-});
-document.addEventListener('keydown', e => {
-  if (e.key == 'Escape' && taAsk) { e.stopPropagation(); hideTgtAsk(); }
-}, true);
-
 async function chartOrder(o, mode, price) {
   msg('sending…');
   const body = { tradingsymbol: o.tradingsymbol, exchange: o.exchange, mode };
