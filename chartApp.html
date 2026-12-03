@@ -174,30 +174,51 @@
   CHART SCREEN (03/12/2026: "need a button to open the chart view in a
   single full screen mode with all features"). One button on the tab bar
   puts all three charts on the whole screen. Nothing is taken off the
-  page: the control row folds into one line and the trading panel into a
-  strip, both one click away, so every feature -- Load, the filter row,
-  quick buy/sell, tf pickers, positions, EXIT ALL, line drags -- works
-  exactly as before, only bigger. Each chart re-measures itself through
-  its own ResizeObserver, so no size is hard-coded here.
+  page: the tab bar, the control row, the trading panel and the strike
+  strip move into the left drawer, one tab each, so every feature --
+  Load, the filter row, quick buy/sell, tf pickers, positions, EXIT ALL,
+  line drags -- works exactly as before, only bigger. Each chart
+  re-measures itself through its own ResizeObserver, so no size is
+  hard-coded here.
   */
-  body.cscreen { height:100vh; overflow:hidden; display:flex; flex-direction:column; }
+  body.cscreen { height:100vh; overflow:hidden; display:flex; flex-direction:row; }
   body.cscreen #topTabs { display:none; }
-  body.cscreen header { flex:0 0 auto; max-height:36px; overflow:hidden; padding-top:4px; padding-bottom:4px; }
-  body.cscreen.csCtl header { max-height:46vh; overflow:auto; }
-  body.cscreen #strikeStrip { flex:0 0 auto; }
-  body.cscreen #panel { flex:0 0 auto; max-height:30vh; overflow:auto; }
-  body.cscreen.csNoPanel #panel { display:none; }
-  body.cscreen .charts { flex:1 1 auto; min-height:0; flex-wrap:nowrap; }
+  /* everything that is not a chart goes to the left: a rail of tabs, and
+     one open drawer beside it holding the real node (03/12/2026: "in the
+     full view mode all the other items other than the chart shall comes
+     as left tab"). The nodes are MOVED, not copied, so every handler,
+     tick and saved setting stays the same object. */
+  #csSide { display:none; }
+  body.cscreen #csSide { display:flex; flex:0 0 auto; height:100vh;
+      background:var(--panel); border-right:1px solid var(--border); }
+  #csRail { flex:0 0 auto; width:104px; display:flex; flex-direction:column; gap:4px;
+      padding:6px; overflow:auto; }
+  #csRail button { width:100%; text-align:left; font-size:11px; font-weight:600; padding:5px 7px; }
+  #csRail button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  #csRail .rsep { flex:1 1 auto; }
+  #csDrawer { flex:0 0 auto; width:340px; min-width:220px; max-width:48vw;
+      overflow:auto; resize:horizontal; border-left:1px solid var(--border); }
+  body.cscreen.csShut #csDrawer { display:none; }
+  .cspane { display:none; }
+  .cspane.on { display:block; }
+  /* the moved nodes stack down the drawer instead of across the screen */
+  #csDrawer header { position:static; z-index:auto; box-shadow:none; border-bottom:0; padding:6px 8px; }
+  #csDrawer header, #csDrawer .cfrow { align-items:flex-start; }
+  #csDrawer #panel { border-bottom:0; padding:8px; }
+  #csDrawer #strikeStrip { border-bottom:0; }
+  #csDrawer #topTabs { display:flex; flex-wrap:wrap; gap:4px; padding:6px; border-bottom:0;
+      position:static; height:auto; align-items:center; }
+  #csDrawer #topTabs .ttab { flex:0 0 auto; }
+  #csDrawer #topTabs .tsep, #csDrawer #topTabs > span[style] { display:none; }
+  #csDrawer #topTabs #brand { width:100%; }
+  body.cscreen .fx, body.cscreen .nt { display:none; }   /* the chart is already full */
+  #csDrawer #strikeStrip .srow { flex-wrap:wrap; }
+  body.cscreen .charts { flex:1 1 auto; min-width:0; min-height:0; flex-wrap:nowrap; }
   body.cscreen .chartbox { flex:1 1 0; min-width:0; display:flex; flex-direction:column; }
   body.cscreen .chart { flex:1 1 auto; height:auto !important; width:100% !important;
       max-width:none; min-height:0; min-width:0; resize:none; }
   body.cscreen .cm { flex:0 0 auto; max-height:26vh; overflow:auto; }
   body.cscreen #qk0 { display:flex; }       /* spot quick buttons too, like full view */
-  #csBar { display:none; }
-  body.cscreen #csBar { display:flex; gap:6px; align-items:center;
-      position:fixed; z-index:50; right:10px; bottom:8px; }
-  body.cscreen #csBar button { font-size:11px; padding:3px 8px; opacity:.85; }
-  body.cscreen #csBar button:hover { opacity:1; }
   #qk0 { display:none; }
   .chartbox.full #qk0 { display:flex; }
   .quick i { color:var(--dim); font-size:10px; font-style:normal; align-self:center; margin:0 1px 0 6px; }
@@ -1355,12 +1376,25 @@
   <div class="chartbox"><h3 id="t2">PE</h3><div class="quick" id="qk2"></div><div class="tfbox" id="tfbox2"></div><div class="lp" id="lp2"></div><div class="ob" id="ob2"></div><div class="sd" id="sd2"></div><div class="pb" id="pb2"></div><div class="vb" id="vb2"></div><div class="nt" onclick="openInTab(2)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(2)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c2"></div><div class="cm" id="cm2"></div><div class="cfc" id="cfc2"></div></div>
 </div>
 
-<!-- the only new chrome in chart screen: fold the control row, hide the
-     trading panel, or come back to the normal page -->
-<div id="csBar">
-  <button id="csCtl" class="sec" title="open or fold the control row (index, Load, filters, exit knobs)">controls</button>
-  <button id="csPanel" class="sec" title="show or hide the trading panel (positions, target, SL, EXIT ALL)">panel</button>
-  <button id="csExit" class="sec" title="back to the normal page (Esc)">✕ exit</button>
+<!-- THE LEFT TABS of chart screen. Empty on a normal page: the header,
+     the trading panel and the strike strip are moved in here only while
+     chart screen is on, and moved back to their own places on exit. -->
+<div id="csSide">
+  <div id="csRail">
+    <button class="cst sec on" data-pane="ctl" title="index, Load, timeframe, the chart filter and the exit knobs">controls</button>
+    <button class="cst sec" data-pane="trade" title="positions, target, SL, EXIT ALL, the message line">trade</button>
+    <button class="cst sec" data-pane="strikes" title="this expiry's chain — tap a strike to load that leg">strikes</button>
+    <button class="cst sec" data-pane="tabs" title="the top bar itself: auto run, signals, scanner, the reading rooms, light/dark">more</button>
+    <span class="rsep"></span>
+    <button id="csShut" class="sec" title="fold the drawer away — only the rail stays">&lsaquo; fold</button>
+    <button id="csExit" class="sec" title="back to the normal page (Esc)">✕ exit</button>
+  </div>
+  <div id="csDrawer">
+    <div class="cspane on" id="csPaneCtl"></div>
+    <div class="cspane" id="csPaneTrade"></div>
+    <div class="cspane" id="csPaneStrikes"></div>
+    <div class="cspane" id="csPaneTabs"></div>
+  </div>
 </div>
 
 <div id="ctxMenu"></div>
@@ -2187,17 +2221,65 @@ function toggleFull(slot) {
 document.addEventListener('keydown', e => { if (e.key == 'Escape') setFull(null); });
 
 /*
-CHART SCREEN -- the whole chart view on one screen.
+CHART SCREEN -- the charts on the whole screen, everything else on the left.
 
 toggleFull() above blows ONE chart up. This is the other ask (03/12/2026):
 all three charts on the full screen together, with every feature still
-live. It only adds a body class, so no node is moved and no chart is
-rebuilt: the header folds to one line, the panel to a strip, and the
-charts take all the height that is left. The real browser full screen is
-asked for as well (needs this click as the gesture), so the browser bars
-go too; if the browser says no, the page-level screen still works.
+live, and then: "all the other items other than the chart shall comes as
+left tab". So the header, the trading panel and the strike strip are MOVED
+into the left drawer -- the same nodes, not copies, so every handler, tick
+and saved setting keeps working -- and moved back to their own places on
+exit. A placeholder marks each node's home, so the page comes back exactly
+as it was however the mode is left (button, Esc, or the browser's own way
+out of full screen).
 */
+const CS_PANES = [
+  { id: 'header',      pane: 'csPaneCtl'     },
+  { id: 'panel',       pane: 'csPaneTrade'   },
+  { id: 'strikeStrip', pane: 'csPaneStrikes' },
+  { id: 'topTabs',     pane: 'csPaneTabs'     },
+];
+const csHome = {};            // id -> placeholder left in the page
+
 function chartScreenOn() { return document.body.classList.contains('cscreen'); }
+
+function csMoveIn() {
+  for (const { id, pane } of CS_PANES) {
+    const node = document.getElementById(id);
+    const box  = document.getElementById(pane);
+    if (!node || !box || csHome[id]) continue;
+    const mark = document.createComment('cs-home:' + id);
+    node.parentNode.insertBefore(mark, node);
+    csHome[id] = mark;
+    box.appendChild(node);
+  }
+}
+function csMoveBack() {
+  for (const { id } of CS_PANES) {
+    const node = document.getElementById(id);
+    const mark = csHome[id];
+    if (!node || !mark) continue;
+    if (mark.parentNode) mark.parentNode.insertBefore(node, mark);
+    if (mark.parentNode) mark.parentNode.removeChild(mark);
+    delete csHome[id];
+  }
+}
+
+function csTab(which) {
+  document.querySelectorAll('#csRail .cst').forEach(b => b.classList.toggle('on', b.dataset.pane == which));
+  document.querySelectorAll('#csDrawer .cspane').forEach(p => p.classList.remove('on'));
+  const pane = document.getElementById('csPane' + which.charAt(0).toUpperCase() + which.slice(1));
+  if (pane) pane.classList.add('on');
+  document.body.classList.remove('csShut');   // picking a tab opens the drawer
+  csFit();
+}
+
+/* the ResizeObserver resizes each chart; this re-fits the bars inside it */
+function csFit() {
+  setTimeout(() => {
+    for (let i = 0; i < 3; i++) if (charts[i]) charts[i].timeScale().fitContent();
+  }, 150);
+}
 
 function setChartScreen(on) {
   const b = document.body;
@@ -2205,25 +2287,33 @@ function setChartScreen(on) {
     setFull(null);                 // a single-chart full view would sit on top
     hideViews(); setTopTab('floor');
     b.classList.add('cscreen');
-    b.classList.remove('csCtl', 'csNoPanel');
+    b.classList.remove('csShut');
+    csMoveIn();
+    csTab('ctl');
     const el = document.documentElement;
     if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen().catch(() => {});
   } else {
-    b.classList.remove('cscreen', 'csCtl', 'csNoPanel');
+    csMoveBack();
+    b.classList.remove('cscreen', 'csShut');
     if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
   }
   const btn = document.getElementById('screenBtn');
   if (btn) btn.classList.toggle('on', on);
-  // the ResizeObserver resizes each chart; this just re-fits the bars in it
-  setTimeout(() => {
-    for (let i = 0; i < 3; i++) if (charts[i]) charts[i].timeScale().fitContent();
-  }, 150);
+  csFit();
 }
 
 document.getElementById('screenBtn').onclick = () => setChartScreen(!chartScreenOn());
 document.getElementById('csExit').onclick = () => setChartScreen(false);
-document.getElementById('csCtl').onclick = () => document.body.classList.toggle('csCtl');
-document.getElementById('csPanel').onclick = () => document.body.classList.toggle('csNoPanel');
+document.getElementById('csShut').onclick = () => { document.body.classList.toggle('csShut'); csFit(); };
+document.querySelectorAll('#csRail .cst').forEach(b => {
+  b.onclick = () => {
+    // the open tab clicked again folds the drawer, so the charts get it all
+    if (b.classList.contains('on') && !document.body.classList.contains('csShut')) {
+      document.body.classList.add('csShut'); csFit(); return;
+    }
+    csTab(b.dataset.pane);
+  };
+});
 
 // Esc, or the browser's own way out of full screen, comes back to the page
 document.addEventListener('keydown', e => { if (e.key == 'Escape' && chartScreenOn()) setChartScreen(false); });
