@@ -9459,6 +9459,33 @@ async function main() {
     });
 
     /*
+    Move an armed trigger's level. Nothing else about it changes.
+
+    03/12/2026 ("buy at a position in chart cant be draged or canclled").
+    The chart drew every armed trigger as a line, but that line was only a
+    picture: the level was fixed when the trigger was armed, and the only
+    way to change it was to cancel and arm again. That loses the id, and it
+    re-runs the entry gates -- so a level the gates once passed could come
+    back refused. Dragging the line now calls this instead.
+
+    The arm-time gates are NOT re-run here on purpose. They passed when the
+    trigger was armed, a level move is not a fresh entry decision, and the
+    real decision is taken again at fire time anyway.
+    */
+    app.patch('/api/trigger/:id', (req, res) => {
+        const id = Number(req.params.id);
+        const t = spotTriggers.find(x => x.id == id);
+        if (!t) return res.status(404).json({ error: `trigger #${id} is gone — it fired or was cancelled` });
+        const lvl = Number(req.body && req.body.level);
+        if (!(lvl > 0)) return res.status(400).json({ error: "level must be a price above 0" });
+        const was = t.level;
+        t.level = lvl;
+        saveTriggers();
+        console.log(`✏️ trigger #${id}: level ${was} → ${lvl} (dragged on the chart)`);
+        res.json({ id, trigger: t, was });
+    });
+
+    /*
     Place or modify THE resting SELL order for a symbol.
     mode 'target' -> SELL LIMIT at price
     mode 'sl'     -> SELL SL with trigger_price (+ limit price, default 1% under trigger)

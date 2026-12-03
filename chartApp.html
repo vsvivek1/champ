@@ -766,6 +766,14 @@
       background:rgba(38,166,154,.94); color:#04110e; cursor:pointer; box-shadow:0 1px 4px rgba(0,0,0,.45); }
   .tgtChips button.all { background:rgba(255,152,0,.95); color:#2a1700; }
   .tgtChips button:active { transform:translateY(1px); }
+  /* the ✕ that cancels an armed trigger, sitting on the trigger's own line.
+     On the right, clear of the price scale, so it never covers the ¼/½/ALL
+     target chips on the left. */
+  .trigChips { position:absolute; right:68px; z-index:6; transform:translateY(-50%); pointer-events:auto; }
+  .trigChips button { font:800 12px/1 system-ui,sans-serif; padding:6px 9px; border:0; border-radius:4px;
+      background:rgba(240,185,11,.95); color:#2a2100; cursor:pointer; box-shadow:0 1px 4px rgba(0,0,0,.45); }
+  .trigChips button.sell { background:rgba(239,83,80,.95); color:#2a0e0e; }
+  .trigChips button:active { transform:translateY(1px); }
   #warnOverlay #woHalf { background:transparent; color:var(--amber,#ffc857); border:1px solid var(--amber,#ffc857); }
   #warnOverlay #woFull { background:transparent; color:var(--red); border:1px solid var(--red); }
   #warnOverlay #woExit { background:var(--red); color:#1b0e10; border:1px solid var(--red); }
@@ -3492,6 +3500,7 @@ function commentary(slot, upto) {
 // ---- pending spot triggers: amber lines on the spot chart + chips in the panel ----
 let trigLines = [];
 async function refreshTriggers() {
+  if (ordDrag) return;   // never yank the line out from under an active drag
   try {
     const d = await (await fetch(BASE+'/api/triggers')).json();
     for (const l of trigLines) { try { series[l.slot].removePriceLine(l.line); } catch (e) {} }
@@ -3515,8 +3524,16 @@ async function refreshTriggers() {
       if (slot != null) {
         const lineLabel = act == 'EXITALL' ? `#${t.id} EXIT ALL`
           : `#${t.id} ${act}` + (onOpt ? '' : ' ' + (t.tradingsymbol.endsWith('PE') ? 'PE' : 'CE'));
-        trigLines.push({ slot, line: series[slot].createPriceLine({
-          price: t.level, color: act == 'BUY' ? '#f0b90b' : '#ef5350', lineStyle: 2, title: lineLabel }) });
+        /*
+        A trigger line is a LIVE line, not a picture: `price` and `mode`
+        put it in reach of nearestOrderLine, so it can be grabbed and
+        dragged like a stop or a target, and ✕ on it cancels the trigger.
+        */
+        const tl = { slot, mode: 'trigger', trigId: t.id, price: t.level, label: lineLabel,
+          action: act, direction: t.direction, tradingsymbol: t.tradingsymbol, quantity: t.quantity };
+        tl.line = series[slot].createPriceLine({
+          price: t.level, color: act == 'BUY' ? '#f0b90b' : '#ef5350', lineStyle: 2, title: lineLabel });
+        trigLines.push(tl);
       }
       const chipWhat = act == 'EXITALL' ? 'EXIT ALL LONGS' : `${act} ${act == 'BUY' ? t.quantity + ' ' : ''}${t.tradingsymbol}`;
       const cond = onOpt ? 'its own price' : t.index;
@@ -3533,6 +3550,49 @@ async function cancelTrigger(id) {
   refreshTriggers();
 }
 setInterval(refreshTriggers, 10000);
+
+/*
+A ✕ on every armed trigger's own line.
+
+03/12/2026 ("buy at a position in chart cant be draged or canclled"). The
+amber BUY line was drawn on the chart but nothing could be done to it
+there: the only cancel was the small ✕ on the chip in the side panel, and
+the level could not be moved at all. The level is read off the chart, so
+the cancel belongs on the chart too. Drag the same line to move the level.
+
+One chip element per trigger line, reused across repaints, and the price
+scale shifts with every new candle -- so they are re-positioned on a timer,
+exactly like the target chips.
+*/
+let trigChipEls = [];
+function paintTrigChips() {
+  while (trigChipEls.length > trigLines.length) {
+    const box = trigChipEls.pop();
+    try { box.remove(); } catch (e) {}
+  }
+  trigLines.forEach((l, i) => {
+    let box = trigChipEls[i];
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'trigChips';
+      box.appendChild(document.createElement('button'));
+      trigChipEls[i] = box;
+    }
+    const host = document.getElementById('c' + l.slot);
+    if (!host) { box.style.display = 'none'; return; }
+    if (box.parentNode !== host) host.appendChild(box);
+    const y = series[l.slot].priceToCoordinate(l.price);
+    if (y == null) { box.style.display = 'none'; return; }
+    box.style.display = '';
+    box.style.top = y + 'px';
+    const btn = box.firstChild;
+    btn.textContent = '✕';
+    btn.className = l.action == 'BUY' ? '' : 'sell';
+    btn.title = `cancel trigger ${l.label} at ${l.price} — or drag the line to move the level`;
+    btn.onclick = e => { e.stopPropagation(); cancelTrigger(l.trigId); };
+  });
+}
+setInterval(paintTrigChips, 400);
 
 /* Click any candle → the strip under that chart replays what the commentary
    said at that moment (speed, trend, OI, pattern…), marked "⏱ at HH:MM".
@@ -4132,6 +4192,8 @@ executed the stop at all.
 */
 function olTitle(l, pending) {
   let n;
+  // an armed trigger keeps its own label; a drag shows where it is heading
+  if (l.mode == 'trigger') return l.label + (pending ? ` → ${l.price.toFixed(2)} …` : '');
   if (l.mode == 'guard') {
     // this line is only ever drawn when NO stop is resting at the exchange,
     // so it is not a label detail -- it is the whole warning
@@ -4337,9 +4399,15 @@ function renderDayLines(slot) {
     price: d.open, color: '#b0bec5', lineWidth: 3, lineStyle: 0, title: 'OPEN' }));
 }
 
+/*
+Which grabbable line is under the cursor. Armed triggers are searched
+alongside the resting orders, so a trigger line can be dragged to move its
+level -- before 03/12/2026 only orderLines was searched and the amber BUY
+line could not be grabbed at all.
+*/
 function nearestOrderLine(slot, y) {
   let best = null, bestD = GRAB_PX + 1;
-  for (const l of orderLines) {
+  for (const l of orderLines.concat(trigLines)) {
     if (l.slot != slot) continue;
     const ly = series[slot].priceToCoordinate(l.price);
     if (ly == null) continue;
@@ -7911,7 +7979,7 @@ for (const slot of [0, 1, 2]) {
   // capture phase so the chart never starts a pan when grabbing a line
   el.addEventListener('mousedown', e => {
     // a touch on the size chips is a press, not a drag of the line under them
-    if (e.target && e.target.closest && e.target.closest('.tgtChips')) return;
+    if (e.target && e.target.closest && e.target.closest('.tgtChips, .trigChips')) return;
     const y = e.clientY - el.getBoundingClientRect().top;
     // the pending-order (blue) line takes priority
     if (clickCtx && clickCtx.slot == slot && clickLine) {
@@ -7946,7 +8014,10 @@ for (const slot of [0, 1, 2]) {
         }
         ordDrag.line.applyOptions({ price: ordDrag.price, title: olTitle(ordDrag, true) });
         if (ordDrag.mode == 'newtarget') paintTgtChips();
-        msg(ordDrag.mode == 'newtarget'
+        if (ordDrag.mode == 'trigger') paintTrigChips();
+        msg(ordDrag.mode == 'trigger'
+          ? `trigger ${ordDrag.label} fires ${ordDrag.direction} ${ordDrag.price.toFixed(2)} (release to move it)`
+          : ordDrag.mode == 'newtarget'
           ? `target ${ordDrag.price.toFixed(2)} = ${ordDrag.mult.toFixed(2)}× the fill ${ordDrag.entry.toFixed(2)} (release to place it)`
           : `${ordDrag.mode == 'target' ? 'target' : 'stop'} → ${ordDrag.price.toFixed(2)} (release to ${ordDrag.mode == 'target' ? 'modify' : 'move the whole stop'})`);
       }
@@ -7990,6 +8061,18 @@ window.addEventListener('mouseup', async () => {
         : `✅ stop → ${dd.stop} (watched level + ${dd.moved}/${dd.orders} SL order${dd.orders == 1 ? '' : 's'})`
           + (dd.failed ? ` ⚠ exchange refused: ${dd.failed}` : ''));
       refreshPosition();
+    } else if (od.mode == 'trigger') {
+      /*
+      Only the level moves. PATCH, not a cancel-and-arm: that would lose the
+      id and re-run the entry gates on a level they had already passed.
+      */
+      const r = await fetch(BASE+'/api/trigger/' + od.trigId, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ level: od.price }) });
+      const dd = await r.json();
+      msg(dd.error ? ('❌ trigger: ' + dd.error)
+        : `✅ ${od.label} now fires ${dd.trigger.direction} ${dd.trigger.level} (was ${dd.was})`);
+      refreshTriggers();
     } else if (od.mode == 'newtarget') {
       // nothing is sent by a drag: the chips on the line do the placing
       paintTgtChips();
