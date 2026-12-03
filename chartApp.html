@@ -237,6 +237,15 @@
   body.cscreen .chart { flex:1 1 auto; height:auto !important; width:100% !important;
       max-width:none; min-height:0; min-width:0; resize:none; }
   body.cscreen .cm { flex:0 0 auto; max-height:26vh; overflow:auto; }
+  /* ONE CHART ONLY (03/12/2026: "when we open a chart in new tab, one chart
+     only view"). The ⧉ button on a chart opens this page with ?screen=1&only=N:
+     chart screen, with the other two charts off, so that one chart has the
+     whole screen and everything else is still there in the left tabs. */
+  body.cscreen.csOne .chartbox { display:none; }
+  body.cscreen.csOne .chartbox.csOnly { display:flex; }
+  #csPick { display:flex; flex-wrap:wrap; gap:3px; margin-bottom:6px; }
+  #csPick button { flex:1 1 44%; text-align:center; font-size:10.5px; padding:3px 2px; }
+  #csPick button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
   body.cscreen #qk0 { display:flex; }       /* spot quick buttons too, like full view */
   #qk0 { display:none; }
   .chartbox.full #qk0 { display:flex; }
@@ -1400,6 +1409,13 @@
      chart screen is on, and moved back to their own places on exit. -->
 <div id="csSide">
   <div id="csRail">
+    <!-- which chart gets the screen: all three, or one on its own -->
+    <div id="csPick">
+      <button class="on" data-only="all" title="all three charts">all</button>
+      <button data-only="0" title="only the spot chart">SPOT</button>
+      <button data-only="1" title="only the CE chart">CE</button>
+      <button data-only="2" title="only the PE chart">PE</button>
+    </div>
     <button class="cst sec on" data-pane="ctl" title="index, Load, timeframe, the chart filter and the exit knobs">controls</button>
     <button class="cst sec" data-pane="trade" title="positions, target, SL, EXIT ALL, the message line">trade</button>
     <button class="cst sec" data-pane="strikes" title="this expiry's chain — tap a strike to load that leg">strikes</button>
@@ -2228,7 +2244,9 @@ straight into full view for that chart on boot.
 */
 function openInTab(slot) {
   const u = new URL(location.href);
-  u.searchParams.set('full', slot);
+  u.searchParams.delete('full');
+  u.searchParams.set('screen', '1');     // chart screen: the left tabs carry the rest
+  u.searchParams.set('only', slot);      // and only this one chart is on
   window.open(u.toString(), '_blank');
 }
 function fullFromUrl() {
@@ -2295,6 +2313,23 @@ function csMoveBack() {
   csHome.length = 0;
 }
 
+/* one chart on the screen, or all three. slot = 0/1/2, or null for all */
+function csOnly(slot) {
+  const b = document.body;
+  const boxes = [...document.querySelectorAll('.charts .chartbox')];
+  boxes.forEach(x => x.classList.remove('csOnly'));
+  if (slot == null) b.classList.remove('csOne');
+  else {
+    const box = document.getElementById('c' + slot) && document.getElementById('c' + slot).closest('.chartbox');
+    if (!box) return;
+    box.classList.add('csOnly');
+    b.classList.add('csOne');
+  }
+  document.querySelectorAll('#csPick button').forEach(x =>
+    x.classList.toggle('on', x.dataset.only == (slot == null ? 'all' : String(slot))));
+  csFit();
+}
+
 function csTab(which) {
   document.querySelectorAll('#csRail .cst').forEach(b => b.classList.toggle('on', b.dataset.pane == which));
   document.querySelectorAll('#csDrawer .cspane').forEach(p => p.classList.remove('on'));
@@ -2337,6 +2372,9 @@ function setChartScreen(on) {
 document.getElementById('screenBtn').onclick = () => setChartScreen(!chartScreenOn());
 document.getElementById('csExit').onclick = () => setChartScreen(false);
 document.getElementById('csShut').onclick = () => { document.body.classList.toggle('csShut'); csFit(); };
+document.querySelectorAll('#csPick button').forEach(b => {
+  b.onclick = () => csOnly(b.dataset.only == 'all' ? null : parseInt(b.dataset.only, 10));
+});
 document.querySelectorAll('#csRail .cst').forEach(b => {
   b.onclick = () => {
     // the open tab clicked again folds the drawer, so the charts get it all
@@ -2357,8 +2395,16 @@ document.addEventListener('fullscreenchange', () => {
    The browser only grants real full screen on a click, so on boot this is
    the page-level screen; the button then takes it the last step. */
 function screenFromUrl() {
-  const v = new URLSearchParams(location.search).get('screen');
-  if (v == '1' || v == 'true') setChartScreen(true);
+  const q = new URLSearchParams(location.search);
+  const v = q.get('screen');
+  // an old ?full=N link opens the same one-chart screen now
+  let only = q.get('only');
+  if (only == null && q.get('full') != null) only = q.get('full');
+  const slot = only == null ? null : parseInt(only, 10);
+  if (v == '1' || v == 'true' || [0, 1, 2].includes(slot)) {
+    setChartScreen(true);
+    if ([0, 1, 2].includes(slot)) csOnly(slot);
+  }
 }
 /* NOT called here. setChartScreen() uses setTopTab(), and TOP_TABS is a const
    declared much further down this script, so a call from this line throws
@@ -8690,8 +8736,9 @@ async function boot() {
   await fillIndexSel();     // before load(), or load() asks for the wrong index
   fillStrikeSels();         // not awaited: the pickers default to auto anyway
   load();
-  fullFromUrl();            // a tab opened by the ⧉ button starts full
-  screenFromUrl();          // ?screen=1 starts in chart screen
+  // ?screen=1 / ?only=N / an old ?full=N: the one-chart screen with left tabs
+  screenFromUrl();
+  if (!chartScreenOn()) fullFromUrl();
 }
 
 function showLoginGate(st) {
