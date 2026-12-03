@@ -218,6 +218,19 @@
   #csDrawer #topTabs .tsep, #csDrawer #topTabs > span[style] { display:none; }
   #csDrawer #topTabs #brand { width:100%; }
   body.cscreen .fx, body.cscreen .nt { display:none; }   /* the chart is already full */
+  /* alerts (auto run), signals and the scanner are full-page overlays on the
+     normal page. In chart screen they are left tabs instead, so the charts
+     stay in full view behind them (03/12/2026). */
+  #csDrawer #autoView, #csDrawer #signalsView, #csDrawer #scanView {
+      position:static; inset:auto; top:auto; z-index:auto; background:transparent;
+      padding:8px 2px 16px; overflow:visible; }
+  #csDrawer .cspane.on > #autoView, #csDrawer .cspane.on > #signalsView,
+  #csDrawer .cspane.on > #scanView { display:block; }
+  #csDrawer .rvClose { display:none; }          /* the rail is the way out */
+  #csDrawer #autoLayout { display:block; margin:0; }
+  #csDrawer #autoLayout #apFeed { max-height:40vh; }
+  #csDrawer table { width:100%; font-size:11px; }
+  #csDrawer th, #csDrawer td { padding:3px 4px; }
   #csDrawer #strikeStrip .srow { flex-wrap:wrap; }
   body.cscreen .charts { flex:1 1 auto; min-width:0; min-height:0; flex-wrap:nowrap; }
   body.cscreen .chartbox { flex:1 1 0; min-width:0; display:flex; flex-direction:column; }
@@ -1390,7 +1403,10 @@
     <button class="cst sec on" data-pane="ctl" title="index, Load, timeframe, the chart filter and the exit knobs">controls</button>
     <button class="cst sec" data-pane="trade" title="positions, target, SL, EXIT ALL, the message line">trade</button>
     <button class="cst sec" data-pane="strikes" title="this expiry's chain — tap a strike to load that leg">strikes</button>
-    <button class="cst sec" data-pane="tabs" title="the top bar itself: auto run, signals, scanner, the reading rooms, light/dark">more</button>
+    <button class="cst sec" data-pane="alerts" title="auto run: the autopilot, its settings, the gates and every alert">alerts</button>
+    <button class="cst sec" data-pane="signals" title="the signal list">signals</button>
+    <button class="cst sec" data-pane="scan" title="the scanner">scanner</button>
+    <button class="cst sec" data-pane="tabs" title="the rest of the top bar: the reading rooms, light/dark">more</button>
     <span class="rsep"></span>
     <button id="csShut" class="sec" title="fold the drawer away — only the rail stays">&lsaquo; fold</button>
     <button id="csExit" class="sec" title="back to the normal page (Esc)">✕ exit</button>
@@ -1399,6 +1415,9 @@
     <div class="cspane on" id="csPaneCtl"></div>
     <div class="cspane" id="csPaneTrade"></div>
     <div class="cspane" id="csPaneStrikes"></div>
+    <div class="cspane" id="csPaneAlerts"></div>
+    <div class="cspane" id="csPaneSignals"></div>
+    <div class="cspane" id="csPaneScan"></div>
     <div class="cspane" id="csPaneTabs"></div>
   </div>
 </div>
@@ -2243,8 +2262,14 @@ const CS_PANES = [
   { sel: 'body > header', pane: 'csPaneCtl'     },   // <header> carries no id
   { sel: '#panel',        pane: 'csPaneTrade'   },
   { sel: '#strikeStrip',  pane: 'csPaneStrikes' },
+  { sel: '#autoView',     pane: 'csPaneAlerts'  },   // the alerts and the autopilot
+  { sel: '#signalsView',  pane: 'csPaneSignals' },
+  { sel: '#scanView',     pane: 'csPaneScan'    },
   { sel: '#topTabs',      pane: 'csPaneTabs'    },
 ];
+/* a pane that has to be filled before it is any use: picking the tab runs
+   the same loader the top bar would have run */
+const CS_LOAD = { alerts: 'openAuto', signals: 'openSignals', scan: 'openScan' };
 const csHome = [];            // one placeholder per moved node, same order
 
 function chartScreenOn() { return document.body.classList.contains('cscreen'); }
@@ -2276,6 +2301,8 @@ function csTab(which) {
   const pane = document.getElementById('csPane' + which.charAt(0).toUpperCase() + which.slice(1));
   if (pane) pane.classList.add('on');
   document.body.classList.remove('csShut');   // picking a tab opens the drawer
+  const fn = CS_LOAD[which];
+  if (fn && typeof window[fn] == 'function') { try { window[fn](); } catch (e) {} }
   csFit();
 }
 
