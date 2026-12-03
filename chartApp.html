@@ -170,6 +170,34 @@
   .chartbox.full .chart { flex:1 1 auto; height:auto !important; width:100% !important; max-width:none; min-height:220px; resize:none; }
   .chartbox.full .cm { flex:0 0 auto; }
   .chartbox.full #panel { flex:0 0 auto; max-height:36vh; overflow:auto; }
+  /*
+  CHART SCREEN (03/12/2026: "need a button to open the chart view in a
+  single full screen mode with all features"). One button on the tab bar
+  puts all three charts on the whole screen. Nothing is taken off the
+  page: the control row folds into one line and the trading panel into a
+  strip, both one click away, so every feature -- Load, the filter row,
+  quick buy/sell, tf pickers, positions, EXIT ALL, line drags -- works
+  exactly as before, only bigger. Each chart re-measures itself through
+  its own ResizeObserver, so no size is hard-coded here.
+  */
+  body.cscreen { height:100vh; overflow:hidden; display:flex; flex-direction:column; }
+  body.cscreen #topTabs { display:none; }
+  body.cscreen header { flex:0 0 auto; max-height:36px; overflow:hidden; padding-top:4px; padding-bottom:4px; }
+  body.cscreen.csCtl header { max-height:46vh; overflow:auto; }
+  body.cscreen #strikeStrip { flex:0 0 auto; }
+  body.cscreen #panel { flex:0 0 auto; max-height:30vh; overflow:auto; }
+  body.cscreen.csNoPanel #panel { display:none; }
+  body.cscreen .charts { flex:1 1 auto; min-height:0; flex-wrap:nowrap; }
+  body.cscreen .chartbox { flex:1 1 0; min-width:0; display:flex; flex-direction:column; }
+  body.cscreen .chart { flex:1 1 auto; height:auto !important; width:100% !important;
+      max-width:none; min-height:0; min-width:0; resize:none; }
+  body.cscreen .cm { flex:0 0 auto; max-height:26vh; overflow:auto; }
+  body.cscreen #qk0 { display:flex; }       /* spot quick buttons too, like full view */
+  #csBar { display:none; }
+  body.cscreen #csBar { display:flex; gap:6px; align-items:center;
+      position:fixed; z-index:50; right:10px; bottom:8px; }
+  body.cscreen #csBar button { font-size:11px; padding:3px 8px; opacity:.85; }
+  body.cscreen #csBar button:hover { opacity:1; }
   #qk0 { display:none; }
   .chartbox.full #qk0 { display:flex; }
   .quick i { color:var(--dim); font-size:10px; font-style:normal; align-self:center; margin:0 1px 0 6px; }
@@ -1120,6 +1148,7 @@
   <!-- the two floor controls ride the tab bar, so they stay on screen
        whatever tab is open: is anything buying, and light or dark -->
   <button id="autoRunChip" class="off" title="reading&hellip;">auto run &hellip;</button>
+  <button id="screenBtn" class="sec" title="Chart screen: all three charts on the whole screen, every feature still live. Esc comes back.">⬛ chart screen</button>
   <button id="uiTheme" class="sec" title="light or dark for this panel only — the charts stay dark">◐ light</button>
 </div>
 
@@ -1324,6 +1353,14 @@
   <div class="chartbox"><h3 id="t0">SPOT</h3><div class="quick" id="qk0"></div><div class="tfbox" id="tfbox0"></div><div class="lp" id="lp0"></div><div class="nt" onclick="openInTab(0)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(0)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c0"></div><div class="cm" id="cm0"></div><div class="cfc" id="cfc0"></div></div>
   <div class="chartbox"><h3 id="t1">CE</h3><div class="quick" id="qk1"></div><div class="tfbox" id="tfbox1"></div><div class="lp" id="lp1"></div><div class="ob" id="ob1"></div><div class="sd" id="sd1"></div><div class="pb" id="pb1"></div><div class="vb" id="vb1"></div><div class="nt" onclick="openInTab(1)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(1)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c1"></div><div class="cm" id="cm1"></div><div class="cfc" id="cfc1"></div></div>
   <div class="chartbox"><h3 id="t2">PE</h3><div class="quick" id="qk2"></div><div class="tfbox" id="tfbox2"></div><div class="lp" id="lp2"></div><div class="ob" id="ob2"></div><div class="sd" id="sd2"></div><div class="pb" id="pb2"></div><div class="vb" id="vb2"></div><div class="nt" onclick="openInTab(2)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(2)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c2"></div><div class="cm" id="cm2"></div><div class="cfc" id="cfc2"></div></div>
+</div>
+
+<!-- the only new chrome in chart screen: fold the control row, hide the
+     trading panel, or come back to the normal page -->
+<div id="csBar">
+  <button id="csCtl" class="sec" title="open or fold the control row (index, Load, filters, exit knobs)">controls</button>
+  <button id="csPanel" class="sec" title="show or hide the trading panel (positions, target, SL, EXIT ALL)">panel</button>
+  <button id="csExit" class="sec" title="back to the normal page (Esc)">✕ exit</button>
 </div>
 
 <div id="ctxMenu"></div>
@@ -2148,6 +2185,60 @@ function toggleFull(slot) {
   setFull(box.classList.contains('full') ? null : box);
 }
 document.addEventListener('keydown', e => { if (e.key == 'Escape') setFull(null); });
+
+/*
+CHART SCREEN -- the whole chart view on one screen.
+
+toggleFull() above blows ONE chart up. This is the other ask (03/12/2026):
+all three charts on the full screen together, with every feature still
+live. It only adds a body class, so no node is moved and no chart is
+rebuilt: the header folds to one line, the panel to a strip, and the
+charts take all the height that is left. The real browser full screen is
+asked for as well (needs this click as the gesture), so the browser bars
+go too; if the browser says no, the page-level screen still works.
+*/
+function chartScreenOn() { return document.body.classList.contains('cscreen'); }
+
+function setChartScreen(on) {
+  const b = document.body;
+  if (on) {
+    setFull(null);                 // a single-chart full view would sit on top
+    hideViews(); setTopTab('floor');
+    b.classList.add('cscreen');
+    b.classList.remove('csCtl', 'csNoPanel');
+    const el = document.documentElement;
+    if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen().catch(() => {});
+  } else {
+    b.classList.remove('cscreen', 'csCtl', 'csNoPanel');
+    if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
+  }
+  const btn = document.getElementById('screenBtn');
+  if (btn) btn.classList.toggle('on', on);
+  // the ResizeObserver resizes each chart; this just re-fits the bars in it
+  setTimeout(() => {
+    for (let i = 0; i < 3; i++) if (charts[i]) charts[i].timeScale().fitContent();
+  }, 150);
+}
+
+document.getElementById('screenBtn').onclick = () => setChartScreen(!chartScreenOn());
+document.getElementById('csExit').onclick = () => setChartScreen(false);
+document.getElementById('csCtl').onclick = () => document.body.classList.toggle('csCtl');
+document.getElementById('csPanel').onclick = () => document.body.classList.toggle('csNoPanel');
+
+// Esc, or the browser's own way out of full screen, comes back to the page
+document.addEventListener('keydown', e => { if (e.key == 'Escape' && chartScreenOn()) setChartScreen(false); });
+document.addEventListener('fullscreenchange', () => {
+  if (!document.fullscreenElement && chartScreenOn()) setChartScreen(false);
+});
+
+/* ?screen=1 -- a link or a new tab can open straight in chart screen.
+   The browser only grants real full screen on a click, so on boot this is
+   the page-level screen; the button then takes it the last step. */
+function screenFromUrl() {
+  const v = new URLSearchParams(location.search).get('screen');
+  if (v == '1' || v == 'true') setChartScreen(true);
+}
+screenFromUrl();
 
 /* Refetch one chart at its own timeframe, leaving the other two alone.
    Called by load() for all three, and by a chart's tf picker for just that
