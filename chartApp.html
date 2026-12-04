@@ -105,6 +105,16 @@
     text-align:center; color:var(--dim); font-size:13px; line-height:1.9; padding:12px; }
   .chartbox.full .cfc { display:none; }
   .chartbox .ob { position:absolute; z-index:5; top:26px; right:8px; font-size:11px; font-weight:600; padding:2px 6px; border-radius:3px; }
+  /* MAX QTY FOR THE MARGIN (04/12/2026: "in about chart max quantity posible
+     for availabe margin shall be shown"). The number was only in the small
+     margin line inside the trade tab, which is folded away in chart screen.
+     It belongs on the option chart, next to that option's own price, because
+     it is that price that decides it. Spot has none: you cannot buy spot. */
+  .chartbox .mq { position:absolute; z-index:5; top:26px; left:50%; transform:translateX(-50%);
+      font-size:11px; font-weight:700; padding:2px 7px; border-radius:3px;
+      background:rgba(38,166,154,.16); color:#26a69a; white-space:nowrap; pointer-events:none; }
+  .chartbox .mq.none { background:rgba(239,83,80,.16); color:var(--red); }
+  .chartbox .mq .mqs { font-weight:600; opacity:.75; }
   .ktlink { font-size:11px; font-weight:600; color:#f0b90b; text-decoration:none; margin-left:6px; }
   .ktlink:hover { text-decoration:underline; }
   .chartbox .quick { position:absolute; z-index:6; top:6px; left:50%; transform:translateX(-50%); display:flex; gap:4px; }
@@ -1406,8 +1416,8 @@
 
 <div class="charts">
   <div class="chartbox"><h3 id="t0">SPOT</h3><div class="quick" id="qk0"></div><div class="tfbox" id="tfbox0"></div><div class="lp" id="lp0"></div><div class="nt" onclick="openInTab(0)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(0)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c0"></div><div class="cm" id="cm0"></div><div class="cfc" id="cfc0"></div></div>
-  <div class="chartbox"><h3 id="t1">CE</h3><div class="quick" id="qk1"></div><div class="tfbox" id="tfbox1"></div><div class="lp" id="lp1"></div><div class="ob" id="ob1"></div><div class="sd" id="sd1"></div><div class="pb" id="pb1"></div><div class="vb" id="vb1"></div><div class="nt" onclick="openInTab(1)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(1)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c1"></div><div class="cm" id="cm1"></div><div class="cfc" id="cfc1"></div></div>
-  <div class="chartbox"><h3 id="t2">PE</h3><div class="quick" id="qk2"></div><div class="tfbox" id="tfbox2"></div><div class="lp" id="lp2"></div><div class="ob" id="ob2"></div><div class="sd" id="sd2"></div><div class="pb" id="pb2"></div><div class="vb" id="vb2"></div><div class="nt" onclick="openInTab(2)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(2)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c2"></div><div class="cm" id="cm2"></div><div class="cfc" id="cfc2"></div></div>
+  <div class="chartbox"><h3 id="t1">CE</h3><div class="quick" id="qk1"></div><div class="tfbox" id="tfbox1"></div><div class="lp" id="lp1"></div><div class="ob" id="ob1"></div><div class="mq" id="mq1"></div><div class="sd" id="sd1"></div><div class="pb" id="pb1"></div><div class="vb" id="vb1"></div><div class="nt" onclick="openInTab(1)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(1)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c1"></div><div class="cm" id="cm1"></div><div class="cfc" id="cfc1"></div></div>
+  <div class="chartbox"><h3 id="t2">PE</h3><div class="quick" id="qk2"></div><div class="tfbox" id="tfbox2"></div><div class="lp" id="lp2"></div><div class="ob" id="ob2"></div><div class="mq" id="mq2"></div><div class="sd" id="sd2"></div><div class="pb" id="pb2"></div><div class="vb" id="vb2"></div><div class="nt" onclick="openInTab(2)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(2)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c2"></div><div class="cm" id="cm2"></div><div class="cfc" id="cfc2"></div></div>
 </div>
 
 <!-- THE LEFT TABS of chart screen. Empty on a normal page: the header,
@@ -1814,6 +1824,13 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
   It is recomputed on every spot tick, not frozen at Load: the ATM moves with spot, so a 4-step OTM call
   becomes 2 steps OTM once spot runs 100 points your way. Hover it for the strike, the live ATM and the
   distance in points. Shown in both manual and auto (IV) mode.</div>
+
+  <h4>max qty badge (on each option chart, under the B1 / B100 / B50 row)</h4>
+  <div>What your <b>free margin can buy of THIS option right now</b>: <b class="g">max 450 &middot; 6 lots &middot; &#8377;1,20,000</b>.
+  Whole lots only — qty = floor(margin &divide; (LTP &times; lot size)) &times; lot size — and it moves with <b>every tick</b>,
+  because the option's own price decides it. Red <b class="r">max 0 — margin short</b> means one lot already costs more
+  than the cash left. It is the <b>cash ceiling, not the size you will get</b>: on a real buy the guard still cuts the
+  quantity down to the risk cap. The spot chart has no badge — you cannot buy spot. Hover for the full sum.</div>
 
   <h4>open-entry badge (below the strikes-away badge)</h4>
   <div>Shown only while that option has an open position: <b>entry 12.45 ×75 · +8.4% · +₹785</b> —
@@ -4008,6 +4025,7 @@ function onTick(token, ltp, ts, vol, oi) {
   document.getElementById('lp' + slot).textContent = fmt(ltp);
   document.getElementById('lp' + slot).className = 'lp';
   lastLtp[slot] = ltp;
+  if (slot == 1 || slot == 2) renderMaxQty(slot);   // the price moved: so did the max qty
   updateOb(slot, ltp);
   if (slot == 0) updateSpot(ltp);
 
@@ -7135,7 +7153,49 @@ async function fetchMargin() {
     renderMargin();
   } catch (e) { /* transient */ }
 }
+/*
+MAX QTY ON THE OPTION CHART (04/12/2026: "in about chart max quantity
+posible for availabe margin shall be shown").
+
+The number already existed, but only inside the small margin line in the
+positions bar -- which is the trade tab, folded away most of the time in
+chart screen. It is the one number you want while looking at the option's
+price, so it is drawn on that option's own chart now, under the LTP.
+
+qty = floor(margin / (ltp * lot_size)) * lot_size -- whole lots only, the
+exchange takes nothing else. It is the CASH ceiling, not a suggestion: the
+guard still cuts the size down to the risk cap (riskPctOfCapital) on a real
+buy, so what actually goes out is usually smaller. Written in the title.
+*/
+function maxQtyFor(slot) {
+  if (marginCash == null || !cfg || cfg.error) return null;
+  const o = slot == 1 ? cfg.ce : slot == 2 ? cfg.pe : null;
+  const ltp = lastLtp[slot];
+  if (!o || !o.lot_size || !ltp) return null;
+  const lots = Math.floor(marginCash / (ltp * o.lot_size));
+  return { lots, qty: lots * o.lot_size, cost: lots * o.lot_size * ltp, lot: o.lot_size, ltp };
+}
+function renderMaxQty(slot) {
+  const el = document.getElementById('mq' + slot);
+  if (!el) return;
+  const m = maxQtyFor(slot);
+  if (!m) { el.textContent = ''; el.className = 'mq'; return; }
+  if (m.lots < 1) {
+    el.textContent = 'max 0 — margin short';
+    el.className = 'mq none';
+    el.title = `one lot of ${m.lot} at ₹${fmt(m.ltp)} costs ${inr(m.lot * m.ltp)}, `
+      + `more than the ${inr(marginCash)} free`;
+    return;
+  }
+  el.className = 'mq';
+  el.innerHTML = `max ${m.qty} <span class="mqs">${m.lots} lot${m.lots == 1 ? '' : 's'} · ${inr(m.cost)}</span>`;
+  el.title = `All the free margin (${inr(marginCash)}) buys ${m.lots} lot${m.lots == 1 ? '' : 's'} `
+    + `= ${m.qty} qty at ₹${fmt(m.ltp)}, costing ${inr(m.cost)}. `
+    + `This is the cash ceiling only — on a real buy the guard still cuts the size down to the risk cap.`;
+}
+
 function renderMargin() {
+  for (const slot of [1, 2]) renderMaxQty(slot);
   if (marginCash == null || !cfg) return;
   const parts = ['Margin ₹' + fmt(marginCash, 0)];
   for (const [slot, o, tag] of [[1, cfg.ce, 'CE'], [2, cfg.pe, 'PE']]) {
