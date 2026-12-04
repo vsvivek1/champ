@@ -1,4 +1,5 @@
 {
+  "guardOn": false,
   "firstOrder": "sl",
   "targetPct": 50,
   "slPct": 2,

@@ -1505,12 +1505,34 @@ const SL_BASIS = {
 };
 function slBasisOf(s) { return SL_BASIS[(s || {}).slBasis] || SL_BASIS['1m3']; }
 function breachLabel(s) { return slBasisOf(s || readGuardSettings()).label; }
+// is the guard allowed to act on its own? (the resting SL is placed either way)
+function guardIsOn() { return readGuardSettings().guardOn !== false; }
 const TARGET_ORDER_TAG = 'TGT50PCT';
 const OPTION_EXCHANGES = ['NFO', 'BFO'];
 const FIRST_ORDER_TTL_MIN = 15;
 
 const GUARD_SETTINGS_FILE = path.join(__dirname, 'guardSettings.json');
 const GUARD_DEFAULTS = {
+    /*
+    THE GUARD'S OWN ON/OFF (04/12/2026: "ur fuckin guard is causing me
+    troubles switch it off . and needed if switch on fecility from front
+    end. sl as usual").
+
+    OFF does NOT mean an unprotected position. The resting exchange SL is
+    still placed on every BUY fill and still re-placed if it goes missing
+    -- "sl as usual". What stops is everything the guard does on its own
+    while the trade is running:
+      - the per-tick breach exit (LTP under the frozen level -> dump)
+      - trailing the stop up
+      - the partial at the resistance
+      - the lock-profit question
+      - the 1-minute / 2-minute time stop
+      - the +% / +Rs book target
+      - hard enforce (squaring off a buy made during a lock or day loss)
+    So the exchange SL is the only thing that can close the trade, plus
+    your own hand. Switched from the page; no restart.
+    */
+    guardOn: true,
     firstOrder: 'target', targetPct: 50, slPct: 2,
     partialPct: 50,       // share of the lot sold at the immediate resistance
     /*
@@ -7328,7 +7350,9 @@ async function guardRefresh() {
         for (const t of [...unprotectedByToken.keys()])
             if (!guardPositionByToken.has(t)) markProtected(t);
 
-        await hardEnforceCheck(netLong);
+        // squaring off someone else's buy is the guard acting on its own
+        if (guardIsOn()) await hardEnforceCheck(netLong);
+        else enforceSeeded = false;   // off: forget the sizes, re-seed when it comes back
 
         applyBreachOverrides();
 
@@ -7352,6 +7376,14 @@ async function guardOnTick(token, ltp) {
 
     const position = guardPositionByToken.get(token);
     if (!position) return;
+
+    /*
+    GUARD OFF: nothing below this line runs -- no breach exit, no trail, no
+    partial, no lock question, no time stop, no book target. The resting
+    exchange SL placed on the fill is still there and still the real stop;
+    the MFE/MAE above still records the trade. (04/12/2026)
+    */
+    if (!guardIsOn()) return;
 
     // money off at the level, then the level becomes the stop -- both before
     // the breach check, so a stop raised on this tick applies on this tick
@@ -8564,6 +8596,9 @@ async function main() {
     app.post('/api/guardSettings', (req, res) => {
         const { firstOrder, targetPct, slPct } = req.body || {};
         const s = readGuardSettings();
+        const wasOn = s.guardOn !== false;
+        // the guard's own on/off switch (the page's GUARD button)
+        if (req.body && req.body.guardOn != null) s.guardOn = !!req.body.guardOn;
         if (firstOrder != null) {
             if (!['target', 'sl'].includes(firstOrder)) return res.status(400).json({ error: "firstOrder must be 'target' or 'sl'" });
             s.firstOrder = firstOrder;
@@ -8651,7 +8686,15 @@ async function main() {
 
         try { fs.writeFileSync(GUARD_SETTINGS_FILE, JSON.stringify(s, null, 2)); }
         catch (e) { return res.status(500).json({ error: String(e.message || e) }); }
-        console.log(`⚙️ guardSettings: on fill → ${s.firstOrder}`
+        if (wasOn !== (s.guardOn !== false)) {
+            console.log(s.guardOn === false
+                ? '🛑 GUARD OFF — it will not exit, trail, partial, time-stop or square off anything. '
+                  + 'The resting exchange SL is still placed on every fill and is now the only stop.'
+                : '✅ GUARD ON — breach exit, trail, partial, lock, time stop and book target are live again.');
+            broadcast({ type: 'guard_mode', on: s.guardOn !== false });
+        }
+        console.log(`⚙️ guardSettings: guard ${s.guardOn === false ? 'OFF (resting SL only)' : 'on'}`
+            + `, on fill → ${s.firstOrder}`
             + `, stop ${s.slMode == 'breach' ? `one tick under the ${breachLabel(s)}` : s.slMode == 'level' ? `a tick under the support (floor ${s.slPct}%)` : `${s.slPct}% flat`}`
             + `${s.slMaxPct > 0 ? ` — capped at ${s.slMaxPct}% wide` : ' — uncapped'}`
             + `, partial ${s.partialPct}% at the resistance (${s.partialMode == 'app' ? 'app-side, stop covers the full lot' : 'resting LIMIT, stop covers the remainder only'})`
@@ -8683,10 +8726,13 @@ async function main() {
         const s = readGuardSettings();
         const nt = readNoTrade();
         const row = (o) => ({ fixed: false, where: 'guardSettings', ...o });
-        res.json({
-            at: new Date().toISOString(),
-            settings: s,
-            exits: [
+        /* With the guard switched off, every exit it drives is dead -- the
+           board has to say so or it is a list of things that will not
+           happen. Only the resting exchange SL, the trigger lines and your
+           own hands are left. (04/12/2026) */
+        const gOn = s.guardOn !== false;
+        const GUARD_DRIVEN = new Set(['partial', 'trail', 'lockAsk', 'timeStop1On', 'timeStop', 'bookTarget', 'breach', 'hardEnforce']);
+        const exits = [
                 row({
                     id: 'partial', order: 1, name: 'partial at the resistance',
                     on: s.partialPct > 0, num: [{ k: 'partialPct', v: s.partialPct, unit: '%', max: 99 }],
@@ -8776,7 +8822,14 @@ async function main() {
                     when: 'you click',
                     note: 'always available and never blocked',
                 }),
-            ],
+        ];
+        res.json({
+            at: new Date().toISOString(),
+            settings: s,
+            guardOn: gOn,
+            exits: gOn ? exits : exits.map(e => GUARD_DRIVEN.has(e.id)
+                ? { ...e, on: false, note: 'GUARD IS OFF — this cannot fire. ' + e.note }
+                : e),
         });
     });
 
@@ -9357,6 +9410,7 @@ async function main() {
         }));
         res.json({
             builtIn: true,
+            on: guardIsOn(),          // false = resting SL only, nothing acts on its own
             simpleGuard: { status: 'online', builtIn: true, restarts: 0, since: guardStartedAt },
             watching,
             settings: readGuardSettings(),
@@ -9685,6 +9739,9 @@ async function main() {
     guardRefresh();
     setInterval(guardRefresh, GUARD_REFRESH_MS);
     const gsb = readGuardSettings();
+    if (gsb.guardOn === false)
+      console.log(`🛑 GUARD IS OFF (guardOn: false in guardSettings.json) — nothing exits by itself: no breach exit, no trail, no partial, no time stop, no book target, no hard enforce.`
+        + ` The resting SELL is still placed on every fill and is the only stop. Click "GUARD OFF" in the page header to switch it back on.`);
     console.log(`🛡 built-in guard armed (refresh ${GUARD_REFRESH_MS / 1000}s, breach = ${breachLabel(gsb)}, on fill → ${gsb.firstOrder}`
         + `, resting SL = ${gsb.slMode == 'breach' ? `the breach level − 1 tick (ONE stop)` : gsb.slMode == 'level' ? `a tick under the support (floor ${gsb.slPct}%)` : `flat ${gsb.slPct}%`}${gsb.slMaxPct > 0 ? `, max width ${gsb.slMaxPct}%` : ', NO max-width cap'})`);
 

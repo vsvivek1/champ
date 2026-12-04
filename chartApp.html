@@ -283,9 +283,17 @@
   #ctxMenu .risk.open { background:rgba(183,28,28,.22); color:#ff8a80; }
   #ctxMenu .risk.open b { color:#ff8a80; }
   #marginTxt { color:var(--dim); }
-  #guardTxt { font-size:12px; }
+  /* 04/12/2026: the guard line is a SWITCH now, not just a reading */
+  #guardTxt { font-size:12px; cursor:pointer; padding:2px 7px; border-radius:4px;
+      border:1px solid transparent; user-select:none; }
+  #guardTxt:hover { border-color:var(--border); }
   #guardTxt.on { color:var(--green); }
   #guardTxt.off { color:var(--red); font-weight:bold; }
+  /* guard switched off by hand: loud, because only the resting SL is left */
+  #guardTxt.gdown { background:rgba(239,83,80,.18); color:var(--red); font-weight:800;
+      border-color:var(--red); }
+  #guardTxt.garm { background:var(--red); color:#fff; font-weight:800; border-color:var(--red);
+      animation:csExitBlink .6s steps(1) infinite; }
   #nakedAlert { display:none; background:var(--red); color:#fff; font-weight:bold;
     padding:6px 10px; border-radius:4px; margin-top:6px; animation:nkblink 1s step-end infinite; }
   /* HELD BUT NOT CHARTED -- a hand trade in the Kite app, or any strike this
@@ -1328,7 +1336,7 @@
     <span id="lockBig" style="display:none"></span>
     <span id="lockTxt"></span>
     <span id="marginTxt">—</span>
-    <span id="guardTxt">guard: …</span>
+    <span id="guardTxt" title="Click to switch the guard off or on. OFF = it never exits, trails, takes a partial, time-stops or squares off by itself; the resting exchange SL is still placed on every fill and is then the only stop.">guard: …</span>
     <span style="flex:1"></span>
   </div>
 
@@ -1953,6 +1961,21 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
   <b class="r">LEVEL</b> (stop under 1% away — inside the noise), <b class="r">RISK</b> (stop 8%+ away, so one breach is a big loss),
   <b class="r">TOO EARLY</b> (dead in under 2 min), <b class="r">DEAD TRADE</b> (15+ min sideways — theta rent).
   Below it: today's trades with their reasons, W/L, per-symbol and day totals. Esc or ✕ closes it; "last trade" reopens it.</div>
+
+  <h4>guard: on / OFF &mdash; the switch in the header</h4>
+  <div>The words <code>guard: built-in &#10003;</code> in the header are now a <b>switch</b>. Click them to put the guard to sleep.
+  <ul>
+  <li><b>OFF</b> stops every exit the app takes on its own: the breach exit, the trail, the partial at resistance, the
+  lock-profit question, both time stops, the book target and hard enforce. The header turns red and reads
+  <b class="r">GUARD OFF &mdash; resting SL only</b>.</li>
+  <li><b>OFF does not mean naked.</b> On every BUY fill the app still places the <b>resting SELL at the exchange</b>,
+  and it still re-places it if it goes missing. That order is then your only stop &mdash; and it is the stronger one,
+  because it lives at the exchange and fills even if this app dies.</li>
+  <li>Switching it <b>off needs two clicks</b> (the second one within 5 seconds), because it is the one thing on this page
+  that closes a losing trade for you. Switching it back <b>on is one click</b>.</li>
+  <li>The switch is saved in <code>guardSettings.json</code> as <code>guardOn</code>, so it survives a restart and every open
+  tab sees the change at once. The <b>exits</b> view greys out every guard-driven rule while it is off.</li>
+  </ul></div>
 
   <h4>⚠ What the orange GUARD SL line is, and is not</h4>
   <div>The green <b>TGT</b> and red <b>SL</b> lines are <b>real orders sitting at the exchange</b> — they fill even if this app,
@@ -4121,6 +4144,8 @@ function connectWs() {
       }
     }
     if (m.type == 'order_update') refreshPosition();
+    // another tab (or the server) switched the guard -- repaint the header switch at once
+    if (m.type == 'guard_mode') { guardArmed = false; fetchGuard(); }
     if (m.type == 'trigger_fired') { msg(`⚡ trigger #${m.id} FIRED: ${m.action == 'exitall' ? 'EXIT ALL' : (m.action || 'buy').toUpperCase()} ${m.tradingsymbol} (spot crossed ${m.level})` + (m.warn ? ` — ⚠ over a warning: ${m.warn}` : '')); if (m.warn) beep(660, 2, `trigger fired over a warning: ${m.warn}`); refreshTriggers(); refreshPosition(); }
     if (m.type == 'trigger_failed') { msg(`❌ trigger #${m.id} order failed: ${m.error}`); refreshTriggers(); }
     if (m.type == 'entry_risk') {
@@ -8216,24 +8241,79 @@ at all means it is armed — the thing worth flagging is an old standalone
 simpleGuard/stopLossGuard/targetGuard still running, which would place a
 second SELL on the same fill.
 */
+let guardOn = true;        // last state the server reported
+let guardArmed = false;    // first click of switching it OFF
+
 async function fetchGuard() {
   const el = document.getElementById('guardTxt');
   try {
     const d = await (await fetch(BASE+'/api/guard')).json();
     if (d.error) { el.className = 'off'; el.textContent = 'guard: ?'; return; }
+    guardOn = d.on !== false;
     const dup = (d.duplicates || []).length;
+    const n = (d.watching || []).length;
+    if (!guardOn) {
+      el.className = guardArmed ? 'garm' : 'gdown';
+      el.textContent = 'GUARD OFF — resting SL only · click to switch on';
+      return;
+    }
     if (dup) {
       el.className = 'off';
       el.textContent = `guard: built-in ✓ — but ${d.duplicates.join(', ')} ALSO RUNNING (pm2 delete it!)`;
       return;
     }
-    el.className = 'on';
-    const n = (d.watching || []).length;
-    el.textContent = `guard: built-in ✓${n ? ' (watching ' + n + ')' : ''}`;
+    el.className = guardArmed ? 'garm' : 'on';
+    el.textContent = guardArmed
+      ? 'CLICK AGAIN TO SWITCH THE GUARD OFF'
+      : `guard: built-in ✓${n ? ' (watching ' + n + ')' : ''}`;
   } catch (e) { el.className = 'off'; el.textContent = 'guard: ? — NO AUTO TARGET/SL!'; }
 }
 fetchGuard();
 setInterval(fetchGuard, 30000);
+
+/*
+THE GUARD SWITCH (04/12/2026: "ur fuckin guard is causing me troubles
+switch it off . and needed if switch on fecility from front end. sl as
+usual").
+
+Switching it OFF takes two clicks, because it is the one thing on this page
+that stops the app from closing a losing trade for you. Switching it back
+ON is one click -- adding protection never needs a confirm.
+
+OFF does not mean naked: the guard still rests the exchange SL on every
+BUY fill and still re-places it if it goes missing. What stops is the
+breach exit, the trail, the partial, the lock question, the time stop, the
+book target and hard enforce.
+*/
+async function setGuard(on) {
+  try {
+    const r = await fetch(BASE + '/api/guardSettings', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ guardOn: !!on })
+    });
+    const d = await r.json();
+    if (d.error) { msg('❌ guard switch failed: ' + d.error); return; }
+    guardOn = d.guardOn !== false;
+    msg(guardOn
+      ? '✅ GUARD ON — breach exit, trail, partial, lock, time stop and book target are live again'
+      : '🛑 GUARD OFF — nothing exits by itself now. The resting exchange SL on each fill is the only stop.');
+    beep(guardOn ? 880 : 420, guardOn ? 2 : 3,
+      guardOn ? 'the guard is back on' : 'the guard has been switched off — only the resting SL is left');
+  } catch (e) { msg('❌ guard switch failed: ' + e); }
+  fetchGuard();
+}
+
+document.getElementById('guardTxt').onclick = () => {
+  if (!guardOn) { guardArmed = false; setGuard(true); return; }   // switching ON: one click
+  if (!guardArmed) {                                              // switching OFF: arm first
+    guardArmed = true;
+    fetchGuard();
+    setTimeout(() => { if (guardArmed) { guardArmed = false; fetchGuard(); } }, 5000);
+    return;
+  }
+  guardArmed = false;
+  setGuard(false);
+};
 
 /*
 Resolve the BUY quantity from the qty input.
