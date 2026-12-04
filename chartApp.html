@@ -196,6 +196,12 @@
   #csRail button { width:100%; text-align:left; font-size:11px; font-weight:600; padding:5px 7px; }
   #csRail button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
   #csRail .rsep { flex:1 1 auto; }
+  /* the rail EXIT ALL: red, centred, greyed while nothing is open, blinking
+     once it is armed so a half-pressed button is never mistaken for idle */
+  #csRail #csExitAll { text-align:center; font-size:11px; padding:7px; margin-bottom:2px; }
+  #csRail #csExitAll.flat { background:transparent; border-color:var(--border); color:var(--dim); font-weight:600; }
+  #csRail #csExitAll.armed { background:var(--red); color:#fff; animation:csExitBlink .6s steps(1) infinite; }
+  @keyframes csExitBlink { 50% { opacity:.45; } }
   #csDrawer { flex:0 0 auto; width:340px; min-width:220px; max-width:48vw;
       overflow:auto; resize:horizontal; border-left:1px solid var(--border); }
   body.cscreen.csShut #csDrawer { display:none; }
@@ -1424,6 +1430,12 @@
     <button class="cst sec" data-pane="scan" title="the scanner">scanner</button>
     <button class="cst sec" data-pane="tabs" title="the rest of the top bar: the reading rooms, light/dark">more</button>
     <span class="rsep"></span>
+    <!-- 04/12/2026 ("for orders in single chart view. need exit all button").
+         In chart screen the EXIT ALL button was inside the trade tab, so
+         dumping the book needed the drawer open first. This one sits on the
+         rail, always on screen, and shares the two-click arm with the panel
+         button -- both read CONFIRM together, either one fires. -->
+    <button id="csExitAll" class="danger" title="dump every open long now at a deep marketable limit. First click arms, second click fires.">🚨 EXIT ALL</button>
     <button id="csShut" class="sec" title="fold the drawer away — only the rail stays">&lsaquo; fold</button>
     <button id="csExit" class="sec" title="back to the normal page (Esc)">✕ exit</button>
   </div>
@@ -1727,7 +1739,12 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
   OI windows) are per-candle, so they get faster/slower with the timeframe. The ⛶ icon on each chart expands it to
   full screen — Esc or ⛶ again to exit. The trading panel (positions, EXIT ALL, target/SL, messages) moves into
   the full view with you, and the spot chart's full view also shows CE/PE quick buttons — everything is tradable
-  without leaving it.</div>
+  without leaving it.<br>
+  In <b>chart screen</b> (⬛, and the one-chart view a ⧉ opens) the trading panel is the <b>trade</b> left tab, so a
+  red <b class="r">🚨 EXIT ALL (n)</b> button also sits at the bottom of the left rail, always on screen. <b>n</b> is
+  how many open longs it would dump; it is grey when nothing is open. First click arms (the button blinks and reads
+  CONFIRM — dump all), second click within 5s fires. It is the same button as EXIT ALL in the panel — arming one
+  arms both — and the same deep marketable LIMIT exit, so no second SELL is ever stacked.</div>
 
   <h4>index picker (header, first control)</h4>
   <div>Six indices: <b>NIFTY</b>, <b>SENSEX</b>, <b>BANKNIFTY</b>, <b>FINNIFTY</b>, <b>MIDCPNIFTY</b>, <b>BANKEX</b>.
@@ -4403,6 +4420,8 @@ function renderPositions(d, stale) {
   renderOrderLines(d.positions);
   renderEntryLines(d.positions);
   renderLevelLines(d.positions);
+  // the rail EXIT ALL shows how many longs it would dump
+  if (typeof paintExitAll == 'function') paintExitAll();
   lastPositions = d.positions;
 }
 
@@ -6556,18 +6575,53 @@ document.getElementById('tfSel').onchange = async (e) => {
 document.getElementById('helpBtn').onclick = () => document.getElementById('helpDrawer').classList.add('open');
 document.getElementById('helpClose').onclick = () => document.getElementById('helpDrawer').classList.remove('open');
 
+/*
+EXIT ALL IN TWO PLACES, ONE ARM (04/12/2026: "for orders in single chart
+view. need exit all button").
+
+The panel button lives in the trade tab, which is folded away most of the
+time in chart screen -- so there is a second EXIT ALL on the left rail,
+always on screen next to the chart. Both drive the same armedExit flag and
+the same paint, so arming on one shows CONFIRM on the other and a click on
+either one fires. The rail copy also carries the count of open longs, and
+greys itself when there is nothing to dump.
+*/
 const btnExitAll = document.getElementById('btnExitAll');
-btnExitAll.onclick = () => {
+
+// how many open longs EXIT ALL would dump right now
+function openLongCount() {
+  try { return (livePositions || []).filter(p => p.quantity > 0).length; } catch (e) { return 0; }
+}
+/* Paint both buttons from armedExit + the live count. The nodes are looked
+   up on every call, not held in a const: renderPositions() can run before
+   this part of the script has executed, and chart screen MOVES the panel
+   node around, so a cached reference is the fragile way to do it. */
+function paintExitAll() {
+  const armed = armedExit == '*ALL*';
+  const n = openLongCount();
+  const panelBtn = document.getElementById('btnExitAll');
+  const csExitAllBtn = document.getElementById('csExitAll');
+  if (panelBtn) panelBtn.textContent = armed ? 'CONFIRM EXIT ALL' : 'EXIT ALL';
+  if (!csExitAllBtn) return;
+  csExitAllBtn.textContent = armed ? 'CONFIRM — dump all' : (n ? `🚨 EXIT ALL (${n})` : '🚨 EXIT ALL');
+  csExitAllBtn.classList.toggle('armed', armed);
+  csExitAllBtn.classList.toggle('flat', !armed && n == 0);
+}
+function exitAllClick() {
   if (armedExit != '*ALL*') {
     armedExit = '*ALL*';
-    btnExitAll.textContent = 'CONFIRM EXIT ALL';
-    setTimeout(() => { if (armedExit == '*ALL*') { armedExit = null; btnExitAll.textContent = 'EXIT ALL'; } }, 5000);
+    paintExitAll();
+    setTimeout(() => { if (armedExit == '*ALL*') { armedExit = null; paintExitAll(); } }, 5000);
     return;
   }
   armedExit = null;
-  btnExitAll.textContent = 'EXIT ALL';
+  paintExitAll();
   doExit(null);
-};
+}
+btnExitAll.onclick = exitAllClick;
+const csExitAllBtn = document.getElementById('csExitAll');
+if (csExitAllBtn) csExitAllBtn.onclick = exitAllClick;
+paintExitAll();
 setInterval(refreshPosition, 5000);
 
 /*

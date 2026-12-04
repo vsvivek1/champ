@@ -1,35 +1,46 @@
-# Every sound chartApp makes (02/12/2026)
+# Every case chartApp makes a sound (04/12/2026)
 
-All sounds come from one `beep(freq, count)` in `chartApp.html`.
-Low pitch = bad or quiet, high pitch = loud or good. Count = how many beeps.
+All sounds are made in the page (chartApp.html), by `beep(freq, count, why)`
+or `sosBeep(why)`. One AudioContext for the whole page. The browser keeps
+sound off until you click the page once; then the message line says so.
+Every beep also writes its reason in words in the message area.
 
-| Sound | Pitch, beeps | When it fires |
-|---|---|---|
-| OI rising on your position | 990 x3 | A strike you hold has OI at least the alert % above its OI at entry |
-| BREAKOUT | 1320 x3 | Spot crosses the up level you typed in the break box |
-| BREAKDOWN | 440 x3 | Spot crosses the down level you typed |
-| Short covering / OI crash | 880 x1 | Price up with OI down on a charted strike |
-| MOVING FAST | 1320 x2 | Candles 2x or more of normal size |
-| Dead chart | 330 x1 | Candles 0.35x or less of normal size. SPOT only when the dead filter is on: a curtained CE/PE chart stays silent |
-| Hidden chart is back | 990 x2 | A chart that was behind the filter curtain passes again AND holds for 15 seconds. A flicker back and forth makes no sound |
-| Impulsive click (SOS) | 1046, morse S-O-S | The impulse rule is in the answer: the click came too soon after the last fill |
-| BUY ALERT, lower-low run ended | 1480 x2 | Green candle closed and its low is holding |
-| COIL RELEASED | 1180 x3 | Coil watch says the squeeze has broken out |
-| Coil armed | 760 x2 | Coil watch arms a side (once per arming, not per poll) |
-| Coil still released | 1180 x3 | Repeat, at most once every 3 minutes |
-| AUTOPILOT BOUGHT | 880 x3 | Autopilot sent a real order |
-| Autopilot would have bought | 620 x2 | Autopilot is off but the setup was takeable |
-| Autopilot refused | 420 x1 | Autopilot skipped a takeable setup |
-| Lock question from the server | 760 x2 | The guard asks you something about a stop |
-| NO RESTING SELL | 880 x1 | A held position has no protective SELL order |
-| Held position not on a chart | 880 x2 | A new hand position shows up that no chart is watching |
-| Setup row, takeable | 1180 x2 | A new setup with verdict TAKE |
-| Setup row, blocked | 420 x1 | A new setup that was not takeable |
-| Trigger fired over a warning | 660 x2 | An armed trigger fired while a warning was standing |
-| Entry warnings (the new overlay) | 660 x2 | Server answers 428, or the gate bar says warning, on a buy click |
-| Autopilot switch | 880 x3 on, 420 x1 off | You arm or disarm autopilot |
+## The list
 
-Notes:
-- Sound needs one click on the page first. The browser blocks audio before that.
-- Phone alerts are separate (`phone(...)`) and go out for breakout, breakdown,
-  short covering, fast, dead, buy alert and naked position.
+| # | When it sounds | Tone | Code |
+|---|---|---|---|
+| 1 | Spot crossed the breakout level (up) | 1320 Hz, 3 | 3097 |
+| 2 | Spot crossed the breakdown level (down) | 440 Hz, 3 | 3104 |
+| 3 | A hidden chart came BACK and stayed back 15s | 990 Hz, 2 | 3431 |
+| 4 | Short covering: price up, OI down | 880 Hz, 1 | 3911 |
+| 5 | Chart MOVING FAST (candles 2x normal) | 1320 Hz, 2 | 3917 |
+| 6 | Chart went DEAD (candles 0.35x) — only if not hidden | 330 Hz, 1 | 3929 |
+| 7 | OI rising on the strike you hold | 990 Hz, 3 | 2637 |
+| 8 | Buy alert: the lower-low run ended | 1480 Hz, 2 | 4060 |
+| 9 | A trigger fired OVER a warning | 660 Hz, 2 | 4089 |
+| 10 | The coil released (feed message) | 1180 Hz, 3 | 4119 |
+| 11 | The coil is released and the entry is open (repeats at most every 3 min) | 1180 Hz, 3 | 7733 |
+| 12 | The coil is ARMED on a side | 760 Hz, 2 | 7728 |
+| 13 | Autopilot BOUGHT something | 880 Hz, 3 | 4145 |
+| 14 | A setup was takeable (only when autopilot is on) | 620 Hz, 2 | 4158 |
+| 15 | Autopilot refused a setup (only when autopilot is on) | 420 Hz, 1 | 4161 |
+| 16 | The guard is asking about locking profit | 760 Hz, 2 | 4192 |
+| 17 | A long has NO resting SELL (naked position) | 880 Hz, 1 | 4771 |
+| 18 | A manual (hand) position appeared | 880 Hz, 2 | 4810 |
+| 19 | Setup verdict TAKE | 1180 Hz, 2 | 7563 |
+| 20 | Setup verdict blocked | 420 Hz, 1 | 7564 |
+| 21 | Autopilot switched ARMED / off | 880 Hz, 3 / 420 Hz, 1 | 8033 |
+| 22 | The resting stop was cancelled for a target | 420 Hz, 2 | 8694 |
+| 23 | A BUY click came back with warnings or blockers | 660 Hz, 2 | warnBeep |
+| 24 | A BUY click was blocked by the IMPULSE rule (too soon after the last entry) | SOS in morse, 1046 Hz | sosBeep |
+
+## Notes
+
+- 24 is the only sound that is not a plain beep. Three short, three long,
+  three short, so you know it before you read the screen.
+- A chart GOING hidden by the filter makes no sound on purpose. Coming back
+  does (3) — that is the one you can act on.
+- A position table painted from the cache (stale) makes no sound, because
+  the prices are not live yet.
+- There is no sound for the normal things: a fill, a target hit, a stop
+  moving up on its own. Those only write a line.
