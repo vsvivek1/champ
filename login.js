@@ -136,7 +136,12 @@ async function typeIntoFieldAndVerify(node, value) {
 }
 
 async function typeTotp(page, otp) {
-  const selectors = ["#pin", 'input[name="twofa-value"]', 'input[autocomplete="one-time-code"]', "#userid", 'input[type="number"]', 'input[type="password"]'];
+  // Zerodha's login page (v3.0.0, new look) still uses #userid and #password.
+  // So #userid and a bare input[type=password] must NOT be in this list: if the
+  // password step failed, the login page is still on screen and the OTP would be
+  // typed into the user id box and submitted. That burns a second wrong login and
+  // Zerodha locks the account after a few of those.
+  const selectors = ["#pin", 'input[name="twofa-value"]', 'input[autocomplete="one-time-code"]', 'input[type="number"]'];
   for (const sel of selectors) {
     try {
       await page.waitForSelector(sel, { timeout: 8000 });
@@ -233,7 +238,35 @@ async function run() {
 
     // 3) Submit credentials
     await page.click("button[type='submit']");
-    await sleep(800);
+    await sleep(2500);
+
+    /*
+    3b) Stop here if Zerodha rejected the user id or password. Without this we
+    keep going and try the OTP, which costs another failed login attempt.
+
+    06/12/2026: the message does not always land inside one sleep. On a LOCKED
+    account it arrived after this check had already passed, so the script sat
+    in the 35-second OTP loop and then reported "Could not find TOTP input" --
+    which reads like a selector bug and sent the search in the wrong direction
+    for the real reason, which was printed on screen the whole time. So the
+    same check now also runs inside the OTP wait and once more before that
+    loop gives up.
+    */
+    const credReject = async () => {
+      try {
+        return await page.evaluate(() => {
+          const t = document.body ? document.body.innerText : "";
+          const m = t.match(/Invalid username or password|User is blocked|account is locked[^.]*/i);
+          return m ? m[0].trim() : null;
+        });
+      } catch { return null; }
+    };
+    const rejected = (why) => new Error(
+      `\u274c Zerodha rejected the login: "${why}". Fix the account or the`
+      + ` USER_ID / PASSWORD in .env -- nothing is wrong with this script.`);
+
+    const credError = await credReject();
+    if (credError) throw rejected(credError);
 
     // 4) TOTP page (same tab or new tab)—wait for it to appear, following tab swaps
     const start = Date.now();
@@ -249,6 +282,10 @@ async function run() {
         console.log("Generated TOTP:", otp);
         await page.click("button[type='submit']");
       } else {
+        // the rejection can show up a second or two after the submit, so look
+        // for it on every pass instead of only once before the loop
+        const late = await credReject();
+        if (late) throw rejected(late);
         await sleep(250);
       }
     }
@@ -264,6 +301,8 @@ async function run() {
       } catch (debugErr) {
         console.error("🔎 Failed to capture debug info:", debugErr.message);
       }
+      const why = await credReject();
+      if (why) throw rejected(why);
       throw new Error("❌ Could not find TOTP input on 2FA screen");
     }
 
