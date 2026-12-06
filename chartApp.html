@@ -465,6 +465,14 @@
   #setupList .plan { font-variant-numeric:tabular-nums; }
   #setupList .note { color:var(--dim); }
   #setupList .hist { flex:0 0 100%; color:#c9a227; font-size:11px; }
+  /* the green candle checklist -- own line, so the plan above it keeps its weight */
+  #setupList .gt { flex:0 0 100%; display:flex; flex-wrap:wrap; gap:3px 9px;
+    align-items:center; font-size:11px; }
+  #setupList .gt b { font-variant-numeric:tabular-nums; color:var(--fg); }
+  #setupList .gt i { font-style:normal; cursor:help; }
+  #setupList .gt .gok { color:#7ee2a8; }
+  #setupList .gt .gno { color:var(--dim); }
+  #panel.lightui #setupList .gt .gok { color:#0b7a4d; }
   #panel.lightui #setupList .hist { color:#8a6616; }
   #setupList .empty { padding:8px; color:var(--dim); }
   #oiAlert { display:none; background:#8a5a00; color:#fff; font-weight:bold;
@@ -7673,6 +7681,22 @@ function setupRow(a, fresh) {
     : 'regime n/a';
   const note = a.verdict == 'BLOCKED' ? a.blockers.join(' | ')
     : (a.verdict == 'THIN' ? 'R too thin to pay the spread' : a.what);
+  /*
+  THE GREEN CANDLE CHECKLIST. Seven ticks on the candle that fired the
+  setup, each one hoverable for the number behind it. Ticks only -- the
+  server does not gate on any of them, so a 2/7 TAKE is still a TAKE and
+  a 7/7 BLOCKED is still blocked. The score is there to be read, not
+  obeyed. Rows written before the checklist existed have no `greens`, so
+  the line is left out rather than faked.
+  */
+  const gt = a.greens
+    ? `<span class="gt" title="the green candle checklist — ticks only, nothing here blocks an alert or an order">`
+      + `<b>green candle ${a.greens.score}/${a.greens.of}</b>`
+      + a.greens.ticks.map(t =>
+          `<i class="${t.ok ? 'gok' : 'gno'}" title="${esc(t.label)} — ${esc(t.detail || '')}">`
+          + `${t.ok ? '✓' : '✗'} ${esc(t.label)}</i>`).join('')
+      + `</span>`
+    : '';
   return `<div class="row ${cls}${fresh ? ' fresh' : ''}">`
     + `<span class="t">${a.at.slice(11, 16)}</span>`
     + `<span class="v">${a.verdict}</span>`
@@ -7686,6 +7710,7 @@ function setupRow(a, fresh) {
     weight on the eye. Rows written before familiar.js existed simply
     do not have it, so the line is left out rather than faked.
     */
+    + gt
     + (a.familiar && a.familiar.line
         ? `<span class="hist" title="from tradeLog.json priced through charges.js, and from past setups that have a forward price stamped on them">📖 ${esc(a.familiar.line)}</span>`
         : '')

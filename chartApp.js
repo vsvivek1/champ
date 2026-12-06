@@ -5618,7 +5618,19 @@ const SETUP_DEFAULTS = {
     // holdlow: this many red candles in a row, whose lowest low then holds
     // for this many completed minutes
     redRun: 3,
-    holdMin: 3
+    holdMin: 3,
+
+    /*
+    THE GREEN CANDLE CHECKLIST -- see greenTicks. Display only: not one of
+    these numbers can block an alert or an order, so changing them changes
+    what you are told, never what the app does.
+    */
+    tickNearPct: 0.5,      // how close to a level still counts as touching it
+    tickVolMult: 1,        // volume against the strike's own 20-bar median
+    tickOiLookMin: 5,      // minutes back for the OI comparison
+    tickBigBeat: 0.7,      // body must beat this share of today's red bodies
+    tickLlBars: 3,         // lower lows in a row needed before the candle
+    tickRangeBars: 20      // the range high the close has to clear
 };
 function readSetupCfg() {
     try { return { ...SETUP_DEFAULTS, ...JSON.parse(fs.readFileSync(SETUP_FILE, 'utf8')) }; }
@@ -5669,6 +5681,145 @@ function scoreSetupLog(token, ltp) {
         writeSetupLog(rows);
         familiar.forget();      // some setups just learned what they did
     }
+}
+
+/* ---------------------------------------------------------------------
+THE GREEN CANDLE CHECKLIST (06/12/2026, the user's own list).
+
+Every setup alert already said WHAT fired and whether the gate allows
+it. What it never said is whether the green candle in front of you looks
+like the ones that actually run. So this reads the signal candle itself
+and ticks seven things off, in the user's own words:
+
+  reject  the candle -- or the red one just before it -- was pushed back
+          up off a support: a clustered swing low, today's VWAP, or the
+          20-bar EMA. "Rejected from" means it TRADED into the level and
+          CLOSED back above it. A candle merely floating above a level
+          has not been rejected by anything, so it does not tick.
+  vol     volume at or above tickVolMult times this strike's own 20-bar
+          median volume.
+  oi      OI LOWER than it was tickOiLookMin minutes ago.
+  big     the green body, as a % of its own open, bigger than
+          tickBigBeat of today's red bodies. Compared as percentages,
+          because on an option a 2-rupee body means nothing on its own.
+  stopll  the bars before it were making a lower low every bar, and this
+          candle did not take the last one out. The staircase stopped.
+  hh      high above the previous candle's high.
+  brk     close above the nearest level it was under -- a clustered
+          resistance, or else the high of the last tickRangeBars bars.
+
+TICKS ONLY. NOTHING HERE BLOCKS AN ALERT OR AN ORDER, and that is
+deliberate, because two items on the list disagree with this app's own
+measurements. volume-oi-first-green-candle-30pct.md measured every first
+green candle on 02/12/2026: the starter of a +30% move carried BELOW
+median volume (0 of the 108 candles with 2x median volume ran at all)
+and RISING OI (+1.31% against +0.40%). So `vol` and `oi` as written tick
+on the opposite of what paid. They are shown and counted because the
+user asked for the list; they are not enforced for the same reason.
+Read the score, do not obey it.
+
+The live (forming) minute has no volume -- speedgreen reads that bar --
+so `vol` reports "no volume on the forming minute" instead of faking a
+cross. An un-tickable item is never counted as a tick.
+--------------------------------------------------------------------- */
+function medianOf(a) {
+    if (!a || !a.length) return 0;
+    const s = a.slice().sort((x, y) => x - y);
+    return s[Math.floor(s.length / 2)];
+}
+
+function greenTicks(token, bar, hist, lv, cfg) {
+    if (!bar || !hist || hist.length < 5) return null;
+    if (!(bar.close > bar.open)) return null;          // the list is about a GREEN candle
+    const prev = hist[hist.length - 1];
+    const ticks = [];
+    const add = (code, label, ok, detail) => ticks.push({ code, label, ok: !!ok, detail });
+    const touches = (b, price) => b.low <= price * (1 + cfg.tickNearPct / 100);
+    const px = v => +Number(v).toFixed(2);          // prices in the detail lines, not float dust
+
+    /* 1. off a rejection point -------------------------------------- */
+    let pv = 0, vv = 0;
+    for (const b of hist) {
+        pv += ((b.high + b.low + b.close) / 3) * (b.volume || 0);
+        vv += (b.volume || 0);
+    }
+    const vwap = vv > 0 ? +(pv / vv).toFixed(2) : null;
+    const en = Math.min(20, hist.length), k = 2 / (en + 1);
+    let em = hist[hist.length - en].close;
+    for (const b of hist.slice(-en)) em = b.close * k + em * (1 - k);
+    const ema = +em.toFixed(2);
+    const sup = [];
+    if (vwap != null) sup.push({ name: `VWAP ${vwap}`, price: vwap });
+    sup.push({ name: `${en}-bar EMA ${ema}`, price: ema });
+    for (const L of ((lv && lv.supports) || []).slice(0, 4))
+        sup.push({ name: `support ${L.price}${L.touches ? ` (${L.touches}t)` : ''}`, price: L.price });
+    const rej = sup.filter(L =>
+        (touches(bar, L.price) && bar.close > L.price)
+        || (prev.close < prev.open && touches(prev, L.price) && prev.close > L.price));
+    add('reject', 'off a rejection point', rej.length,
+        rej.length ? `pushed back up off ${rej.map(L => L.name).join(', ')}`
+                   : `no support within ${cfg.tickNearPct}% of the low ${px(bar.low)}`);
+
+    /* 2. good volume ------------------------------------------------- */
+    const vols = hist.slice(-20).map(b => b.volume || 0).filter(v => v > 0);
+    const medVol = medianOf(vols);
+    const bv = bar.volume || 0;
+    const volX = (medVol > 0 && bv > 0) ? +(bv / medVol).toFixed(2) : null;
+    add('vol', 'good volume', volX != null && volX >= cfg.tickVolMult,
+        volX == null ? 'no volume on the forming minute'
+                     : `${volX}x its own 20-bar median (${bv} vs ${medVol})`);
+
+    /* 3. OI falling -------------------------------------------------- */
+    const oa = oiSeries.get(Number(token)) || [];
+    const oiNow = oa.length ? oa[oa.length - 1] : null;
+    const oiThen = oiNow ? oa.find(r => r.min >= oiNow.min - cfg.tickOiLookMin && r.min < oiNow.min) : null;
+    const oiPct = (oiNow && oiThen && oiThen.oi > 0)
+        ? +(((oiNow.oi - oiThen.oi) / oiThen.oi) * 100).toFixed(2) : null;
+    add('oi', 'OI falling', oiPct != null && oiPct < 0,
+        oiPct == null ? 'not enough OI samples yet'
+                      : `${oiPct >= 0 ? '+' : ''}${oiPct}% over ${oiNow.min - oiThen.min} min`);
+
+    /* 4a. bigger than most red candles ------------------------------- */
+    const body = bar.open > 0 ? ((bar.close - bar.open) / bar.open) * 100 : 0;
+    const reds = hist.filter(b => b.close < b.open && b.open > 0)
+        .map(b => ((b.open - b.close) / b.open) * 100);
+    const beat = reds.length ? reds.filter(r => r < body).length / reds.length : 0;
+    add('big', 'bigger than most red candles', reds.length >= 3 && beat >= cfg.tickBigBeat,
+        reds.length < 3 ? 'not enough red candles yet today'
+            : `body +${body.toFixed(2)}% is bigger than ${Math.round(beat * 100)}% of today's ${reds.length} red bodies`);
+
+    /* 4b. it stopped the lower lows ---------------------------------- */
+    let ll = 0;
+    for (let i = hist.length - 1; i > 0; i--) {
+        if (hist[i].low < hist[i - 1].low) ll++; else break;
+    }
+    add('stopll', 'stopped the lower lows', ll >= cfg.tickLlBars && bar.low >= prev.low,
+        ll < cfg.tickLlBars
+            ? `only ${ll} lower low${ll == 1 ? '' : 's'} into it, need ${cfg.tickLlBars}`
+            : (bar.low >= prev.low
+                ? `${ll} lower lows down to ${px(prev.low)}, this candle held at ${px(bar.low)}`
+                : `${ll} lower lows and this candle made another at ${px(bar.low)}`));
+
+    /* 5. higher high -------------------------------------------------- */
+    add('hh', 'higher high', bar.high > prev.high,
+        `high ${px(bar.high)} against the previous high ${px(prev.high)}`);
+
+    /* 6. closed over a resistance, or out of the range ---------------- */
+    const rb = hist.slice(-cfg.tickRangeBars);
+    const rangeHi = +Math.max(...rb.map(b => b.high)).toFixed(2);
+    const cleared = ((lv && lv.resistances) || [])
+        .filter(L => prev.close < L.price && bar.close > L.price).pop();
+    const outOfRange = bar.close > rangeHi;
+    add('brk', 'closed over resistance / out of the range', cleared || outOfRange,
+        cleared ? `closed ${px(bar.close)} over ${px(cleared.price)}${cleared.touches ? ` (${cleared.touches}t)` : ''}`
+            : (outOfRange ? `closed ${px(bar.close)} over the ${rb.length}-bar high ${rangeHi}`
+                          : `still inside the ${rb.length}-bar range, high ${rangeHi}`));
+
+    return {
+        score: ticks.filter(t => t.ok).length, of: ticks.length, ticks,
+        vwap, ema,
+        bar: { open: px(bar.open), high: px(bar.high), low: px(bar.low), close: px(bar.close) },
+    };
 }
 
 const setupLastMin = new Map();          // token -> last minute scanned
@@ -5891,6 +6042,22 @@ async function checkSetups(token, ltp) {
         };
 
         /*
+        THE GREEN CANDLE CHECKLIST on the candle that fired this setup.
+        speedgreen reads the minute IN PROGRESS, so its signal bar is the
+        live one and every completed bar is history; every other kind
+        fires off the last COMPLETED bar, so that one is the signal and
+        history stops one bar earlier.
+        */
+        try {
+            const sigBar = h.kind == 'speedgreen' ? liveBar : last;
+            const sigHist = h.kind == 'speedgreen' ? c : c.slice(0, -1);
+            row.greens = greenTicks(token, sigBar, sigHist, lv, cfg);
+        } catch (e) {
+            // a broken checklist must not stop a live alert
+            console.log('green checklist failed --', e.message || e);
+        }
+
+        /*
         HAVE I DONE THIS BEFORE.
 
         The setup row said what the plan was and never said what the
@@ -5916,6 +6083,8 @@ async function checkSetups(token, ltp) {
             + (rr != null ? ` — stop ${ps.stop}, partial ${target}, ${rr}R` : ' — no partial above')
             + ` — ${verdict}` + (g.blocked ? ': ' + row.blockers.join(' | ') : ''));
         if (row.familiar) console.log(`   📖 ${row.familiar.line}`);
+        if (row.greens) console.log('   green candle ' + row.greens.score + '/' + row.greens.of + ': '
+            + row.greens.ticks.map(t => (t.ok ? 'YES ' : 'no  ') + t.label).join(', '));
 
         const rows = readSetupLog();
         rows.push(row);
@@ -5938,6 +6107,7 @@ async function checkSetups(token, ltp) {
             alertPhone(`\u{1F514} ${h.kind.toUpperCase()} ${inst.tradingsymbol}`,
                 `@ ${row.ltp} \u2014 ${h.what}`
                 + (rr != null ? ` \u2014 stop ${ps.stop}, ${rr}R` : '')
+                + (row.greens ? ` \u2014 checklist ${row.greens.score}/${row.greens.of}` : '')
                 + (row.familiar && row.familiar.line ? `\n\u{1F4D6} ${row.familiar.line}` : ''),
                 { key: `setup:${inst.tradingsymbol}:${h.kind}` });
         }
