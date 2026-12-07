@@ -184,12 +184,14 @@
   CHART SCREEN (03/12/2026: "need a button to open the chart view in a
   single full screen mode with all features"). One button on the tab bar
   puts all three charts on the whole screen. Nothing is taken off the
-  page: the tab bar, the control row, the trading panel and the strike
-  strip move into the left drawer, one tab each, so every feature --
-  Load, the filter row, quick buy/sell, tf pickers, positions, EXIT ALL,
-  line drags -- works exactly as before, only bigger. Each chart
-  re-measures itself through its own ResizeObserver, so no size is
-  hard-coded here.
+  page: the tab bar, the control row, the trading panel, the strike strip
+  AND every reading room -- auto run, signals, scanner, trade analysis,
+  failed days, P&L history, last trade, SL wide log, exits, rules, theory
+  -- move into the left drawer, one tab each, so every feature works
+  exactly as before, only bigger. Each chart re-measures itself through
+  its own ResizeObserver, so no size is hard-coded here.
+
+  One list drives all of it: CS_PANES in the script. See the note there.
   */
   body.cscreen { height:100vh; overflow:hidden; display:flex; flex-direction:row; }
   body.cscreen #topTabs { display:none; }
@@ -201,11 +203,13 @@
   #csSide { display:none; }
   body.cscreen #csSide { display:flex; order:-1; flex:0 0 auto; height:100vh;
       background:var(--panel); border-right:1px solid var(--border); }
-  #csRail { flex:0 0 auto; width:104px; display:flex; flex-direction:column; gap:4px;
+  #csRail { flex:0 0 auto; width:116px; display:flex; flex-direction:column; gap:3px;
       padding:6px; overflow:auto; }
-  #csRail button { width:100%; text-align:left; font-size:11px; font-weight:600; padding:5px 7px; }
+  #csRail button { width:100%; text-align:left; font-size:10.5px; font-weight:600; padding:4px 6px; }
   #csRail button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
-  #csRail .rsep { flex:1 1 auto; }
+  #csRail .rsep { flex:1 1 auto; min-height:6px; }
+  /* a thin line between the groups: the desk, then the reading rooms */
+  #csRail .rgap { height:1px; background:var(--border); margin:4px 0; flex:0 0 auto; }
   /* the rail EXIT ALL: red, centred, greyed while nothing is open, blinking
      once it is armed so a half-pressed button is never mistaken for idle */
   #csRail #csExitAll { text-align:center; font-size:11px; padding:7px; margin-bottom:2px; }
@@ -234,15 +238,25 @@
   #csDrawer #topTabs .tsep, #csDrawer #topTabs > span[style] { display:none; }
   #csDrawer #topTabs #brand { width:100%; }
   body.cscreen .fx, body.cscreen .nt { display:none; }   /* the chart is already full */
-  /* alerts (auto run), signals and the scanner are full-page overlays on the
-     normal page. In chart screen they are left tabs instead, so the charts
-     stay in full view behind them (03/12/2026). */
-  #csDrawer #autoView, #csDrawer #signalsView, #csDrawer #scanView {
+  /* EVERY reading room -- auto run, signals, scanner, trade analysis, failed
+     days, P&L history, last trade, SL wide log, exits, rules, theory -- is a
+     full-page overlay on the normal page. In chart screen each one is a left
+     tab instead, so the charts stay in full view behind it (03/12/2026, and
+     07/12/2026: "all feature in combined view is not in new tab view").
+     The rule hangs on the PANE, not on the moved node: openAna() and
+     openReview() both do el.className = 'open', which would wipe a class
+     put on the node itself. buildCsRail() marks the pane .csviewpane from
+     the registry, so a new reading room is styled here by adding its one
+     line to CS_PANES. */
+  #csDrawer .cspane.csviewpane > * {
       position:static; inset:auto; top:auto; z-index:auto; background:transparent;
-      padding:8px 2px 16px; overflow:visible; }
-  #csDrawer .cspane.on > #autoView, #csDrawer .cspane.on > #signalsView,
-  #csDrawer .cspane.on > #scanView { display:block; }
+      padding:8px 2px 16px; overflow:visible; display:none; }
+  #csDrawer .cspane.csviewpane.on > * { display:block; }
   #csDrawer .rvClose { display:none; }          /* the rail is the way out */
+  /* a reading room is tables and prose, not a control column: give it room.
+     340px is right for the controls, the panel and the strike chain; it cuts
+     an exits or P&L table in half. */
+  body.cscreen.csWide #csDrawer { width:min(780px,56vw); }
   #csDrawer #autoLayout { display:block; margin:0; }
   #csDrawer #autoLayout #apFeed { max-height:40vh; }
   #csDrawer table { width:100%; font-size:11px; }
@@ -1490,13 +1504,12 @@
       <button data-only="1" title="only the CE chart">CE</button>
       <button data-only="2" title="only the PE chart">PE</button>
     </div>
-    <button class="cst sec on" data-pane="ctl" title="index, Load, timeframe, the chart filter and the exit knobs">controls</button>
-    <button class="cst sec" data-pane="trade" title="positions, target, SL, EXIT ALL, the message line">trade</button>
-    <button class="cst sec" data-pane="strikes" title="this expiry's chain — tap a strike to load that leg">strikes</button>
-    <button class="cst sec" data-pane="alerts" title="auto run: the autopilot, its settings, the gates and every alert">alerts</button>
-    <button class="cst sec" data-pane="signals" title="the signal list">signals</button>
-    <button class="cst sec" data-pane="scan" title="the scanner">scanner</button>
-    <button class="cst sec" data-pane="tabs" title="the rest of the top bar: the reading rooms, light/dark">more</button>
+    <!-- The tab buttons are NOT written here. buildCsRail() makes one per
+         entry in CS_PANES, so a feature added to that one list turns up in
+         chart screen by itself. Before this they were typed out here AND in
+         the drawer below AND in a loader map, and the three lists drifted
+         apart -- which is how the reading rooms ended up missing from the
+         new-tab view (07/12/2026). -->
     <span class="rsep"></span>
     <!-- 04/12/2026 ("for orders in single chart view. need exit all button").
          In chart screen the EXIT ALL button was inside the trade tab, so
@@ -1507,15 +1520,8 @@
     <button id="csShut" class="sec" title="fold the drawer away — only the rail stays">&lsaquo; fold</button>
     <button id="csExit" class="sec" title="back to the normal page (Esc)">✕ exit</button>
   </div>
-  <div id="csDrawer">
-    <div class="cspane on" id="csPaneCtl"></div>
-    <div class="cspane" id="csPaneTrade"></div>
-    <div class="cspane" id="csPaneStrikes"></div>
-    <div class="cspane" id="csPaneAlerts"></div>
-    <div class="cspane" id="csPaneSignals"></div>
-    <div class="cspane" id="csPaneScan"></div>
-    <div class="cspane" id="csPaneTabs"></div>
-  </div>
+  <!-- also filled by buildCsRail(): one .cspane per entry in CS_PANES -->
+  <div id="csDrawer"></div>
 </div>
 
 <!--
@@ -2354,7 +2360,14 @@ function setFull(box) {
     box.appendChild(panel);
     document.body.style.overflow = 'hidden';
   } else {
-    document.body.insertBefore(panel, document.querySelector('.charts'));
+    /* Back to its own place: after the header, BEFORE the strike strip.
+       Plain "before .charts" dropped it under the strip instead, so every
+       exit from full view or chart screen quietly re-ordered the page
+       (07/12/2026). In chart screen the strip is sitting in the left
+       drawer, so fall back to .charts, which is always a child of body. */
+    const strip = document.getElementById('strikeStrip');
+    const home = strip && strip.parentNode === document.body ? strip : document.querySelector('.charts');
+    document.body.insertBefore(panel, home);
     document.body.style.overflow = '';
   }
 }
@@ -2398,27 +2411,119 @@ exit. A placeholder marks each node's home, so the page comes back exactly
 as it was however the mode is left (button, Esc, or the browser's own way
 out of full screen).
 */
+/*
+THE ONE REGISTRY (07/12/2026: "all feature in combined view is not in new
+tab view. whenever we make any change we make it reflect there also").
+
+There used to be four lists of the same thing: the rail buttons in the
+HTML, the drawer panes in the HTML, CS_PANES here, and CS_LOAD. A feature
+added to the normal page had to be typed into all four or it simply did
+not exist in chart screen -- and that is exactly what happened to the
+reading rooms. Trade analysis, failed days, P&L history, last trade, SL
+wide log, exits, rules and theory were never moved, so in chart screen
+they opened as full-page overlays ON TOP of the charts and the rail.
+
+Now there is one list. buildCsRail() makes the button and the pane from
+it, csMoveIn() moves the node, csTab() runs the loader, and the top bar
+is re-pointed at it. To give chart screen a new feature, add one line.
+
+  key    the rail tab name, also the pane id suffix
+  sel    what to move into the drawer. Left out when the tab shares a
+         node with an earlier tab (failed days re-uses #analysis)
+  pane   the key whose pane this tab shows; defaults to key
+  label  what the rail button says
+  title  the button's tooltip
+  view   true for a full-page reading room. Its pane is marked
+         .csviewpane, which un-fixes whatever sits in it, and the drawer
+         opens wide for it
+  tab    the matching top-bar button id, so a click up there opens the
+         left tab instead of an overlay while chart screen is on
+  load   run when the tab is picked -- the same opener the top bar uses
+*/
 const CS_PANES = [
-  { sel: 'body > header', pane: 'csPaneCtl'     },   // <header> carries no id
-  { sel: '#panel',        pane: 'csPaneTrade'   },
-  { sel: '#strikeStrip',  pane: 'csPaneStrikes' },
-  { sel: '#autoView',     pane: 'csPaneAlerts'  },   // the alerts and the autopilot
-  { sel: '#signalsView',  pane: 'csPaneSignals' },
-  { sel: '#scanView',     pane: 'csPaneScan'    },
-  { sel: '#topTabs',      pane: 'csPaneTabs'    },
+  { key: 'ctl',     sel: 'body > header', label: 'controls',
+    title: 'index, Load, timeframe, the chart filter and the exit knobs', tab: 'tabFloor' },
+  { key: 'trade',   sel: '#panel',        label: 'trade',
+    title: 'positions, target, SL, EXIT ALL, the message line' },
+  { key: 'strikes', sel: '#strikeStrip',  label: 'strikes',
+    title: "this expiry's chain — tap a strike to load that leg" },
+
+  { key: 'alerts',  sel: '#autoView',     label: 'auto run',   view: true, tab: 'tabAuto',
+    title: 'auto run: the autopilot, its settings, the gates and every alert',
+    load: () => openAuto() },
+  { key: 'signals', sel: '#signalsView',  label: 'signals',    view: true, tab: 'tabSignals',
+    title: 'the signal list', load: () => openSignals() },
+  { key: 'scan',    sel: '#scanView',     label: 'scanner',    view: true, tab: 'tabScan',
+    title: 'the scanner', load: () => openScan() },
+
+  { key: 'analysis', sel: '#analysis',    label: 'analysis',   view: true, tab: 'tabAna',
+    title: 'trade analysis — every day, trade by trade', load: () => openAna(false) },
+  // the same node as analysis, opened with the failed-only filter on
+  { key: 'failed',   pane: 'analysis',    label: 'failed days', tab: 'tabFail',
+    title: 'the days that lost, and what they had in common', load: () => openAna(true) },
+  { key: 'pnl',      sel: '#pnlView',     label: 'P&L',        view: true, tab: 'tabPnl',
+    title: 'P&L history, day by day', load: () => openPnl() },
+  { key: 'review',   sel: '#review',      label: 'last trade', view: true, tab: 'tabReview',
+    title: 'the last trade pulled apart', load: () => openReview(null) },
+  { key: 'slw',      sel: '#slwView',     label: 'SL wide',    view: true, tab: 'tabSlw',
+    title: 'the SL wide log — every stop the cap had to pull in', load: () => openSlw() },
+
+  { key: 'exits',    sel: '#exitsView',   label: 'exits',      view: true, tab: 'tabExits',
+    title: 'the exit board — every way an open position can close', load: () => openExits() },
+  { key: 'rules',    sel: '#rulesView',   label: 'rules',      view: true, tab: 'tabRules',
+    title: 'the rules the guard and the autopilot run on', load: () => openRules() },
+  { key: 'theory',   sel: '#theoryView',  label: 'theory',     view: true, tab: 'tabTheory',
+    title: 'why the rules are what they are', load: () => openTheory() },
+
+  { key: 'tabs',     sel: '#topTabs',     label: 'more',
+    title: 'the rest of the top bar: auto run chip, light/dark' },
 ];
-/* a pane that has to be filled before it is any use: picking the tab runs
-   the same loader the top bar would have run */
-const CS_LOAD = { alerts: 'openAuto', signals: 'openSignals', scan: 'openScan' };
+// a thin line on the rail before these tabs, to group the desk / the record / the book
+const CS_GAP_BEFORE = { alerts: 1, exits: 1, tabs: 1 };
+
+const csByKey = {};
+const csByTab = {};
+CS_PANES.forEach(e => { csByKey[e.key] = e; if (e.tab) csByTab[e.tab] = e.key; });
+const csPaneId = key => 'csPane_' + key;
+
+/* The rail buttons and the drawer panes, both from CS_PANES. Runs once at
+   script time -- the nodes have to exist before csMoveIn() looks for them. */
+function buildCsRail() {
+  const rail = document.getElementById('csRail');
+  const drawer = document.getElementById('csDrawer');
+  const sep = rail.querySelector('.rsep');
+  CS_PANES.forEach(e => {
+    if (CS_GAP_BEFORE[e.key]) {
+      const line = document.createElement('div');
+      line.className = 'rgap';
+      rail.insertBefore(line, sep);
+    }
+    const b = document.createElement('button');
+    b.className = 'cst sec' + (e.key == 'ctl' ? ' on' : '');
+    b.dataset.pane = e.key;
+    b.title = e.title || e.label;
+    b.textContent = e.label;
+    rail.insertBefore(b, sep);
+    // a tab that shares another tab's node does not get a pane of its own
+    if (!e.sel) return;
+    const d = document.createElement('div');
+    d.className = 'cspane' + (e.view ? ' csviewpane' : '') + (e.key == 'ctl' ? ' on' : '');
+    d.id = csPaneId(e.key);
+    drawer.appendChild(d);
+  });
+}
+buildCsRail();
+
 const csHome = [];            // one placeholder per moved node, same order
 
 function chartScreenOn() { return document.body.classList.contains('cscreen'); }
 
 function csMoveIn() {
   if (csHome.length) return;                 // already in the drawer
-  CS_PANES.forEach(({ sel, pane }, i) => {
-    const node = document.querySelector(sel);
-    const box  = document.getElementById(pane);
+  CS_PANES.forEach((e, i) => {
+    if (!e.sel) return;                      // a tab sharing another tab's node
+    const node = document.querySelector(e.sel);
+    const box  = document.getElementById(csPaneId(e.key));
     if (!node || !box) return;
     const mark = document.createComment('cs-home:' + i);
     node.parentNode.insertBefore(mark, node);
@@ -2453,13 +2558,18 @@ function csOnly(slot) {
 }
 
 function csTab(which) {
+  const e = csByKey[which];
+  if (!e) return;
   document.querySelectorAll('#csRail .cst').forEach(b => b.classList.toggle('on', b.dataset.pane == which));
   document.querySelectorAll('#csDrawer .cspane').forEach(p => p.classList.remove('on'));
-  const pane = document.getElementById('csPane' + which.charAt(0).toUpperCase() + which.slice(1));
+  const pane = document.getElementById(csPaneId(e.pane || e.key));
   if (pane) pane.classList.add('on');
   document.body.classList.remove('csShut');   // picking a tab opens the drawer
-  const fn = CS_LOAD[which];
-  if (fn && typeof window[fn] == 'function') { try { window[fn](); } catch (e) {} }
+  // a reading room is tables and prose, so the drawer opens wide for it
+  const host = csByKey[e.pane || e.key];
+  document.body.classList.toggle('csWide', !!(host && host.view));
+  // the same opener the top bar runs, so the pane is filled before it shows
+  if (e.load) { try { e.load(); } catch (err) { console.warn('cs load', which, err); } }
   csFit();
 }
 
@@ -2483,7 +2593,7 @@ function setChartScreen(on) {
     if (!document.fullscreenElement && el.requestFullscreen) el.requestFullscreen().catch(() => {});
   } else {
     csMoveBack();
-    b.classList.remove('cscreen', 'csShut');
+    b.classList.remove('cscreen', 'csShut', 'csWide');
     if (document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(() => {});
   }
   const btn = document.getElementById('screenBtn');
@@ -2497,15 +2607,34 @@ document.getElementById('csShut').onclick = () => { document.body.classList.togg
 document.querySelectorAll('#csPick button').forEach(b => {
   b.onclick = () => csOnly(b.dataset.only == 'all' ? null : parseInt(b.dataset.only, 10));
 });
-document.querySelectorAll('#csRail .cst').forEach(b => {
-  b.onclick = () => {
-    // the open tab clicked again folds the drawer, so the charts get it all
-    if (b.classList.contains('on') && !document.body.classList.contains('csShut')) {
-      document.body.classList.add('csShut'); csFit(); return;
-    }
-    csTab(b.dataset.pane);
-  };
+document.getElementById('csRail').addEventListener('click', ev => {
+  const b = ev.target.closest('.cst');
+  if (!b) return;
+  // the open tab clicked again folds the drawer, so the charts get it all
+  if (b.classList.contains('on') && !document.body.classList.contains('csShut')) {
+    document.body.classList.add('csShut'); csFit(); return;
+  }
+  csTab(b.dataset.pane);
 });
+
+/*
+The top bar still works in chart screen -- it is sitting in the "more" tab.
+But its buttons open full-page overlays, which in chart screen would cover
+the charts and the rail. So a click up there is caught on the way down and
+turned into the matching left tab. The mapping comes from the same
+registry, so a new reading room is re-pointed without touching this.
+
+Buttons with no registry entry (the auto run chip, light/dark, the chart
+screen button itself) are left alone and do their own job.
+*/
+document.getElementById('topTabs').addEventListener('click', ev => {
+  if (!chartScreenOn()) return;
+  const b = ev.target.closest('button');
+  if (!b || !csByTab[b.id]) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  csTab(csByTab[b.id]);
+}, true);
 
 // Esc, or the browser's own way out of full screen, comes back to the page
 document.addEventListener('keydown', e => { if (e.key == 'Escape' && chartScreenOn()) setChartScreen(false); });
