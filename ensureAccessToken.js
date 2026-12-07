@@ -65,6 +65,36 @@ out the same cooldown and exits cheaply instead.
 */
 const COOLDOWN_FILE = path.join(__dirname, '.loginCooldown.json');
 
+/*
+OFF SWITCH for the automatic login.
+
+Sometimes the login must not run at all: the TOTP secret is being changed,
+Kite is doing maintenance, or I simply want to log in by hand and keep
+that one session. Before this, there was no way to stop it -- guardRefresh
+calls in every 15 seconds and would keep opening Chrome.
+
+Two ways to turn it off, both checked on every call so a change takes
+effect without a restart:
+
+  - a file named autologin.off in this folder (survives a pm2 restart)
+  - AUTOLOGIN=off in the environment
+
+When it is off, nothing is spawned. A token that is already in the
+database for today is still returned, so a session I made by hand keeps
+working; with no such token the answer is -1 and the caller decides.
+*/
+const OFF_FILE = path.join(__dirname, 'autologin.off');
+
+function autologinOff() {
+    if (String(process.env.AUTOLOGIN || '').toLowerCase() === 'off') return true;
+    try {
+        require('fs').accessSync(OFF_FILE);
+        return true;
+    } catch (e) {
+        return false;   // no file, so the login is allowed
+    }
+}
+
 function readCooldown() {
     try {
         const saved = JSON.parse(require('fs').readFileSync(COOLDOWN_FILE, 'utf8'));
@@ -147,6 +177,20 @@ async function ensureTodaysAccessToken({ force = false } = {}) {
         if (hasToken(have)) return have;
     }
 
+    /*
+    Off switch. Checked after the read above on purpose: a token already
+    written for today (by hand, or by an earlier login) is still handed
+    back. Only the spawning of a new login is stopped.
+    */
+    if (autologinOff()) {
+        console.log('🔒 autologin is OFF (autologin.off file or AUTOLOGIN=off) -- not running login.js');
+        if (force) {
+            const have = await getTodaysAccessToken();
+            if (hasToken(have)) return have;
+        }
+        return -1;
+    }
+
     const sinceFail = Date.now() - lastFailAt;
     if (lastFailAt && sinceFail < LOGIN_COOLDOWN_MS) {
         const wait = Math.ceil((LOGIN_COOLDOWN_MS - sinceFail) / 1000);
@@ -193,6 +237,7 @@ function loginStatus() {
     return {
         running: !!inFlight,
         lastError: lastError || null,
+        disabled: autologinOff(),
         cooldownSecondsLeft: lastFailAt
             ? Math.max(0, Math.ceil((LOGIN_COOLDOWN_MS - (Date.now() - lastFailAt)) / 1000))
             : 0,
