@@ -999,6 +999,8 @@
   #capBig.none { background:rgba(239,83,80,.18); color:var(--red); }
   #lockBig { font:800 20px/1 system-ui,sans-serif; padding:3px 9px; border-radius:5px;
       background:rgba(239,83,80,.20); color:var(--red); white-space:nowrap; }
+  /* the same slot says the opposite thing while a short covering fire runs */
+  #lockBig.open { background:rgba(38,166,154,.20); color:var(--green); }
   /*
   DEFINITE DANGER (02/12/2026: "if there is any defenite danger for buying
   show as message with red blinking", "as if buying at that time"). Only
@@ -5347,7 +5349,37 @@ function deadChartCheck() {
   };
 }
 
-function gateBlocked() { return !!(gateState && gateState.blocked) || lockedNow(); }
+/*
+IS A SHORT COVERING FIRE LIVE RIGHT NOW?
+
+The server sends shortCover on every gate reply: { token, tradingsymbol,
+why, age } while one of its own clear OI fires is still inside
+clearOpenMin, null otherwise. While it is set, EVERY veto is off -- server
+side and here.
+
+This page had three locks of its own that the server's waiver could not
+reach, which is why the screen still said locked after the rules had
+already stood aside (user, 07/12/2026: "u still locked trading on short
+covering"):
+
+  lockedNow()        its own countdown of the exit lockout
+  deadChartCheck()   its own flat-tape opinion
+  redCandleCheck()   its own red-bar veto on the slot
+
+All three now stand aside with the rest of them. The page must never be
+stricter than the thing actually placing the order -- a button greyed here
+sends the trade to Kite, which is the whole reason noVeto exists.
+*/
+function scLive() { return (gateState && gateState.shortCover) || null; }
+function scWhy() {
+  const sc = scLive();
+  return sc ? `SHORT COVERING on ${sc.tradingsymbol || 'this strike'} ${sc.age}m ago (${sc.why}) — every veto is off` : '';
+}
+
+function gateBlocked() {
+  if (scLive()) return false;
+  return !!(gateState && gateState.blocked) || lockedNow();
+}
 
 /*
 PLAIN WORDS (09/11/2026). The rule labels are exact but read like a
@@ -5409,12 +5441,19 @@ green while the PE bar is red -- so the buttons are greyed per slot now
 instead of all together. Everything else still applies to both.
 */
 function greyBuys() {
-  const dead = !deadChartCheck().ok;
-  const off = gateBlocked() || dead;
-  const why = gateReasons().join(' | ') || (dead ? 'chart is dead' : '');
+  /*
+  A live short covering fire stands every one of this page's own locks
+  down too -- the dead-chart opinion and the red-candle veto included. See
+  scLive(). Nothing is greyed and nothing is oranged: the buttons are
+  plain buy buttons for those minutes.
+  */
+  const sc = scLive();
+  const dead = sc ? false : !deadChartCheck().ok;
+  const off = sc ? false : (gateBlocked() || dead);
+  const why = sc ? '' : (gateReasons().join(' | ') || (dead ? 'chart is dead' : ''));
   for (const b of document.querySelectorAll('button.qb')) {
     const slot = Number(b.dataset.slot || 0);
-    const rc = slot ? redCandleCheck(slot) : { ok: true };
+    const rc = (slot && !sc) ? redCandleCheck(slot) : { ok: true };
     // B1 is the one-lot test press: it waives the tape rules server-side,
     // so greying it here would hide a button that in fact still works
     const stop = b.dataset.lots ? false : (off || !rc.ok);
@@ -5427,7 +5466,7 @@ function greyBuys() {
          + [why, rc.ok ? '' : rc.detail].filter(Boolean).join(' | '))
       : stop
       ? ('NO TRADE: ' + [why, rc.ok ? '' : rc.detail].filter(Boolean).join(' | '))
-      : (b.dataset.hint || '');
+      : (sc ? scWhy() : (b.dataset.hint || ''));
   }
 }
 
@@ -5443,8 +5482,9 @@ never has its own opinion about which rule is serious.
 */
 function dangerRows() {
   const na = c => /^n\/a/.test(c.detail || '');
+  // a row the short covering fire stood aside is not a danger any more
   return (gateState && gateState.checks || [])
-    .filter(c => (c.gravity || 0) >= 4 && !c.ok && !na(c));
+    .filter(c => (c.gravity || 0) >= 4 && !c.ok && !na(c) && !c.scOpen);
 }
 /*
 FOMO IS A DANGER TOO (02/12/2026: "i mean fomo in play that aslo").
@@ -5504,14 +5544,24 @@ function paintGate() {
   will be fucked"). Every other rule only warns now, so the bar must not say
   "NOT BLOCKED" while the server is refusing every entry.
   */
+  /*
+  Read `blocked`, NOT `!ok`. A row waived by a short covering fire still
+  reports ok:false -- the test genuinely failed, and the checklist must
+  keep saying so -- but it no longer blocks. Reading !ok here was the bug:
+  the banner shouted TRADING LOCKED and "every entry is refused" while the
+  server had already stood the rule aside.
+  */
   const capHard = gateState.settings && gateState.settings.capHard !== false;
-  const clock = (gateState.checks || []).find(c => !c.ok
+  const clock = scLive() ? null : (gateState.checks || []).find(c => c.blocked
     && (c.code == 'window' || (c.code == 'cap' && capHard)));
   const lb = document.getElementById('lockBig');
   if (lb) {
-    lb.style.display = clock ? '' : 'none';
-    lb.textContent = clock ? (clock.code == 'cap' ? '🔒 TRADES DONE FOR TODAY' : '🔒 TRADING LOCKED') : '';
-    lb.title = clock ? `${clock.label} — ${clock.detail}` : '';
+    const sc = scLive();
+    lb.style.display = (clock || sc) ? '' : 'none';
+    lb.textContent = sc ? '🔓 SHORT COVERING — OPEN'
+      : clock ? (clock.code == 'cap' ? '🔒 TRADES DONE FOR TODAY' : '🔒 TRADING LOCKED') : '';
+    lb.classList.toggle('open', !!sc);
+    lb.title = sc ? scWhy() : (clock ? `${clock.label} — ${clock.detail}` : '');
   }
   // the big trade count, right beside it
   const tb = document.getElementById('tradeBig');
@@ -5524,8 +5574,10 @@ function paintGate() {
       + (st.countFrom ? ` — counted from ${st.countFrom}, ${st.tradesAllDay} all day` : '');
   }
 
-  bar.className = (hard || !dead.ok) ? 'no' : 'ok';
-  bar.innerHTML = (clock
+  bar.className = scLive() ? 'ok' : ((hard || !dead.ok) ? 'no' : 'ok');
+  bar.innerHTML = (scLive()
+      ? `🔓 ${scWhy()} — entries are OPEN`
+      : clock
       ? `🔒 ${clock.label} — ${clock.code == 'cap'
           ? 'the day is over. Every entry is refused: hand, trigger, autopilot.'
           : 'DO NOT TRADE NOW. Every entry is refused: hand, trigger, autopilot.'}`
@@ -5923,6 +5975,10 @@ function blockedByGate(what, slot, warnOnly) {
   here and the click goes through — the server answers with the modal
   and, when allowed, the BUY ANYWAY — 1/4 QUANTITY question.
   */
+  if (scLive()) {
+    msg(`🔓 ${what}: ${scWhy()} — going straight through`);
+    return false;
+  }
   if (slot) {
     const rc = redCandleCheck(slot);
     if (!rc.ok) msg(`⚠ ${what}: ${rc.detail} — asking the server`);
@@ -6261,16 +6317,19 @@ the clock.
 */
 function paintLock() {
   const left = lockLeft(), el = document.getElementById('lockTxt');
-  el.classList.toggle('on', left > 0);
-  el.textContent = left > 0 ? `🔒 LOCKED ${mmss(left)}` : '';
+  // a short covering fire has already stood the lockout down server-side,
+  // so the countdown says so instead of claiming to be refusing entries
+  const scOn = !!scLive();
+  el.classList.toggle('on', left > 0 && !scOn);
+  el.textContent = left > 0 ? (scOn ? `🔓 lockout ${mmss(left)} — OPEN` : `🔒 LOCKED ${mmss(left)}`) : '';
   el.title = left > 0
     ? (lockWhy || '') + (lockClearWhy ? '\n' + lockClearWhy : '')
     : '';
   greyBuys();   // the buy buttons say no before you click them
   const big = document.getElementById('lockBig');
   if (big) {
-    big.classList.toggle('on', left > 0);
-    big.textContent = left > 0
+    big.classList.toggle('on', left > 0 && !scOn);
+    big.textContent = (left > 0 && !scOn)
       ? `🔒 New entries locked for ${mmss(left)} — ${lockWhy || 'last exit'}. `
         + (lockClearWhy ? lockClearWhy + '. ' : '')
         + 'Exits still work. Walk away from the keyboard.'

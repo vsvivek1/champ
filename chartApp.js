@@ -4258,7 +4258,16 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
     stays in the checklist and says the age of the fire, so the screen
     never shows a clock lock silently missing.
     */
-    const sc = clearShortCoverNow(stTok);
+    /*
+    With a symbol, the fire has to be on THAT strike. With no symbol the
+    caller is a readout (see clearShortCoverAnyNow), so any live fire
+    answers -- otherwise the page's own copy of this checklist shows every
+    clock row still blocking while the order path would allow it, which is
+    exactly the bug the user hit: "u still locked trading on short
+    covering".
+    */
+    const sc = clearShortCoverNow(stTok)
+        || (!tradingsymbol ? clearShortCoverAnyNow() : null);
     if (sc) {
         for (const c of chk) {
             if (!c.blocked) continue;
@@ -4267,8 +4276,8 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
             c.waived = true;
             c.scOpen = true;
             c.detail = (c.detail || '')
-                + ` — OPEN: short covering on this strike ${sc.age}m ago (${sc.why})`
-                + ' — every veto stands aside';
+                + ` — OPEN: short covering on ${sc.tradingsymbol || 'this strike'}`
+                + ` ${sc.age}m ago (${sc.why}) — every veto stands aside`;
         }
     }
 
@@ -5628,6 +5637,32 @@ Is there a live clear short covering fire on this token? Returns
 shows quotes it, so "why did the clock lock not block this" has an answer
 with a number in it.
 */
+/*
+The newest live clear fire on ANY token, or null.
+
+Needed because the page polls /api/noTrade with NO symbol in the query, so
+the token-scoped read above could never find anything and the screen kept
+saying "TRADING LOCKED" while the server would in fact have taken the
+order. Every no-symbol caller is a display or a settings endpoint -- the
+rules tab, the gate strip, the no-trade and countFrom saves -- and none of
+them can place an order, because an order needs the symbol. So answering
+"a short covering fire is live, on this strike" there is a readout, not a
+hole.
+*/
+function clearShortCoverAnyNow() {
+    let best = null;
+    for (const tok of oiClearFire.keys()) {
+        const f = clearShortCoverNow(tok);
+        if (!f) continue;
+        if (!best || f.min > best.min) {
+            const inst = instByToken.get(Number(tok));
+            best = { ...f, token: Number(tok),
+                     tradingsymbol: inst ? inst.tradingsymbol : String(tok) };
+        }
+    }
+    return best;
+}
+
 function clearShortCoverNow(token) {
     const t = Number(token);
     if (!(t > 0)) return null;
