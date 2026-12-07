@@ -3375,6 +3375,42 @@ const NO_BLIND_WAIVE = ['dayloss', 'streak', 'cap', 'lock', 'guarded',
     'open_count', 'same_symbol', 'premium', 'minprice', 'slwide', 'runup'];
 
 /*
+THE CLEAR SHORT COVERING OPENING (07/12/2026, user's instruction: "time
+break hour break or number of trade break shall not applicable to clear
+short covering signal").
+
+Three rules, and only these three, stand aside when the server's own OI
+detector has just fired a CLEAR short covering signal on this strike:
+
+  window  the clock lock (10:30-14:15)
+  open    no entry before 09:20
+  lunch   the lunch-hour window
+  late    no entry after 15:10
+  cap     max trades a day
+
+Why these: all five are statements about the CLOCK or the COUNTER, not
+about this trade. They exist because an average minute inside those
+windows, or an eleventh trade on an average day, is a bad bet. A short
+unwinding is not an average minute -- it is the one move that pays a long
+option fastest, and it does not wait for 14:15 or for the counter to
+reset. Refusing it is refusing the whole reason the detector exists.
+
+WHAT DOES NOT STAND ASIDE, and this is the point: the day loss cap, the
+loss streak and the exit lockout. Those three are about the ACCOUNT, not
+the clock. A clear signal does not make a bleeding day safe, and the one
+thing a run of losses proves is that today's reads are wrong -- including
+this one. Every tape gate (chop, wrongway, slwide, runup, thin...) also
+stands exactly as before: the waiver opens a door, it does not vouch for
+what is behind it.
+
+This deliberately bypasses NO_BLIND_WAIVE for `cap`. That list stops a
+SETUP from voting itself past the money rules; this is not a setup asking,
+it is the server's own measurement of OI on this very token, held to a
+higher bar than the fire itself. Nothing a caller passes can turn it on.
+*/
+const SC_OPEN = ['window', 'open', 'lunch', 'late', 'cap'];
+
+/*
 WARN, DO NOT PREVENT (01/12/2026, user's instruction: "the more u prevent
 the more i bye pass u . so dont prevent give a warning or 1/4 the offer or
 proceed any way").
@@ -3714,7 +3750,9 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
         before != null && mins < before,
         `now ${now.format('HH:mm')} — the first minutes are a spread-widening coin flip`);
 
-    // the clock lock -- see blockWindow in the defaults. Hard, never waived.
+    /* the clock lock -- see blockWindow in the defaults. Hard, and waived by
+       nothing a caller can ask for: only a clear short covering fire on this
+       same token opens it (SC_OPEN, applied at the bottom of this function). */
     const wFrom = hhmmToMin(s.windowFrom), wTo = hhmmToMin(s.windowTo);
     const inLockWindow = s.blockWindow !== false && wFrom != null && wTo != null
         && mins >= wFrom && mins < wTo;
@@ -4213,6 +4251,25 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
         }
     }
 
+    /*
+    The clear short covering opening, applied after the waiver above so it
+    is the last word on the clock rows -- and, like the waiver, it can only
+    ever turn a block OFF. See SC_OPEN for which rows and why. The row
+    stays in the checklist and says the age of the fire, so the screen
+    never shows a clock lock silently missing.
+    */
+    const sc = clearShortCoverNow(stTok);
+    if (sc) {
+        for (const c of chk) {
+            if (!c.blocked || !SC_OPEN.includes(c.code)) continue;
+            c.blocked = false;
+            c.waived = true;
+            c.scOpen = true;
+            c.detail = (c.detail || '')
+                + ` — OPEN: clear short covering on this strike ${sc.age}m ago (${sc.why})`;
+        }
+    }
+
     const blockers = chk.filter(c => c.blocked);
     /*
     19/11/2026: chop is not a veto any more. A failed chop row rides
@@ -4237,7 +4294,7 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
         const gr = GRAVITY[c.code] || 2;
         return { ...c, gravity: gr, word: GRAVITY_WORD[gr] };
     });
-    return { checks: graded, blockers: graded.filter(c => c.blocked), blocked: blockers.length > 0, halfQty, halfWhy, settings: s, stats: st, lock: l, openPositions: open.length, regime: reg, part };
+    return { checks: graded, blockers: graded.filter(c => c.blocked), blocked: blockers.length > 0, halfQty, halfWhy, settings: s, stats: st, lock: l, openPositions: open.length, regime: reg, part, shortCover: sc || null };
 }
 
 /* ---------------------------------------------------------------------
@@ -5481,7 +5538,30 @@ const OI_DEFAULTS = {
     pxUpPct: 1.5,       // and price at least this much HIGHER
     cooldownMin: 10,    // per symbol, so one unwind is not twenty signals
     minRR: 2,           // skip the fire if the partial at the resistance pays less
-    quantity: 0         // 0 = one lot
+    quantity: 0,        // 0 = one lot
+    /*
+    A CLEAR UNWIND (07/12/2026, user's instruction: "time break hour break
+    or number of trade break shall not applicable to clear short covering
+    signal").
+
+    The clock lock, the hour windows and the trade cap stand aside for a
+    short covering signal -- but only for a CLEAR one, not for every fire
+    that scrapes past oiDropPct/pxUpPct. A bare fire at 3% OI and 1.5%
+    price is the detector saying "maybe"; opening a locked window on a
+    maybe is how the lock dies by a thousand cuts.
+
+    So "clear" is a second, higher bar on the same two numbers, plus the
+    plan has to be worth taking: the levels must be known and the partial
+    at the resistance must pay at least minRR. No levels = no R = not
+    clear, because a signal we cannot plan is not evidence of anything.
+
+    clearOpenMin is how long one clear fire keeps those three rules open
+    for that strike -- long enough for a hand click to follow the alert,
+    short enough that the window shuts again on its own.
+    */
+    clearOiDropPct: 6,  // a CLEAR unwind: OI down at least this much
+    clearPxUpPct: 3,    // and price up at least this much
+    clearOpenMin: 15    // minutes a clear fire keeps clock/hour/cap open
 };
 
 let oiCfgCache = null, oiCfgAt = 0;
@@ -5512,6 +5592,49 @@ many times a second, so the minute key is what keeps this small.
 const oiSeries = new Map();      // token -> [{ min, ltp, oi }]
 const oiLastFire = new Map();    // token -> minute key of the last signal
 const OI_SERIES_MAX = 90;
+
+/*
+THE CLEAR SHORT COVERING REGISTER.
+
+Why a register and not a flag on the request: the page already spots short
+covering in its commentary, and letting the page SAY "this is short
+covering" would hand the browser a key to the clock lock -- which is the
+one rule nothing is allowed past. A flag any caller can set is not a rule,
+it is a checkbox.
+
+So the server keeps its own record. checkOiSignal is the only writer, and
+it writes only when its own numbers clear the higher bar
+(clearOiDropPct / clearPxUpPct / minRR). Every entry path then reads it
+through clearShortCoverNow() by TOKEN, so the same waiver reaches a hand
+click, an armed trigger, the autopilot and the OI auto-buy without any of
+them asking for it.
+
+Per token, newest fire only: a second clear fire on the same strike simply
+restarts the clock.
+*/
+const oiClearFire = new Map();   // token -> { min, why }
+
+function markClearShortCover(token, why) {
+    oiClearFire.set(Number(token), { min: Math.floor(Date.now() / 60000), why });
+}
+
+/*
+Is there a live clear short covering fire on this token? Returns
+{ min, why, age } or null. Age is in minutes, and the row the checklist
+shows quotes it, so "why did the clock lock not block this" has an answer
+with a number in it.
+*/
+function clearShortCoverNow(token) {
+    const t = Number(token);
+    if (!(t > 0)) return null;
+    const f = oiClearFire.get(t);
+    if (!f) return null;
+    const cfg = readOiCfg();
+    const open = cfg.clearOpenMin != null ? cfg.clearOpenMin : 15;
+    const age = Math.floor(Date.now() / 60000) - f.min;
+    if (age < 0 || age > open) return null;
+    return { ...f, age };
+}
 
 function pushOiSample(token, ltp, oi) {
     if (!(oi > 0)) return null;
@@ -6215,12 +6338,29 @@ async function checkOiSignal(token, ltp, oi) {
 
     oiLastFire.set(token, now.min);
     const thin = rr != null && rr < cfg.minRR;
+
+    /*
+    Is this a CLEAR unwind, or just one that scraped past the thresholds?
+    A clear one opens the clock lock, the hour windows and the trade cap on
+    this strike for clearOpenMin -- see SC_OPEN. The higher bar and the
+    reasoning are in OI_DEFAULTS.
+    */
+    const clear = dOi <= -cfg.clearOiDropPct && dPx >= cfg.clearPxUpPct
+        && rr != null && rr >= cfg.minRR;
+    const clearWhy = `OI ${dOi}%, price +${dPx}% over ${cfg.lookMin}m, ${rr}R`;
+    if (clear) {
+        markClearShortCover(token, clearWhy);
+        console.log(`\u{1F513} CLEAR short covering ${inst.tradingsymbol} — ${clearWhy}`
+            + ` — clock lock, hour windows and trade cap stand aside for ${cfg.clearOpenMin}m`);
+    }
+
     const row = {
         at: dayjs().format('YYYY-MM-DD HH:mm:ss'), date: dayjs().format('YYYY-MM-DD'),
         min: now.min, token, tradingsymbol: inst.tradingsymbol,
         ltp: +ltp.toFixed(2), oi: now.oi, oiWas: past.oi, dOi, dPx,
         lookMin: cfg.lookMin, stop, target, rr, stopWhy: why,
-        skipped: thin ? `rr ${rr} under ${cfg.minRR}` : null, bought: false, orderIds: []
+        skipped: thin ? `rr ${rr} under ${cfg.minRR}` : null, bought: false, orderIds: [],
+        clear, clearWhy: clear ? clearWhy : null
     };
 
     console.log(`📉 OI SIGNAL ${inst.tradingsymbol}: OI ${dOi}% (${past.oi} → ${now.oi}) `
@@ -9462,7 +9602,9 @@ async function main() {
         const body = req.body || {};
         const s = readOiCfg();
         const num = { lookMin: [1, 60], oiDropPct: [0.1, 50], pxUpPct: [0.1, 50],
-                      cooldownMin: [0, 240], minRR: [0, 10], quantity: [0, 10000] };
+                      cooldownMin: [0, 240], minRR: [0, 10], quantity: [0, 10000],
+                      clearOiDropPct: [0.1, 90], clearPxUpPct: [0.1, 90],
+                      clearOpenMin: [0, 120] };
         for (const k of Object.keys(OI_DEFAULTS)) {
             if (!(k in body)) continue;
             if (k == 'enabled' || k == 'autoBuy') { s[k] = !!body[k]; continue; }
