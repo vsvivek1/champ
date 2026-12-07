@@ -3375,40 +3375,39 @@ const NO_BLIND_WAIVE = ['dayloss', 'streak', 'cap', 'lock', 'guarded',
     'open_count', 'same_symbol', 'premium', 'minprice', 'slwide', 'runup'];
 
 /*
-THE CLEAR SHORT COVERING OPENING (07/12/2026, user's instruction: "time
+SHORT COVERING DISABLES EVERY VETO (07/12/2026, user's instruction: "time
 break hour break or number of trade break shall not applicable to clear
-short covering signal").
+short covering signal", then "i told u when short covering comes all veto
+must disable").
 
-Three rules, and only these three, stand aside when the server's own OI
-detector has just fired a CLEAR short covering signal on this strike:
+Not a list of rules. EVERY row in this checklist stands aside -- the clock
+lock, the hour windows, the trade cap, the day loss cap, the loss streak,
+the exit lockout, and every tape opinion (chop, wrongway, slwide, runup,
+slow, thin, steep...). Nothing blocks.
 
-  window  the clock lock (10:30-14:15)
-  open    no entry before 09:20
-  lunch   the lunch-hour window
-  late    no entry after 15:10
-  cap     max trades a day
+The user's reasoning, and it is the same one behind noVeto: a refusal here
+does not stop the trade, it moves the trade to Kite where there is no
+stop, no size cut and no record. A short unwinding is the one move that
+pays a long option fastest and it lasts minutes, so a gate that argues
+with it is a gate that gets bypassed.
 
-Why these: all five are statements about the CLOCK or the COUNTER, not
-about this trade. They exist because an average minute inside those
-windows, or an eleventh trade on an average day, is a bad bet. A short
-unwinding is not an average minute -- it is the one move that pays a long
-option fastest, and it does not wait for 14:15 or for the counter to
-reset. Refusing it is refusing the whole reason the detector exists.
+MY CONCERN, STATED ONCE AND THEN OVERRULED BY THE USER: the day loss cap,
+the loss streak and the exit lockout are about the ACCOUNT, not the tape.
+A clear signal does not make a bleeding day safe, and a run of losses is
+evidence that today's reads are wrong -- including this one. The user was
+asked and said all of it goes. It all goes.
 
-WHAT DOES NOT STAND ASIDE, and this is the point: the day loss cap, the
-loss streak and the exit lockout. Those three are about the ACCOUNT, not
-the clock. A clear signal does not make a bleeding day safe, and the one
-thing a run of losses proves is that today's reads are wrong -- including
-this one. Every tape gate (chop, wrongway, slwide, runup, thin...) also
-stands exactly as before: the waiver opens a door, it does not vouch for
-what is behind it.
+WHAT STILL HOLDS, because none of it is a veto:
+  - the resting SL and the guard still go on every entry
+  - riskCappedQty still sizes the position
+  - halfQty still halves it in chop
+  - every waived row stays in the checklist, marked, with the fire's own
+    numbers on it, so the record of what was overruled is complete
 
-This deliberately bypasses NO_BLIND_WAIVE for `cap`. That list stops a
-SETUP from voting itself past the money rules; this is not a setup asking,
-it is the server's own measurement of OI on this very token, held to a
-higher bar than the fire itself. Nothing a caller passes can turn it on.
+SC_OPEN is kept as the single place to narrow this again if it ever has to
+be narrowed: null means every rule, a list means only those codes.
 */
-const SC_OPEN = ['window', 'open', 'lunch', 'late', 'cap'];
+const SC_OPEN = null;
 
 /*
 WARN, DO NOT PREVENT (01/12/2026, user's instruction: "the more u prevent
@@ -3751,8 +3750,9 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
         `now ${now.format('HH:mm')} — the first minutes are a spread-widening coin flip`);
 
     /* the clock lock -- see blockWindow in the defaults. Hard, and waived by
-       nothing a caller can ask for: only a clear short covering fire on this
-       same token opens it (SC_OPEN, applied at the bottom of this function). */
+       nothing a caller can ask for: only a short covering fire on this same
+       token opens it, and that opens every other veto too (SC_OPEN, applied
+       at the bottom of this function). */
     const wFrom = hhmmToMin(s.windowFrom), wTo = hhmmToMin(s.windowTo);
     const inLockWindow = s.blockWindow !== false && wFrom != null && wTo != null
         && mins >= wFrom && mins < wTo;
@@ -4261,12 +4261,14 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
     const sc = clearShortCoverNow(stTok);
     if (sc) {
         for (const c of chk) {
-            if (!c.blocked || !SC_OPEN.includes(c.code)) continue;
+            if (!c.blocked) continue;
+            if (SC_OPEN && !SC_OPEN.includes(c.code)) continue;
             c.blocked = false;
             c.waived = true;
             c.scOpen = true;
             c.detail = (c.detail || '')
-                + ` — OPEN: clear short covering on this strike ${sc.age}m ago (${sc.why})`;
+                + ` — OPEN: short covering on this strike ${sc.age}m ago (${sc.why})`
+                + ' — every veto stands aside';
         }
     }
 
@@ -5544,24 +5546,26 @@ const OI_DEFAULTS = {
     or number of trade break shall not applicable to clear short covering
     signal").
 
-    The clock lock, the hour windows and the trade cap stand aside for a
-    short covering signal -- but only for a CLEAR one, not for every fire
-    that scrapes past oiDropPct/pxUpPct. A bare fire at 3% OI and 1.5%
-    price is the detector saying "maybe"; opening a locked window on a
-    maybe is how the lock dies by a thousand cuts.
+    EVERY veto stands aside for a short covering signal (see SC_OPEN) --
+    but only for a CLEAR one, not for every fire that scrapes past
+    oiDropPct/pxUpPct. A bare fire at 3% OI and 1.5% price is the detector
+    saying "maybe", and since the opening now switches off the day loss cap
+    and the exit lockout as well, a maybe is nowhere near enough to earn
+    it. The higher bar is the only thing left standing between a noisy OI
+    print and a gate with nothing in it.
 
     So "clear" is a second, higher bar on the same two numbers, plus the
     plan has to be worth taking: the levels must be known and the partial
     at the resistance must pay at least minRR. No levels = no R = not
     clear, because a signal we cannot plan is not evidence of anything.
 
-    clearOpenMin is how long one clear fire keeps those three rules open
-    for that strike -- long enough for a hand click to follow the alert,
-    short enough that the window shuts again on its own.
+    clearOpenMin is how long one clear fire keeps the gate open for that
+    strike -- long enough for a hand click to follow the alert, short
+    enough that every rule comes back on its own.
     */
     clearOiDropPct: 6,  // a CLEAR unwind: OI down at least this much
     clearPxUpPct: 3,    // and price up at least this much
-    clearOpenMin: 15    // minutes a clear fire keeps clock/hour/cap open
+    clearOpenMin: 15    // minutes a clear fire keeps every veto off
 };
 
 let oiCfgCache = null, oiCfgAt = 0;
@@ -6341,9 +6345,8 @@ async function checkOiSignal(token, ltp, oi) {
 
     /*
     Is this a CLEAR unwind, or just one that scraped past the thresholds?
-    A clear one opens the clock lock, the hour windows and the trade cap on
-    this strike for clearOpenMin -- see SC_OPEN. The higher bar and the
-    reasoning are in OI_DEFAULTS.
+    A clear one switches off EVERY veto on this strike for clearOpenMin --
+    see SC_OPEN. The higher bar and the reasoning are in OI_DEFAULTS.
     */
     const clear = dOi <= -cfg.clearOiDropPct && dPx >= cfg.clearPxUpPct
         && rr != null && rr >= cfg.minRR;
@@ -6351,7 +6354,7 @@ async function checkOiSignal(token, ltp, oi) {
     if (clear) {
         markClearShortCover(token, clearWhy);
         console.log(`\u{1F513} CLEAR short covering ${inst.tradingsymbol} — ${clearWhy}`
-            + ` — clock lock, hour windows and trade cap stand aside for ${cfg.clearOpenMin}m`);
+            + ` — EVERY veto is off on this strike for ${cfg.clearOpenMin}m`);
     }
 
     const row = {
