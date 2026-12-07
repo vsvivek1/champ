@@ -1532,7 +1532,7 @@ the trading panel -- which is in the left drawer in chart screen, and can be
 folded away. This badge is fixed to the screen in BOTH modes, so the answer to
 "what was that sound?" is always in the same place. Click it for the last ten.
 -->
-<div id="beepMic" title="the last sound and why it came. Click for the last ten.">
+<div id="beepMic" title="the last sound and why it came. Sound is kept for two things only: short covering, and OI rising on a strike you hold. Everything else is logged here without a sound — click for the last ten.">
   <span class="bmIcon">&#127908;</span>
   <span class="bmWhy">no sound yet</span>
   <span class="bmAgo"></span>
@@ -2885,7 +2885,9 @@ function renderOiAlert() {
   el.style.display = 'block';
   el.title = `Fires while a position is open and that strike's OI is at least ${POS_OI_ALERT_PCT}% above its OI at entry.`;
   const fresh = hits.filter(h => !oiFiredByToken[h.tok]);
-  if (fresh.length) beep(990, 3, 'OI is rising on the strike you hold');   // mid triple
+  // one of the two sounds that are left: a position is open on this strike
+  // and its OI is climbing (see SOUND_TAGS)
+  if (fresh.length) beep(990, 3, 'OI is rising on the strike you hold', 'posOi');   // mid triple
   for (const h of hits) oiFiredByToken[h.tok] = true;
 }
 
@@ -4179,7 +4181,7 @@ function renderCommentary() {
     el.classList.toggle('fast', fast && !sc);
     const ltpTxt = lastLtp[s] != null ? ` · ltp ${fmt(lastLtp[s])}` : '';
     if (sc && !scBefore[s]) {                       // 880Hz single
-      beep(880, 1, `short covering on ${slotName(s)} — price up, OI down`);
+      beep(880, 1, `short covering on ${slotName(s)} — price up, OI down`, 'sc');
       const crash = html.includes('covering rally likely');
       phone(`🟢 ${crash ? 'OI CRASH — covering rally likely' : 'Short covering'}: ${slotName(s)}`,
         `price ↑ OI ↓ (writers buying back)${ltpTxt}`, `sc:${slotName(s)}`);
@@ -5148,8 +5150,34 @@ function audioBlocked() {
   audioWarned = false;
   return false;
 }
-function beep(freq, count, why) {
+/*
+SOUND IS FOR TWO THINGS ONLY (07/12/2026: "sound i need only on two
+occasions 1. short covering 2. when having position and when oi is
+increasing").
+
+The page had eighteen different beeps -- breakouts, fast candles, dead
+charts, autopilot buys and refusals, coil arm and release, guard on/off,
+triggers, naked positions. On a busy morning they ran into each other and
+stopped meaning anything, so a sound no longer made you look up.
+
+Now a beep has to name its tag, and only the two tags below make a noise.
+Everything else is unchanged on screen: the message line, the phone alert,
+the chart commentary and the colours all still fire. Only the speaker is
+quiet, and the reason still goes into the mic badge log marked "no sound",
+so nothing is hidden -- it is just not shouted.
+
+To let a new event make a sound, give it a tag and add that tag here.
+*/
+const SOUND_TAGS = {
+  sc:    'short covering — price up, OI down',
+  posOi: 'OI rising on a strike you are holding',
+};
+function soundAllowed(tag) { return !!(tag && SOUND_TAGS[tag]); }
+
+function beep(freq, count, why, tag) {
   freq = freq || 880; count = count || 1;
+  // not one of the two: the reason is logged, the speaker stays shut
+  if (!soundAllowed(tag)) { beepWhy(why, 'rule'); return; }
   // ask for the context BEFORE recording the reason: audio() resumes a
   // suspended context, so the badge reads the state the sound will actually
   // play on instead of the state a moment before it
@@ -5178,7 +5206,10 @@ sounds like every other warning on the page, so this one spells S-O-S in
 morse: three short, three long, three short. Nothing else here sounds like
 it, so you know what it is before you read the screen.
 */
-function sosBeep(why) {
+function sosBeep(why, tag) {
+  // the two-occasion rule covers this one too: the impulse warning still
+  // shows on screen and still blocks the click, it just does not sound
+  if (!soundAllowed(tag)) { beepWhy(why, 'rule'); return; }
   try { audio(); } catch (e) { }
   beepWhy(why);
   try {
@@ -6924,7 +6955,9 @@ function beepHHmmss(t) {
 function paintBeepMic() {
   const el = document.getElementById('beepMic');
   if (!el) return;
-  const last = beepHist[0];
+  // the headline is the last thing that actually MADE A SOUND. Events the
+  // two-occasion rule silenced are still in the log below, marked.
+  const last = beepHist.find(b => b.off != 'rule');
   const why = el.querySelector('.bmWhy');
   const ago = el.querySelector('.bmAgo');
   const icon = el.querySelector('.bmIcon');
@@ -6943,21 +6976,29 @@ function paintBeepMic() {
   el.classList.toggle('fresh', Date.now() - beepFreshAt < 20000);
   el.classList.toggle('muted', !!last.silent);
   icon.textContent = last.silent ? '\u{1F507}' : '\u{1F399}';
+  const note = b => b.off == 'rule' ? ' — no sound: only short covering and OI rising on your position sound'
+                 : b.silent ? ' — NO SOUND: the browser was holding the audio' : '';
   el.querySelector('#beepLog').innerHTML = beepHist.map(b =>
-    `<div class="bmRow${b.silent ? ' silent' : ''}"><span class="bmT">${beepHHmmss(b.t)}</span>`
-    + `<span class="bmX">${esc(b.why)}${b.silent ? ' — NO SOUND: the browser was holding the audio' : ''}</span></div>`
+    `<div class="bmRow${b.silent || b.off ? ' silent' : ''}"><span class="bmT">${beepHHmmss(b.t)}</span>`
+    + `<span class="bmX">${esc(b.why)}${note(b)}</span></div>`
   ).join('');
 }
-function beepWhy(why) {
+/*
+off = why there was no sound:
+  'rule'  the two-occasion rule silenced it. Logged, not shouted.
+  null    it was meant to sound; `silent` then says whether the browser
+          was still holding the audio.
+*/
+function beepWhy(why, off) {
   if (!why) return;
   // audioCtx not running = the reason is real but nothing was heard
-  const silent = !audioCtx || audioCtx.state != 'running';
-  beepHist.unshift({ t: Date.now(), why: String(why), silent });
+  const silent = !off && (!audioCtx || audioCtx.state != 'running');
+  beepHist.unshift({ t: Date.now(), why: String(why), silent, off: off || null });
   if (beepHist.length > BEEP_LOG_MAX) beepHist.length = BEEP_LOG_MAX;
-  beepFreshAt = Date.now();
+  if (!off) beepFreshAt = Date.now();          // only a real sound blinks
   paintBeepMic();
   if (Date.now() - lastMsgAt < 1200) return;   // a fuller line is already up
-  msg('🔔 beep: ' + why);
+  msg((off ? '🔕 ' : '🔔 beep: ') + why);
 }
 (function wireBeepMic() {
   const el = document.getElementById('beepMic');
