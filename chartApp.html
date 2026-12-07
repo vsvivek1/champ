@@ -2095,7 +2095,7 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
   <b>A waived check still runs and still shows in the checklist</b>, marked <code>WAIVED</code> with the reason. It
   only stops blocking. The list must never quietly lose a line, or it starts lying about why an order went out.<br><br>
   <b>What is never waived, whatever a setup asks for:</b> the day loss cap, the loss streak, the trade cap, the
-  10-minute exit lockout, an open position with no resting SELL, the open-position limit, already holding that
+  5-minute exit lockout, an open position with no resting SELL, the open-position limit, already holding that
   symbol, and the premium and price floors. Those protect the account, not the entry. Change the numbers
   (<code>speedMult</code>, <code>redRun</code>, <code>holdMin</code>) in <code>guardSettings</code>.</div>
 
@@ -2143,8 +2143,8 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
   The charts stay dark on purpose: candles are read against dark. The choice is kept in the browser, so it
   survives the reload after every restart.</div>
 
-  <h4>🔒 10-minute lockout after EVERY exit</h4>
-  <div><b>Any</b> exit locks new entries for 10 minutes — the SL triggering, the guard breaking the 3-candle low, the target filling,
+  <h4>🔒 5-minute lockout after EVERY exit</h4>
+  <div><b>Any</b> exit locks new entries for 5 minutes (cut from 10 on 07/12/2026) — the SL triggering, the guard breaking the 3-candle low, the target filling,
   the EXIT button, S50/S100, a price trigger. It used to be stops only, which left the commonest impulse trade wide open:
   close by hand on a wobble, watch one candle, click straight back in.<br><br>
   B50/B100 grey out, buy triggers refuse to arm, an already-parked BUY trigger skips firing, and the panel counts the lock down.

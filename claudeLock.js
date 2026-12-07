@@ -5,8 +5,9 @@ claudeLock.js -- Claude decides the entry lockout after an exit.
 WHY THIS EXISTS
 
 The old rule was flat: any stop-style exit (SL triggered or guard breach)
-locked new entries for 10 minutes. On 05/11/2026 that rule cost the whole
-day. Between 13:19 and 13:48 SENSEX ran +346 points. Two guard breaches
+locked new entries for a fixed spell -- 10 minutes then, 5 minutes since
+07/12/2026. On 05/11/2026 that flat rule cost the whole day. Between 13:19
+and 13:48 SENSEX ran +346 points. Two guard breaches
 exited GREEN (+8.7% and +21.1%) and each one armed a 10 minute lock, so the
 re-entries at 13:30 (12.20), 13:33 (13.90) and 13:42 (34.00) were all
 refused. The move finished without us.
@@ -20,7 +21,7 @@ HOW IT IS SAFE
 - chartApp.js locks for LOCKOUT_MIN FIRST, the same as before. This call
   then runs in the background and may shorten, clear or extend it.
 - If the key is missing, the network is down, the model is slow or the
-  answer does not parse, nothing happens and the old 10 minute lock stands.
+  answer does not parse, nothing happens and the flat lock stands.
   Failure always means MORE protection, never less.
 - Claude's minutes are clamped to 0..MAX_LOCK_MIN. It cannot lock the day
   out and it cannot hand back a whole session.
@@ -62,9 +63,10 @@ You are not deciding whether to trade. Other rules still check premium band,
 day loss, loss streak, trade count, chop and direction. You only decide the
 cooling-off period.
 
-The rule you are replacing was flat: any stop-style exit locked entries for 10
-minutes. It was built to stop revenge clicking right after a loss. It is wrong
-in one common case, and that case is why you exist.
+The rule you are replacing is flat: any stop-style exit locks entries for a
+fixed number of minutes, and the message below names that number. It was built
+to stop revenge clicking right after a loss. It is wrong in one common case,
+and that case is why you exist.
 
 WHEN TO CLEAR OR SHORTEN THE LOCK
 - The exit filled ABOVE entry. A stop that pays is not a stop-out. There is

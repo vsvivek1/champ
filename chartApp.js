@@ -15,7 +15,7 @@ UI mode:
 - CE and PE n strikes away from spot (nearest expiry) charted alongside
 - Position panel: qty, entry, P&L, single resting SELL order, place/modify targets
 - Built-in GUARD: on BUY fill places resting SELL, freezes 3-candle breach level,
-  exits on breach. After stop: 10 min lock. After target: no lock.
+  exits on breach. After stop: 5 min lock. After target: no lock.
 
 Headless/Mock:
 - Set up strikes and lots in autoTrade.json
@@ -2053,7 +2053,11 @@ ultra-positive trade. See claudeLock.js. If that call cannot run,
 LOCKOUT_MIN stands.
 --------------------------------------------------------------------- */
 
-const LOCKOUT_MIN = 10;
+// 5 minutes, cut from 10 on 07/12/2026 on the user's own instruction. Ten
+// minutes was long enough to miss the re-entry on a fast leg; five still
+// breaks the revenge click, which is all this lock is for. Claude's review
+// can still extend it up to 30.
+const LOCKOUT_MIN = 5;
 const LOCK_FILE = dataFile('tradeLock.json');
 
 // token -> live picture of the open trade, from its BUY fill onward
@@ -2205,7 +2209,7 @@ after it, in the background, and may shorten, clear or extend it.
 Why it is not armed by this call: a network call must never sit between a
 SELL fill and the protection it triggers. If the key is missing, the call
 fails, the model is slow or the answer does not parse, decideLockout()
-returns null and the 10 minute lock simply stands. Failure always leaves
+returns null and the flat LOCKOUT_MIN lock simply stands. Failure always leaves
 you MORE protected, never less.
 
 On 05/11/2026 two breaches exited GREEN (+8.7%, +21.1%) and the flat rule
