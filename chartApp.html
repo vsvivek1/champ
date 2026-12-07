@@ -266,6 +266,34 @@
   #qk0 { display:none; }
   .chartbox.full #qk0 { display:flex; }
   .quick i { color:var(--dim); font-size:10px; font-style:normal; align-self:center; margin:0 1px 0 6px; }
+  /* the mic badge: fixed bottom-right so it survives chart screen, the
+     reading rooms and a folded drawer. Above the reading views (90) and
+     below the two modals (95/96) -- a question that must be answered is the
+     only thing allowed to cover it. */
+  #beepMic { position:fixed; right:8px; bottom:8px; z-index:92; max-width:min(46vw,460px);
+      display:flex; align-items:center; gap:6px; cursor:pointer;
+      background:var(--panel); border:1px solid var(--border); border-radius:14px;
+      padding:4px 10px 4px 7px; font-size:11.5px; color:#c8cdd8;
+      box-shadow:0 2px 10px rgba(0,0,0,.45); }
+  #beepMic .bmIcon { font-size:13px; line-height:1; filter:grayscale(1); opacity:.6; }
+  #beepMic .bmWhy { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  #beepMic .bmAgo { color:var(--dim); font-size:10.5px; flex:0 0 auto; }
+  /* a sound just landed: the badge lights amber and the mic gets its colour */
+  #beepMic.fresh { border-color:var(--amber); color:var(--amber); }
+  #beepMic.fresh .bmIcon { filter:none; opacity:1; }
+  /* the browser is holding the sound: the reason is still true, but nothing
+     was heard, so say that instead of pretending */
+  #beepMic.muted { border-color:var(--red); color:var(--red); }
+  #beepMic #beepLog { display:none; position:absolute; right:0; bottom:100%; margin-bottom:6px;
+      width:min(92vw,420px); max-height:46vh; overflow:auto; background:var(--panel);
+      border:1px solid var(--border); border-radius:8px; padding:6px 8px;
+      box-shadow:0 4px 16px rgba(0,0,0,.55); cursor:default; }
+  #beepMic.open #beepLog { display:block; }
+  #beepMic #beepLog .bmRow { display:flex; gap:8px; padding:3px 0; border-bottom:1px dashed var(--border); }
+  #beepMic #beepLog .bmRow:last-child { border-bottom:0; }
+  #beepMic #beepLog .bmT { color:var(--dim); flex:0 0 auto; font-variant-numeric:tabular-nums; }
+  #beepMic #beepLog .bmX { white-space:normal; overflow-wrap:anywhere; }
+  #beepMic #beepLog .bmRow.silent .bmX { color:var(--red); }
   #ctxMenu { position:fixed; z-index:45; background:var(--panel); border:1px solid var(--border); border-radius:6px; padding:8px; display:none; width:170px; box-shadow:0 4px 16px rgba(0,0,0,.5); }
   #ctxMenu .px { font-weight:600; margin-bottom:6px; font-size:12px; cursor:move; user-select:none; padding:2px; border-bottom:1px dashed var(--border); }
   #ctxMenu .pxbig { font-size:16px; font-weight:700; color:var(--accent); }
@@ -1266,6 +1294,7 @@
       <option value="any">ANY one passes</option>
     </select>
     <label class="cftest" title="The option's last price is above its own price at the day's open."><input type="checkbox" id="cfOpen" checked> price above day open <span class="fv" id="fvOpen"></span></label>
+    <label class="cftest" title="The option's last price is above its own VWAP — the volume-weighted average price of the whole day on this chart. Above VWAP means the average buyer of the day is in profit; below it, the average buyer is under water. Needs volume, so it is an option-chart test only."><input type="checkbox" id="cfVwap"> price above VWAP <span class="fv" id="fvVwap"></span></label>
     <label class="cftest" title="The option's last price is above the 20-bar average of its own chart."><input type="checkbox" id="cfMa20"> price above MA20 <span class="fv" id="fvMa20"></span></label>
     <label class="cftest" title="The option's last price is above the 50-bar average of its own chart."><input type="checkbox" id="cfMa50"> price above MA50 <span class="fv" id="fvMa50"></span></label>
     <label class="cftest" title="The last 2 bars traded, on average, at least 1.5 times the average of the 10 bars before them — the tape is waking up."><input type="checkbox" id="cfVol"> volume waking up (2 bars ≥1.5× avg) <span class="fv" id="fvVol"></span></label>
@@ -1474,6 +1503,21 @@
     <div class="cspane" id="csPaneScan"></div>
     <div class="cspane" id="csPaneTabs"></div>
   </div>
+</div>
+
+<!--
+WHY DID IT BEEP (07/12/2026: "when sound is beeped, it should show why sound
+came next to a mic icon"). The reason already went into the message line, but
+that line is overwritten by the next thing that happens and it lives inside
+the trading panel -- which is in the left drawer in chart screen, and can be
+folded away. This badge is fixed to the screen in BOTH modes, so the answer to
+"what was that sound?" is always in the same place. Click it for the last ten.
+-->
+<div id="beepMic" title="the last sound and why it came. Click for the last ten.">
+  <span class="bmIcon">&#127908;</span>
+  <span class="bmWhy">no sound yet</span>
+  <span class="bmAgo"></span>
+  <div id="beepLog"></div>
 </div>
 
 <div id="ctxMenu"></div>
@@ -3261,7 +3305,7 @@ document.getElementById('iLvl').onchange = () => renderLevelLines(lastPositions)
 
 /* ---- the chart filter -------------------------------------------------
 Curtains an option chart whose price is not where the ticked tests say it
-should be: above the day open, above MA20, above MA50, or on a waking tape
+should be: above the day open, above its own VWAP, above MA20, above MA50, or on a waking tape
 (last 2 bars' average volume ≥ 1.5× the 10 bars before them). all/any picks
 how the ticked tests vote. Display only; the spot chart, the full view and
 any chart with an OPEN POSITION are never curtained — hiding a live trade
@@ -3271,6 +3315,7 @@ function cfState() {
   return {
     on: document.getElementById('cfOn').checked,
     open: document.getElementById('cfOpen').checked,
+    vwap: document.getElementById('cfVwap').checked,
     ma20: document.getElementById('cfMa20').checked,
     ma50: document.getElementById('cfMa50').checked,
     vol: document.getElementById('cfVol').checked,
@@ -3287,6 +3332,21 @@ function cfReads(slot) {
   const avg = k => { let s = 0; for (let i = n - k; i < n; i++) s += arr[i].close; return s / k; };
   const r = { ltp: arr[n - 1].close, open: arr[0].open,
               ma20: n >= 20 ? avg(20) : null, ma50: n >= 50 ? avg(50) : null, volX: null };
+  /*
+  VWAP, the same sum the chart's own VWAP line draws (07/12/2026, asked for
+  in these words: "like above open filter need a filter called above vwap").
+  Typical price (high+low+close)/3 weighted by each bar's volume, summed over
+  the whole day on this chart. It is the average price everyone who traded
+  today actually paid, so above it the day's average buyer is in profit and
+  below it he is under water.
+
+  No volume means no VWAP: the spot chart carries none, and a strike that has
+  not traded yet sums to zero. Then it stays null and simply does not vote,
+  the same as a moving average with too few bars.
+  */
+  let pv = 0, vv = 0;
+  for (const c of arr) { const tp = (c.high + c.low + c.close) / 3; const v = c.volume || 0; pv += tp * v; vv += v; }
+  r.vwap = vv > 0 ? pv / vv : null;
   if (n >= 12) {
     const v = arr.map(c => c.volume || 0);
     const base = v.slice(n - 12, n - 2).reduce((s, x) => s + x, 0) / 10;
@@ -3421,7 +3481,7 @@ const pctTxt = v => (v >= 0 ? '+' : '') + v.toFixed(1) + '%';
 function paintFilterReads() {
   const f = cfState();
   // a test that is not ticked is greyed: it decides nothing
-  for (const [chk, id] of [['cfOpen', 'fvOpen'], ['cfMa20', 'fvMa20'], ['cfMa50', 'fvMa50'],
+  for (const [chk, id] of [['cfOpen', 'fvOpen'], ['cfVwap', 'fvVwap'], ['cfMa20', 'fvMa20'], ['cfMa50', 'fvMa50'],
                            ['cfVol', 'fvVol'], ['cfThin', 'fvThin'], ['cfDead', 'fvDead']]) {
     const box = document.getElementById(chk);
     const lab = box.closest('.cftest');
@@ -3429,6 +3489,8 @@ function paintFilterReads() {
   }
   fvPaint('fvOpen', r => r.open > 0
     ? { ok: r.ltp > r.open, txt: pctTxt((r.ltp / r.open - 1) * 100) } : null);
+  fvPaint('fvVwap', r => r.vwap != null
+    ? { ok: r.ltp > r.vwap, txt: pctTxt((r.ltp / r.vwap - 1) * 100) } : null);
   fvPaint('fvMa20', r => r.ma20 != null
     ? { ok: r.ltp > r.ma20, txt: pctTxt((r.ltp / r.ma20 - 1) * 100) } : null);
   fvPaint('fvMa50', r => r.ma50 != null
@@ -3530,6 +3592,7 @@ function applyChartFilter() {
     if (r) {
       const tests = [];
       if (f.open) tests.push(['above open', r.ltp > r.open]);
+      if (f.vwap) tests.push(['above VWAP', r.vwap != null ? r.ltp > r.vwap : null]);
       if (f.ma20) tests.push(['above MA20', r.ma20 != null ? r.ltp > r.ma20 : null]);
       if (f.ma50) tests.push(['above MA50', r.ma50 != null ? r.ltp > r.ma50 : null]);
       if (f.vol) tests.push(['vol ×1.5', r.volX != null ? r.volX >= 1.5 : null]);
@@ -3556,7 +3619,7 @@ function applyChartFilter() {
   }
   paintFilterReads();   // after the verdicts, so the summary line matches them
 }
-for (const id of ['cfOn', 'cfOpen', 'cfMa20', 'cfMa50', 'cfVol', 'cfThin', 'cfThinX', 'cfDead', 'cfMode']) {
+for (const id of ['cfOn', 'cfOpen', 'cfVwap', 'cfMa20', 'cfMa50', 'cfVol', 'cfThin', 'cfThinX', 'cfDead', 'cfMode']) {
   document.getElementById(id).onchange = () => { saveCf(); applyChartFilter(); };
 }
 /*
@@ -3579,6 +3642,7 @@ function saveCf() { try { localStorage.setItem(CF_KEY, JSON.stringify(cfState())
     if (!s) return;
     document.getElementById('cfOn').checked = s.on !== false;
     document.getElementById('cfOpen').checked = s.open !== false;
+    document.getElementById('cfVwap').checked = !!s.vwap;
     document.getElementById('cfMa20').checked = !!s.ma20;
     document.getElementById('cfMa50').checked = !!s.ma50;
     document.getElementById('cfVol').checked = !!s.vol;
@@ -4944,6 +5008,10 @@ function audioBlocked() {
 }
 function beep(freq, count, why) {
   freq = freq || 880; count = count || 1;
+  // ask for the context BEFORE recording the reason: audio() resumes a
+  // suspended context, so the badge reads the state the sound will actually
+  // play on instead of the state a moment before it
+  try { audio(); } catch (e) { }
   beepWhy(why);
   try {
     const ctx = audio();
@@ -4969,6 +5037,7 @@ morse: three short, three long, three short. Nothing else here sounds like
 it, so you know what it is before you read the screen.
 */
 function sosBeep(why) {
+  try { audio(); } catch (e) { }
   beepWhy(why);
   try {
     const ctx = audio();
@@ -6685,11 +6754,80 @@ than 1.2s. lastMsgAt is how that is known.
 */
 let lastMsgAt = 0;
 function msg(s) { document.getElementById('msg').textContent = s; lastMsgAt = Date.now(); }
+
+/*
+THE MIC BADGE (07/12/2026: "when sound is beeped, it should show why sound
+came next to a mic icon").
+
+The message line above is the running commentary -- the next thing that
+happens overwrites it, and in chart screen it sits in a drawer that can be
+folded away. So the reason for a sound had a habit of disappearing before it
+was read. The badge is the standing answer instead: the last sound, why it
+came, and how long ago, fixed to the screen in both modes. The last ten are
+one click away, because beeps arrive in bunches and the one that mattered is
+not always the last one.
+
+It also tells the truth about silence. A beep whose reason is recorded while
+the browser is still holding the audio context made NO sound, so that row is
+marked and the badge turns red -- otherwise the log would read like you had
+been told something you never heard.
+*/
+const BEEP_LOG_MAX = 10;
+const beepHist = [];              // newest first
+let beepFreshAt = 0;
+
+function beepHHmmss(t) {
+  return new Date(t).toLocaleTimeString('en-IN', { hour12: false });
+}
+function paintBeepMic() {
+  const el = document.getElementById('beepMic');
+  if (!el) return;
+  const last = beepHist[0];
+  const why = el.querySelector('.bmWhy');
+  const ago = el.querySelector('.bmAgo');
+  const icon = el.querySelector('.bmIcon');
+  if (!last) {
+    why.textContent = 'no sound yet';
+    ago.textContent = '';
+    el.classList.remove('fresh', 'muted');
+    return;
+  }
+  why.textContent = last.why;
+  why.title = last.why;
+  const secs = Math.round((Date.now() - last.t) / 1000);
+  ago.textContent = secs < 5 ? 'now' : (secs < 60 ? secs + 's' : Math.round(secs / 60) + 'm');
+  // the amber glow lasts 20s, so a sound heard from the next room is still
+  // findable on screen when you turn back to it
+  el.classList.toggle('fresh', Date.now() - beepFreshAt < 20000 && !last.silent);
+  el.classList.toggle('muted', !!last.silent);
+  icon.textContent = last.silent ? '\u{1F507}' : '\u{1F399}';
+  el.querySelector('#beepLog').innerHTML = beepHist.map(b =>
+    `<div class="bmRow${b.silent ? ' silent' : ''}"><span class="bmT">${beepHHmmss(b.t)}</span>`
+    + `<span class="bmX">${esc(b.why)}${b.silent ? ' — NO SOUND: the browser was holding the audio' : ''}</span></div>`
+  ).join('');
+}
 function beepWhy(why) {
   if (!why) return;
+  // audioCtx not running = the reason is real but nothing was heard
+  const silent = !audioCtx || audioCtx.state != 'running';
+  beepHist.unshift({ t: Date.now(), why: String(why), silent });
+  if (beepHist.length > BEEP_LOG_MAX) beepHist.length = BEEP_LOG_MAX;
+  beepFreshAt = Date.now();
+  paintBeepMic();
   if (Date.now() - lastMsgAt < 1200) return;   // a fuller line is already up
   msg('🔔 beep: ' + why);
 }
+(function wireBeepMic() {
+  const el = document.getElementById('beepMic');
+  if (!el) return;
+  el.onclick = e => {
+    if (e.target.closest('#beepLog')) return;    // reading the list is not a click on the badge
+    el.classList.toggle('open');
+  };
+  // the "ago" has to keep counting on its own, and the glow has to fade
+  setInterval(paintBeepMic, 5000);
+  paintBeepMic();
+})();
 
 /* ---------------------------------------------------------------------
 THE LOSS-IF-WRONG BOX, AND THE PANEL'S LIGHT/DARK SWITCH
