@@ -1,7 +1,7 @@
 {
   "guardOn": false,
-  "firstOrder": "sl",
-  "targetPct": 50,
+  "firstOrder": "target",
+  "targetPct": 10,
   "slPct": 2,
   "partialPct": 0,
   "partialMode": "app",
