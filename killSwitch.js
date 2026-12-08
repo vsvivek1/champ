@@ -129,8 +129,10 @@ async function typeTotp(page, otp) {
 }
 
 async function login(page, dbg) {
-    const { totp } = require('otplib');
-    totp.options = { step: 30, window: [1, 1] };
+    // authenticator, not totp: otplib's totp reads the secret as plain ASCII, but
+    // Zerodha's TOTP key is base32 (what authenticator apps use) -> "Invalid TOTP"
+    const { authenticator: totp } = require('otplib');
+    totp.options = { step: 30, window: 1 };
     const c = creds();
 
     const resp = await page.goto(START_URL, { waitUntil: 'networkidle2' });
