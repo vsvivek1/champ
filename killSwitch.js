@@ -104,14 +104,39 @@ async function clickByText(page, re, { tags = 'button, a, [role="tab"], [role="b
 // Same field list and the same type-then-read-back as login.js. #userid /
 // bare password inputs are left out on purpose: typing the OTP into the user
 // id box burns a login attempt.
+/*
+A field that is in the DOM but still animating in throws "Node is either not
+clickable or not an Element" on click. So: focus + clear through the DOM,
+never a mouse click, and any throw just means "not ready yet, try again".
+*/
 async function typeVerified(node, value) {
     for (let i = 0; i < 3; i++) {
-        await node.click({ clickCount: 3 });
-        await node.press('Backspace').catch(() => {});
-        await node.type(value, { delay: 100 });
-        if ((await node.evaluate(el => el.value)) === value) return true;
+        try {
+            const visible = await node.evaluate(el => {
+                const r = el.getBoundingClientRect();
+                return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+            });
+            if (!visible) { await sleep(400); continue; }
+            await node.evaluate(el => { el.focus(); el.select && el.select(); });
+            await node.press('Backspace').catch(() => {});
+            await node.type(value, { delay: 100 });
+            if ((await node.evaluate(el => el.value)) === value) return true;
+        } catch (e) {
+            await sleep(400);
+        }
     }
     return false;
+}
+
+// click the submit button without the mouse-hit check; Enter as the fallback
+async function submitForm(page, field) {
+    const ok = await page.evaluate(() => {
+        const b = [...document.querySelectorAll("button[type='submit']")]
+            .find(x => { const r = x.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !x.disabled; });
+        if (b) { b.click(); return true; }
+        return false;
+    }).catch(() => false);
+    if (!ok && field) await field.press('Enter').catch(() => {});
 }
 
 async function typeTotp(page, otp) {
@@ -170,18 +195,12 @@ async function login(page, dbg) {
 
     // type, read back, retype: a dropped key is a wrong password and a burned login attempt
     for (const [sel, val, name] of [['#userid', c.user, 'user id'], ['#password', c.pass, 'password']]) {
-        const el = await page.waitForSelector(sel, { timeout: 10000 });
-        let ok = false;
-        for (let i = 0; i < 3 && !ok; i++) {
-            await el.click({ clickCount: 3 });
-            await el.press('Backspace').catch(() => {});
-            await el.type(val, { delay: 40 });
-            ok = (await el.evaluate(x => x.value)) === val;
-        }
+        const el = await page.waitForSelector(sel, { visible: true, timeout: 10000 });
+        const ok = await typeVerified(el, val);
         if (!ok) { await dbg(page, 'type-failed', true); throw Object.assign(new Error(`could not type the ${name} reliably; not submitting`), { noRetry: true }); }
     }
     await dbg(page, 'login-filled');
-    await page.click("button[type='submit']");
+    await submitForm(page, await page.$('#password'));
     await sleep(2500);
 
     let why = await rejected();
@@ -192,7 +211,7 @@ async function login(page, dbg) {
     while (Date.now() - start < 35000 && !done) {
         // don't use a code about to expire
         if (30 - (Date.now() / 1000) % 30 < 5) await sleep(6000);
-        done = await typeTotp(page, totp.generate(c.secret));
+        done = await typeTotp(page, totp.generate(c.secret)).catch(() => false);
         if (!done) {
             why = await rejected();
             if (why) throw Object.assign(new Error(`Zerodha rejected the login: "${why}"`), { noRetry: true });
@@ -206,7 +225,7 @@ async function login(page, dbg) {
     await dbg(page, 'totp-filled');
     // Kite usually auto-submits after 6 digits; only press submit if still on kite
     await sleep(1500);
-    if (!/console\.zerodha\.com/.test(page.url())) await page.click("button[type='submit']").catch(() => {});
+    if (!/console\.zerodha\.com/.test(page.url())) await submitForm(page, null);
     const deadline = Date.now() + 45000;
     const clickedSteps = new Set();
     while (Date.now() < deadline && !/console\.zerodha\.com/.test(page.url())) {
