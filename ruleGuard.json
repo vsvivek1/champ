@@ -1,0 +1,20 @@
+{
+  "enabled": true,
+  "maxLosingTrades": 2,
+  "maxEntries": 10,
+  "dayLossPctOfCapital": 10,
+  "capitalOverride": 0,
+  "noBiggerAfterLoss": true,
+  "halfSizeAfterGreenDay": true,
+  "unknownPrevDayIsGreen": true,
+  "prevDayGreenOverride": null,
+  "squareOffOnDayLoss": true,
+  "squareOffOutsideBreach": true,
+  "killSwitch": true,
+  "killSwitchDryRun": true,
+  "killSegments": ["nse_fo", "bse_fo"],
+  "pollSec": 15,
+  "entryGroupSec": 10,
+  "marketFrom": "09:00",
+  "marketTo": "15:35"
+}
