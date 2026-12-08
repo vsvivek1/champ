@@ -47,10 +47,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 function creds() {
     const e = process.env;
+    // same names as login.js; trimmed so a stray space or \r in .env can't break it
     const c = {
-        user: e.USER_ID || e.user_id,
-        pass: e.PASSWORD || e.password,
-        secret: e.TOTP_SECRET || e.totp_secret,
+        user: String(e.USER_ID || e.user_id || '').trim(),
+        pass: String(e.PASSWORD || e.password || '').trim(),
+        secret: String(e.TOTP_SECRET || e.totp_secret || '').replace(/\s+/g, ''),
     };
     if (!c.user || !c.pass || !c.secret) throw new Error('Missing USER_ID / PASSWORD / TOTP_SECRET in .env');
     return c;
@@ -136,17 +137,36 @@ async function login(page, dbg) {
     }
 
     await page.waitForSelector('#userid', { timeout: 20000 });
-    await page.type('#userid', c.user, { delay: 10 });
-    await page.type('#password', c.pass, { delay: 10 });
-    await page.click("button[type='submit']");
-    await sleep(2500);
+    // console -> kite is a redirect into a single-page app; let it settle so
+    // keystrokes are not lost to a re-render
+    await page.waitForNetworkIdle({ idleTime: 800, timeout: 15000 }).catch(() => {});
+    await sleep(800);
+    console.log(`🔑 console login via ${new URL(page.url()).host}; .env USER_ID ${c.user.length} chars, PASSWORD ${c.pass.length} chars, TOTP_SECRET ${c.secret.length} chars`);
 
     const rejected = async () => {
         const m = (await bodyText(page)).match(/Invalid username or password|User is blocked|account is locked[^.]*/i);
         return m ? m[0] : null;
     };
+    const stale = await rejected();   // text already on the page before we submit is not our rejection
+
+    // type, read back, retype: a dropped key is a wrong password and a burned login attempt
+    for (const [sel, val, name] of [['#userid', c.user, 'user id'], ['#password', c.pass, 'password']]) {
+        const el = await page.waitForSelector(sel, { timeout: 10000 });
+        let ok = false;
+        for (let i = 0; i < 3 && !ok; i++) {
+            await el.click({ clickCount: 3 });
+            await el.press('Backspace').catch(() => {});
+            await el.type(val, { delay: 40 });
+            ok = (await el.evaluate(x => x.value)) === val;
+        }
+        if (!ok) { await dbg(page, 'type-failed', true); throw Object.assign(new Error(`could not type the ${name} reliably; not submitting`), { noRetry: true }); }
+    }
+    await dbg(page, 'login-filled');
+    await page.click("button[type='submit']");
+    await sleep(2500);
+
     let why = await rejected();
-    if (why) throw Object.assign(new Error(`Zerodha rejected the login: "${why}"`), { noRetry: true });
+    if (why && why !== stale) throw Object.assign(new Error(`Zerodha rejected the login: "${why}"`), { noRetry: true });
 
     const start = Date.now();
     let done = false;
