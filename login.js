@@ -345,9 +345,18 @@ async function run() {
   }
 }
 
+// a failed headless login earlier (see loginLock.js): do not try again until the lock file is deleted by hand
+const { loginLocked, lockLogin, LOCK_FILE } = require("./loginLock.js");
+if (loginLocked()) {
+  console.error(`🔒 Not logging in: ${LOCK_FILE} exists.\n${loginLocked()}`);
+  process.exit(1);
+}
+
 run()
   .then(() => process.exit(0))
   .catch((err) => {
-    console.error("❌ Error:", err?.response?.data || err?.message || err);
+    const msg = err?.response?.data || err?.message || err;
+    console.error("❌ Error:", msg);
+    lockLogin("login.js", typeof msg === "string" ? msg : JSON.stringify(msg));
     process.exit(1);
   });

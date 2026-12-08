@@ -29,6 +29,7 @@ try { require('dotenv').config({ path: path.join(__dirname, '.env') }); } catch 
 
 const START_URL = 'https://console.zerodha.com/account/segment-activation';
 const DEBUG_ROOT = path.join(__dirname, 'killSwitchDebug');
+const { refuseIfLocked, lockLogin } = require('./loginLock.js');
 
 // Label text on the page for each segment, matched against a row's text.
 const SEGMENTS = {
@@ -362,6 +363,7 @@ Resolves { ok, states, changed } or throws.
 */
 async function run({ action = 'status', segs = [], dryRun = false, debug = false, headed = false } = {}) {
     for (const s of segs) if (!SEGMENTS[s]) throw new Error(`unknown segment ${s}; use ${Object.keys(SEGMENTS).join(', ')}`);
+    refuseIfLocked('killSwitch');   // a failed login earlier: never try again by itself
     creds();   // fail before launching a browser
     const puppeteer = require('puppeteer');
     const dbg = makeDebug(debug);
@@ -376,7 +378,8 @@ async function run({ action = 'status', segs = [], dryRun = false, debug = false
     await page.setViewport({ width: 1366, height: 900 });
     await page.setUserAgent('Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36');
     try {
-        await login(page, dbg);
+        try { await login(page, dbg); }
+        catch (e) { lockLogin('killSwitch', e.message); throw e; }
         await openKillTab(page, dbg);
         let states = await readStates(page);
         console.log(`🔌 kill switch page: ${fmt(states)}`);

@@ -30,3 +30,7 @@ node killSwitch.js --off bse_fo --dry-run --debug  # toggles, skips Continue, re
 - When it reads right, set `"killSwitchDryRun": false` in `ruleGuard.json`. Until then a stop blocks entries and squares off, but the kill switch only runs as a dry run.
 
 Tests: `npm test`
+
+## Login lock
+
+After any failed headless login, `login.js` and `killSwitch.js` write `zerodha-login.lock` and refuse to log in again while it exists. Too many failed logins lock the Zerodha account. Delete the file by hand once the account is fine: `rm zerodha-login.lock`.

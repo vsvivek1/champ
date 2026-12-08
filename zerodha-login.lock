@@ -1,0 +1,3 @@
+2026-12-08 account locked by Zerodha after failed headless logins.
+No headless Zerodha login (login.js, killSwitch.js, the rule guard kill switch) runs while this file exists.
+Delete it by hand once the account is unlocked and you have logged in once by hand:  rm ~/champ/zerodha-login.lock
