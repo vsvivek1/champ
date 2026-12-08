@@ -101,20 +101,28 @@ async function clickByText(page, re, { tags = 'button, a, [role="tab"], [role="b
     }, re.source, re.flags, tags);
 }
 
-// Same field list as login.js. #userid / bare password inputs are left out on
-// purpose: typing the OTP into the user id box burns a login attempt.
+// Same field list and the same type-then-read-back as login.js. #userid /
+// bare password inputs are left out on purpose: typing the OTP into the user
+// id box burns a login attempt.
+async function typeVerified(node, value) {
+    for (let i = 0; i < 3; i++) {
+        await node.click({ clickCount: 3 });
+        await node.press('Backspace').catch(() => {});
+        await node.type(value, { delay: 100 });
+        if ((await node.evaluate(el => el.value)) === value) return true;
+    }
+    return false;
+}
+
 async function typeTotp(page, otp) {
     const selectors = ['#pin', 'input[name="twofa-value"]', 'input[autocomplete="one-time-code"]', 'input[type="number"]'];
     for (const sel of selectors) {
         const nodes = await page.$$(sel);
-        if (nodes.length === 1) {
-            await nodes[0].click({ clickCount: 3 });
-            await nodes[0].type(otp, { delay: 60 });
-            return true;
-        }
+        if (nodes.length === 1) return typeVerified(nodes[0], otp);
         if (nodes.length >= 6 && otp.length === 6) {
-            for (let i = 0; i < 6; i++) await nodes[i].type(otp[i], { delay: 60 });
-            return true;
+            let ok = true;
+            for (let i = 0; i < 6; i++) if (!(await typeVerified(nodes[i], otp[i]))) ok = false;
+            return ok;
         }
     }
     return false;
@@ -125,8 +133,17 @@ async function login(page, dbg) {
     totp.options = { step: 30, window: [1, 1] };
     const c = creds();
 
-    await page.goto(START_URL, { waitUntil: 'networkidle2' });
+    const resp = await page.goto(START_URL, { waitUntil: 'networkidle2' });
     await dbg(page, 'start');
+    // TOTP codes are time-based: a laptop clock off by 30s+ gives wrong codes
+    try {
+        const served = Date.parse(resp.headers().date);
+        if (served) {
+            const drift = Math.round((Date.now() - served) / 1000);
+            console.log(`🕒 laptop clock vs Zerodha: ${drift >= 0 ? '+' : ''}${drift}s`);
+            if (Math.abs(drift) > 15) console.log('⚠️ clock is off; TOTP codes may be refused. Run: sudo timedatectl set-ntp true');
+        }
+    } catch { }
     if (/console\.zerodha\.com/.test(page.url()) && !/login/.test(page.url())) {
         if (!(await page.$('#userid'))) { console.log('🔑 console: already logged in'); return; }
     }
@@ -185,12 +202,39 @@ async function login(page, dbg) {
         throw Object.assign(new Error('TOTP field not found'), { noRetry: true });
     }
     await dbg(page, 'totp-filled');
-    await page.click("button[type='submit']").catch(() => {});   // Kite often auto-submits
+    // Kite usually auto-submits after 6 digits; only press submit if still on kite
+    await sleep(1500);
+    if (!/console\.zerodha\.com/.test(page.url())) await page.click("button[type='submit']").catch(() => {});
     const deadline = Date.now() + 45000;
-    while (Date.now() < deadline && !/console\.zerodha\.com/.test(page.url())) await sleep(400);
+    const clickedSteps = new Set();
+    while (Date.now() < deadline && !/console\.zerodha\.com/.test(page.url())) {
+        const txt = await bodyText(page);
+        const bad = txt.match(/(invalid|incorrect|wrong)[^.\n]*(totp|otp|code|pin)[^.\n]*/i);
+        if (bad) {
+            await dbg(page, 'totp-refused', true);
+            throw Object.assign(new Error(`Zerodha refused the TOTP: "${bad[0].trim()}" (check the laptop clock and TOTP_SECRET)`), { noRetry: true });
+        }
+        // an extra "Continue / Authorize" screen for the console app
+        const step = await page.evaluate(() => {
+            const b = [...document.querySelectorAll('button, a')]
+                .find(x => x.offsetParent !== null && /^\s*(continue|authori[sz]e|allow|proceed|accept)\s*$/i.test(x.innerText || ''));
+            return b ? b.innerText.trim() : null;
+        });
+        if (step && !clickedSteps.has(step)) {
+            clickedSteps.add(step);
+            console.log(`🔑 kite shows "${step}", clicking it`);
+            await page.evaluate(t => {
+                const b = [...document.querySelectorAll('button, a')].find(x => x.offsetParent !== null && (x.innerText || '').trim() === t);
+                if (b) b.click();
+            }, step);
+            await dbg(page, 'clicked-' + step.toLowerCase());
+        }
+        await sleep(500);
+    }
     if (!/console\.zerodha\.com/.test(page.url())) {
         await dbg(page, 'no-redirect', true);
-        throw new Error(`login did not land on console (at ${page.url()})`);
+        const txt = (await bodyText(page)).replace(/\s+/g, ' ').slice(0, 300);
+        throw Object.assign(new Error(`login did not land on console (at ${page.url().split('?')[0]}). Page says: ${txt}`), { noRetry: true });
     }
     await page.waitForNetworkIdle({ idleTime: 800, timeout: 20000 }).catch(() => {});
     console.log('🔑 console: logged in');
