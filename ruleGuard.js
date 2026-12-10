@@ -53,11 +53,11 @@ const DEFAULTS = {
     maxEntries: 10,
     dayLossPctOfCapital: 10,
     capitalOverride: 0,          // > 0 uses this instead of Kite's opening balance
-    noBiggerAfterLoss: true,
-    halfSizeAfterGreenDay: true,
-    unknownPrevDayIsGreen: true, // no record of yesterday -> play safe, half size
-    squareOffOnDayLoss: true,
-    squareOffOutsideBreach: true,
+    noBiggerAfterLoss: false,       // OFF 10/12/2026 -- the size is the user's
+    halfSizeAfterGreenDay: false,   // OFF 10/12/2026 -- no size cut, ever
+    unknownPrevDayIsGreen: true,
+    squareOffOnDayLoss: false,      // OFF -- nothing closes the user's position
+    squareOffOutsideBreach: false,  // OFF -- nothing closes the user's position
     killSwitch: true,
     killSwitchDryRun: true,      // set false once `node killSwitch.js --status` reads the page right
     killSegments: ['nse_fo', 'bse_fo'],

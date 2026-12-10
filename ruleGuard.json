@@ -6,7 +6,7 @@
   "dayLossPctOfCapital": 10,
   "capitalOverride": 0,
   "noBiggerAfterLoss": false,
-  "halfSizeAfterGreenDay": true,
+  "halfSizeAfterGreenDay": false,
   "unknownPrevDayIsGreen": true,
   "prevDayGreenOverride": null,
   "squareOffOnDayLoss": false,

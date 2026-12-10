@@ -3207,7 +3207,7 @@ const NO_TRADE_DEFAULTS = {
     quantity change. i told to stop taking that trade." A far stop is now
     refused by the slwide gate instead of being sized down to fit here.
     */
-    riskPctOfCapital: 25,
+    riskPctOfCapital: 0,      // OFF from 10/12/2026 -- the user never asked for a size cap
 
     /*
     MAX STOP WIDTH -- a hard refusal, not a resize.
@@ -6694,12 +6694,9 @@ async function checkOiSignal(token, ltp, oi) {
             try {
                 const lot = lotSizeByToken.get(token) || 1;
                 let qty = cfg.quantity > 0 ? cfg.quantity : lot;
-                // chop warning: the signal still buys, but at half size (min one lot)
-                if (g.halfQty) {
-                    const was = qty;
-                    qty = Math.max(lot, Math.floor(qty / 2 / lot) * lot);
-                    console.log(`⚠️ OI signal ${inst.tradingsymbol}: ${g.halfWhy} — HALF quantity, ${was} → ${qty}`);
-                }
+                // warning only, never a cut (10/12/2026)
+                if (g.halfQty)
+                    console.log(`⚠️ OI signal ${inst.tradingsymbol}: ${g.halfWhy} — warning only, FULL quantity ${qty}`);
                 // on disk before the BUY: the fill can land before the next line runs
                 setFirstOrderOverride(token, 'sl');
                 row.orderIds = await placeOrderInFreezeChunks(kite, {
@@ -9120,26 +9117,20 @@ async function main() {
                     if (qty < lot) return res.status(400).json({ error: `margin too low for 1 lot (cash ${Math.round(cash)}, lot ~${Math.round(price * lot)})` });
                 }
                 /*
-                The margin buttons say how much you CAN buy; the risk cap says
-                how much you may LOSE. The smaller of the two wins.
+                The margin buttons say how much you CAN buy. The risk cap is
+                OFF (riskPctOfCapital 0), so the button quantity stands as asked.
                 */
                 const rc = riskCappedQty({ price, lot, token, qty, cash });
                 // the risk cap sizes a hand press, it does not refuse it
                 if (rc.capped && rc.qty < lot) console.log(`📐 ${tradingsymbol}: risk cap under one lot — sending one lot (${lot})`);
                 if (rc.capped) console.log(`📐 ${tradingsymbol}: risk cap — ${rc.why}`);
                 qty = rc.qty;
-                // chop warning: the trade goes, but at half size (min one lot)
-                if (gateOpts.gate && gateOpts.gate.halfQty) {
-                    const was = qty;
-                    qty = Math.max(lot, Math.floor(qty / 2 / lot) * lot);
-                    console.log(`⚠️ ${tradingsymbol}: ${gateOpts.gate.halfWhy} — HALF quantity, ${was} → ${qty}`);
-                }
-                // run-up confirmed by hand: the trade goes, at ONE QUARTER size
-                if (gateOpts.gate && gateOpts.gate.quarterQty) {
-                    const was = qty;
-                    qty = Math.max(lot, Math.floor(qty / 4 / lot) * lot);
-                    console.log(`⚠️ ${tradingsymbol}: ${gateOpts.gate.quarterWhy} — ${was} → ${qty}`);
-                }
+                // 10/12/2026: the size is the user's. A warning is PRINTED,
+                // the quantity is never cut. The user never asked for a size rule.
+                if (gateOpts.gate && gateOpts.gate.halfQty)
+                    console.log(`⚠️ ${tradingsymbol}: ${gateOpts.gate.halfWhy} — warning only, FULL quantity ${qty}`);
+                if (gateOpts.gate && gateOpts.gate.quarterQty)
+                    console.log(`⚠️ ${tradingsymbol}: ${gateOpts.gate.quarterWhy} — warning only, FULL quantity ${qty}`);
                 // the size picked on the overlay or on a PROCEED ANYWAY button
                 {
                     const frac = (gateOpts.gate && gateOpts.gate.sizeFrac) || sizeFracOf(sizeFrac);
@@ -10654,7 +10645,7 @@ async function startHeadless() {
     const s = ap.readCfg();
     console.log(`🤖 AUTOPILOT ${s.enabled ? 'ARMED' : 'DISARMED'}${MOCK ? ' (MOCK — nothing reaches the exchange)' : ' ⚠️  LIVE — REAL ORDERS'}: `
         + `${s.kinds.join('/')} setups, ≥${s.minRR}R, ≥${s.minTouches} touch(es), `
-        + `max ${s.maxLots} lots asked (risk cap decides), ${s.maxOpen} open, `
+        + `max ${s.maxLots} lots asked (${Number(readNoTrade().riskPctOfCapital) > 0 ? 'risk cap decides' : 'no risk cap, full size'}), ${s.maxOpen} open, `
         + `${s.maxTradesPerDay}/day, ${s.minGapMin} min between entries. Edit autoTrade.json or POST /api/autopilot.`);
 
     setInterval(() => {
