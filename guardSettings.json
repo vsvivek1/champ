@@ -1,6 +1,6 @@
 {
   "guardOn": false,
-  "firstOrder": "target",
+  "firstOrder": "sl",
   "targetPct": 10,
   "slPct": 2,
   "partialPct": 0,
