@@ -5207,7 +5207,17 @@ function olTitle(l, pending) {
     target or the red stop. The label carries the % so the number you
     dragged to is readable without the panel.
     */
-    return `TARGET ${Number(l.price).toFixed(2)} (+${l.pct.toFixed(1)}% net, app fires)`
+    /*
+    10/12/2026, asked for: "when dragging target is not changing". The label
+    used to print the SAVED l.pct, so dragging the line moved it but the %
+    on it stayed put and the drag looked dead. The % is now worked out from
+    where the line is standing right now, so it counts up as you drag.
+    */
+    const be = l.be > 0 ? l.be : 0;
+    const pct = be > 0 ? (Number(l.price) - be) / be * 100 : l.pct;
+    const sign = pct >= 0 ? '+' : '';
+    return `TARGET ${Number(l.price).toFixed(2)} (${sign}${pct.toFixed(1)}% net, app fires)`
+      + (pct <= 0 ? ' ⚠ under the break-even' : '')
       + (pending ? ' …' : '');
   }
   if (l.mode == 'guard') {
