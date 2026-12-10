@@ -9253,13 +9253,23 @@ async function main() {
                 if (!confirmVolOi && !byLots) {
                     const vo = volOiAgree(token);
                     if (vo.caution) {
-                        console.log(`⚠️ QUICK ${sizeLabel} ${tradingsymbol}: CAUTION — ${vo.why}`);
-                        return res.status(423).json({
-                            error: `⚠️ CAUTION on ${tradingsymbol}: volume/OI not confirming`,
-                            blockers: [{ code: 'voloi', label: 'Volume + OI not confirming the move', detail: vo.why }],
-                            confirm: { kind: 'voloi', why: vo.why },
-                            autoRun: autoRunState(),
-                        });
+                        /*
+                        10/12/2026: this used to answer 423 and ask for a
+                        second click. Under noRefuse it only prints. One
+                        press, one order -- the caution is still said out
+                        loud, it just does not hold the order back.
+                        */
+                        if (readNoTrade().noRefuse !== false) {
+                            console.log(`⚠️ QUICK ${sizeLabel} ${tradingsymbol}: CAUTION, warning only, order going — ${vo.why}`);
+                        } else {
+                            console.log(`⚠️ QUICK ${sizeLabel} ${tradingsymbol}: CAUTION — ${vo.why}`);
+                            return res.status(423).json({
+                                error: `⚠️ CAUTION on ${tradingsymbol}: volume/OI not confirming`,
+                                blockers: [{ code: 'voloi', label: 'Volume + OI not confirming the move', detail: vo.why }],
+                                confirm: { kind: 'voloi', why: vo.why },
+                                autoRun: autoRunState(),
+                            });
+                        }
                     }
                     console.log(`✅ QUICK ${sizeLabel} ${tradingsymbol}: ${vo.why}`);
                 } else if (byLots) {

@@ -3926,13 +3926,18 @@ function applyChartFilter() {
     behind the curtain again before that kills the clock, so nothing sounds.
     */
     if (cfHidden[slot] === true && !hide) {
-      msg(`👀 ${name} is back — it passes the filter again (sound in 15s if it holds)`);
+      msg(`👀 ${name} is back — it passes the filter again`);
+      // THE MOMENT IT IS LIVE (10/12/2026: "when a hidden chart comes live .
+      // make sound"). One high beep right now, so nothing is missed while
+      // the chart is still proving it holds.
+      beep(1320, 1, `${name} is live again — the curtain is off`, 'cfBack');
       cfBackAt[slot] = Date.now();
     }
     if (hide) cfBackAt[slot] = null;
+    // and a second, lower pair once it has STAYED back for 15s
     if (cfBackAt[slot] && !hide && Date.now() - cfBackAt[slot] >= 15000) {
       cfBackAt[slot] = null;
-      beep(990, 2, `${name} has been back on screen for 15s`);
+      beep(990, 2, `${name} has been back on screen for 15s`, 'cfBack');
     }
     /*
     GOING BEHIND THE CURTAIN IS SILENT (02/12/2026, after two turns on it:
@@ -5520,6 +5525,10 @@ To let a new event make a sound, give it a tag and add that tag here.
 const SOUND_TAGS = {
   sc:    'short covering — price up, OI down',
   posOi: 'OI rising on a strike you are holding',
+  // 10/12/2026, asked for: "when a hidden chart comes live . make sound".
+  // A curtained chart is one you stopped watching, so the moment it is
+  // live again the speaker says so.
+  cfBack: 'a hidden chart is live again',
 };
 function soundAllowed(tag) { return !!(tag && SOUND_TAGS[tag]); }
 
