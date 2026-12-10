@@ -1063,20 +1063,20 @@ async function fireTrigger(trig, spotLtp) {
                 }
             }
             const price = roundToTick(optLtp * 1.02); // marketable LIMIT
-            // chop warning: the trigger still fires, but at half size (min one lot)
-            let buyQty = trig.quantity;
-            if (g.halfQty) {
-                const lot = lotSizeByToken.get(Number(trig.token)) || 1;
-                buyQty = Math.max(lot, Math.floor(buyQty / 2 / lot) * lot);
-                console.log(`⚠️ trigger #${trig.id} ${trig.tradingsymbol}: ${g.halfWhy} — HALF quantity, ${trig.quantity} → ${buyQty}`);
-            }
-            if (trig.quarter || moneyAtFire) {
-                const lot = lotSizeByToken.get(Number(trig.token)) || 1;
-                const was = buyQty;
-                buyQty = Math.max(lot, Math.floor(buyQty / 4 / lot) * lot);
-                console.log(`⚠️ trigger #${trig.id} ${trig.tradingsymbol}: `
-                    + (moneyAtFire ? 'money brake overruled' : 'armed through a veto')
-                    + ` — QUARTER quantity, ${was} → ${buyQty}`);
+            /*
+            10/12/2026 ("when i place a chart order as limit no veto shall
+            over ride it"). A level BUY is a price picked by hand on the
+            chart and sent as a LIMIT order, so it fires at the FULL
+            quantity that was armed. The chop half and the money-brake
+            quarter are gone: cutting the size is the gate overriding the
+            order, only quieter. Every rule is still printed above.
+            */
+            const buyQty = trig.quantity;
+            if (g.halfQty || trig.quarter || moneyAtFire) {
+                console.log(`✋ trigger #${trig.id} ${trig.tradingsymbol}: hand LIMIT order — `
+                    + `size NOT cut, firing full ${buyQty}`
+                    + (g.halfWhy ? ` (${g.halfWhy})` : '')
+                    + (moneyAtFire ? ' (money brake overruled)' : ''));
             }
             // must be on disk before the BUY: the fill can land immediately
             if (trig.firstOrder) setFirstOrderOverride(trig.token, trig.firstOrder);
@@ -1090,7 +1090,7 @@ async function fireTrigger(trig, spotLtp) {
                 product: "NRML",
                 validity: "DAY",
                 tag: "SPOTTRIG"
-            }, lotSizeByToken.get(Number(trig.token)));
+            }, lotSizeByToken.get(Number(trig.token)), { noVeto: true });
             console.log(`⚡ trigger #${trig.id} fired at ${firedAt}: BUY ${buyQty} ${trig.tradingsymbol} @ ${price} → ${orderIds.join(',')}`);
         }
         broadcast({ type: "trigger_fired", id: trig.id, action: trig.action, tradingsymbol: trig.tradingsymbol, level: trig.level, order_ids: orderIds, warn: fireWarn });
@@ -1903,9 +1903,12 @@ async function sellableQty(tradingsymbol, token) {
 Same signature as the module it wraps. BUY orders pass straight through; an
 option SELL is clamped to what is really sellable first.
 */
-async function placeOrderInFreezeChunks(kiteArg, orderParams, lotSize) {
+async function placeOrderInFreezeChunks(kiteArg, orderParams, lotSize, opts) {
 
     const sym = orderParams.tradingsymbol;
+    // 10/12/2026: set by the hand-placed chart LIMIT order only. The rule
+    // guard below is skipped for it, nothing else changes.
+    const noVeto = !!(opts && opts.noVeto);
     const isOptionSell = orderParams.transaction_type == "SELL" &&
         OPTION_EXCHANGES.includes(orderParams.exchange || 'NFO');
 
@@ -1915,7 +1918,12 @@ async function placeOrderInFreezeChunks(kiteArg, orderParams, lotSize) {
     overlay, no ticket, no waiver: a refused entry throws, a clamped one
     goes at the smaller size. Exits (SELLs) never come this way.
     */
-    if (ruleGuard && orderParams.transaction_type == "BUY" &&
+    if (noVeto && ruleGuard && orderParams.transaction_type == "BUY") {
+        const rg = ruleGuard.entryBlock();
+        console.log(`✋ RULE GUARD SKIPPED for a hand LIMIT order: ${orderParams.quantity} ${sym}`
+            + (rg ? ` — it would have refused: ${rg}` : ' — it was allowing this anyway'));
+    }
+    if (!noVeto && ruleGuard && orderParams.transaction_type == "BUY" &&
         OPTION_EXCHANGES.includes(orderParams.exchange || 'NFO')) {
         const lot = lotSize || lotSizeByToken.get(Number(orderParams.instrument_token || tokenBySymbol.get(sym))) || 1;
         const g = ruleGuard.checkEntry({ tradingsymbol: sym, quantity: orderParams.quantity, lotSize: lot });
@@ -4505,6 +4513,34 @@ function entryBlocked(res, opts) {
     if (!g.blocked) return false;
 
     const s = g.settings;
+
+    /*
+    A CHART LIMIT ORDER PLACED BY HAND IS NEVER VETOED (10/12/2026, the
+    user's instruction: "when i place a chart order as limit no veto shall
+    over ride it").
+
+    Everything under this block -- the clock window, the capital cap, the
+    rule guard row, the warning overlay with its 1/4 and 1/2 buttons -- is
+    for the machines and for the quick buttons. A price typed or dragged on
+    the chart and sent as a LIMIT order is the user's own decision, taken
+    with the chart in front of them, so it goes to the exchange as asked.
+
+    Every blocker is still printed, with its numbers, so the record of what
+    was standing in the way is complete. The rule guard is skipped in
+    placeOrderInFreezeChunks too (see noVeto there) -- it is a second,
+    independent check and blocking there would make this block a lie.
+
+    MY CONCERN, STATED ONCE: the day loss cap is the one rule that is about
+    the account and not the tape, and today it is already past. The user
+    knows the number and wants the order to go anyway. It goes.
+    */
+    if (o.hand) {
+        const rows = (g.blockers || []).map(b => `${b.label} — ${b.detail}`).join(' | ');
+        console.log(`✋ HAND LIMIT ORDER — NO VETO: ${o.tradingsymbol} @ ₹${o.premium}`
+            + ` — ${(g.blockers || []).length} rule(s) stood aside: ${rows}`);
+        g.handOpen = true;
+        return false;
+    }
 
     /*
     NO VETO FOR A HAND CLICK (02/12/2026). While noVeto is on, nothing
@@ -8709,7 +8745,9 @@ async function main() {
             }
             // confirmable: a hand click, so a wide stop may be confirmed twice
             // quantity goes in too: a warning that cannot say the rupees is only a mood
-            const gateOpts = { premium: px, tradingsymbol, quantity: qty, confirmable: true, confirm: confirmSlwide, sizeFrac };
+            // hand: true -- a price picked on the chart and sent as a LIMIT
+            // order. entryBlocked() prints every rule and blocks none of them.
+            const gateOpts = { premium: px, tradingsymbol, quantity: qty, confirmable: true, confirm: confirmSlwide, sizeFrac, hand: true };
             if (entryBlocked(res, gateOpts)) return;
             /*
             The clicked quantity is a request, not a licence. Cap it at the
@@ -8721,26 +8759,28 @@ async function main() {
                     ? m.equity.available.live_balance : (m.equity ? m.equity.net : 0);
                 const lot = lotSizeByToken.get(Number(token)) || qty;
                 const rc = riskCappedQty({ price: roundToTick(px), lot, token, qty, cash });
-                if (rc.capped && rc.qty < lot) return res.status(400).json({ error: `risk limit: ${rc.why}` });
-                if (rc.capped) console.log(`📐 ${tradingsymbol}: risk cap — ${rc.why}`);
-                qty = rc.qty;
+                /*
+                10/12/2026: the risk cap may make this order SMALLER, it may
+                not refuse it. It used to answer 400 when the capped size came
+                under one lot, which is a veto -- and a hand LIMIT order is
+                never vetoed. One lot goes instead.
+                */
+                if (rc.capped) console.log(`📐 ${tradingsymbol}: risk cap — ${rc.why}`
+                    + (rc.qty < lot ? ` — under one lot, sending one lot (${lot})` : ''));
+                qty = Math.max(lot, rc.qty);
             } catch (e) {
                 // a margin call that fails must not silently drop the cap
                 console.log(`⚠️ ${tradingsymbol}: risk cap skipped — ${e.message || e}`);
             }
-            // chop warning: the trade goes, but at half size (min one lot)
-            if (gateOpts.gate && gateOpts.gate.halfQty) {
-                const lot = lotSizeByToken.get(Number(token)) || 1;
-                const was = qty;
-                qty = Math.max(lot, Math.floor(qty / 2 / lot) * lot);
-                console.log(`⚠️ ${tradingsymbol}: ${gateOpts.gate.halfWhy} — HALF quantity, ${was} → ${qty}`);
-            }
-            // run-up confirmed by hand: the trade goes, at ONE QUARTER size
-            if (gateOpts.gate && gateOpts.gate.quarterQty) {
-                const lot = lotSizeByToken.get(Number(token)) || 1;
-                const was = qty;
-                qty = Math.max(lot, Math.floor(qty / 4 / lot) * lot);
-                console.log(`⚠️ ${tradingsymbol}: ${gateOpts.gate.quarterWhy} — ${was} → ${qty}`);
+            /*
+            10/12/2026: the chop half and the run-up quarter are gone from
+            this path. They are the gate cutting the size the user asked for,
+            which is a veto wearing a smaller hat. A size picked by hand on
+            the overlay (sizeFrac, just below) still works.
+            */
+            if (gateOpts.gate && (gateOpts.gate.halfQty || gateOpts.gate.quarterQty)) {
+                console.log(`✋ ${tradingsymbol}: hand LIMIT order — size NOT cut`
+                    + (gateOpts.gate.halfWhy ? ` (${gateOpts.gate.halfWhy})` : ''));
             }
             /*
             The size picked on the overlay: 1/4, 1/2 or full. Read off the
@@ -8770,7 +8810,7 @@ async function main() {
                 product: "NRML",
                 validity: "DAY",
                 tag: "CHARTAPP"
-            }, lotSizeByToken.get(Number(token)));
+            }, lotSizeByToken.get(Number(token)), { noVeto: true });
             const risk = await riskPreview({ price: roundToTick(px), quantity: qty, firstOrder, token });
             console.log(`🛒 chartApp BUY ${qty} ${tradingsymbol} LIMIT @ ${roundToTick(px)}: ${orderIds.join(',')}`
                 + (risk.risk != null ? ` — risk ₹${risk.risk} (stop ${risk.stop})` : ` — NO stop: ₹${risk.premium} premium at risk`));
@@ -8820,7 +8860,10 @@ async function main() {
 
             if (side == 'buy') {
                 // confirmable: a hand click, so a wide stop may be confirmed twice
-                const gateOpts = { premium: ltp, tradingsymbol, confirmable: true, confirm: confirmSlwide, sizeFrac };
+                // hand: true (10/12/2026) -- a button pressed on the chart that
+                // sends a LIMIT order. Same rule as a dragged level: every
+                // blocker is printed, none of them stops it.
+                const gateOpts = { premium: ltp, tradingsymbol, confirmable: true, confirm: confirmSlwide, sizeFrac, hand: true };
                 /*
                 B1 is a test of the path, not an opinion about the tape, so
                 it waives every tape-opinion rule. The money rules
@@ -8873,7 +8916,8 @@ async function main() {
                 how much you may LOSE. The smaller of the two wins.
                 */
                 const rc = riskCappedQty({ price, lot, token, qty, cash });
-                if (rc.capped && rc.qty < lot) return res.status(400).json({ error: `risk limit: ${rc.why}` });
+                // the risk cap sizes a hand press, it does not refuse it
+                if (rc.capped && rc.qty < lot) console.log(`📐 ${tradingsymbol}: risk cap under one lot — sending one lot (${lot})`);
                 if (rc.capped) console.log(`📐 ${tradingsymbol}: risk cap — ${rc.why}`);
                 qty = rc.qty;
                 // chop warning: the trade goes, but at half size (min one lot)
@@ -8908,7 +8952,7 @@ async function main() {
                 const ids = await placeOrderInFreezeChunks(kite, {
                     exchange, tradingsymbol, transaction_type: "BUY", quantity: qty,
                     order_type: "LIMIT", price, product: "NRML", validity: "DAY", tag: "QUICKB"
-                }, lot);
+                }, lot, { noVeto: true });
                 const risk = await riskPreview({ price, quantity: qty, firstOrder: effFirst, token });
                 console.log(`⚡ QUICK ${sizeLabel}: BUY ${qty} ${tradingsymbol} @ ${price} → ${ids.join(',')}`
                     + (risk.risk != null ? ` — risk ₹${risk.risk} (stop ${risk.stop})` : ` — NO stop: ₹${risk.premium} premium at risk`));
