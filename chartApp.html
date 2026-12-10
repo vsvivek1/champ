@@ -4741,7 +4741,9 @@ function olTitle(l, pending) {
     // so it is not a label detail -- it is the whole warning
     n = 'GUARD SL (app-side) ⚠ NO STOP RESTING';
   } else if (l.mode == 'sl') {
-    n = 'SL ' + l.quantity
+    // the price is in the label too, so the stop reads without looking at
+    // the axis: "SL 123.45 x 150"
+    n = 'SL ' + Number(l.price).toFixed(2) + ' x ' + l.quantity
       + (l.chunks > 1 ? ` (${l.chunks} freeze chunks, one stop)` : '')
       + (l.split ? ` ⚠ SPLIT ${l.split.join(' / ')} — collapsing` : '');
   } else if (l.mode == 'newtarget') {
@@ -4839,8 +4841,16 @@ function renderOrderLines(positions) {
         price: Math.max(...prices),            // on a fall this one fires first
         split: prices.length > 1 ? prices.slice().sort((a, b) => b - a) : null,
         tradingsymbol: p.tradingsymbol, exchange: p.exchange };
+      /*
+      10/12/2026 ("sl shall be shown as thick line with SL clearly marked on
+      it"): the stop was a thin dashed line, the same weight as the map
+      lines, so it was easy to miss. The stop is the one line that must be
+      seen at a glance, so it is now the thickest line on the chart and
+      solid, and its label starts with SL and the trigger price.
+      */
       l.line = series[slot].createPriceLine({
-        price: l.price, color: '#ef5350', lineStyle: 2, lineWidth: 2, title: olTitle(l)
+        price: l.price, color: '#ef5350', lineStyle: 0, lineWidth: 4,
+        title: olTitle(l), axisLabelVisible: true
       });
       orderLines.push(l);
     } else {
@@ -4850,9 +4860,11 @@ function renderOrderLines(positions) {
       if (p.quantity > 0 && b && b.level > 0) {
         const g = { slot, mode: 'guard', token: p.token, price: b.level,
           tradingsymbol: p.tradingsymbol, exchange: p.exchange };
+        // same rule as the resting stop: thick, so it cannot be missed. It
+        // stays dotted and orange because nothing is resting at the exchange.
         g.line = series[slot].createPriceLine({
-          price: g.price, color: '#ff9800', lineStyle: 1, lineWidth: 1,
-          title: olTitle(g, b.pending)
+          price: g.price, color: '#ff9800', lineStyle: 1, lineWidth: 4,
+          title: olTitle(g, b.pending), axisLabelVisible: true
         });
         orderLines.push(g);
       }
