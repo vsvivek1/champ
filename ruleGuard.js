@@ -49,6 +49,7 @@ const FO_EXCHANGES = ['NFO', 'BFO'];
 const DEFAULTS = {
     enabled: true,
     maxLosingTrades: 2,
+    maxLossStreak: 3,            // 3 losing trades IN A ROW: square off everything, kill F&O now
     maxEntries: 10,
     dayLossPctOfCapital: 10,
     capitalOverride: 0,          // > 0 uses this instead of Kite's opening balance
@@ -217,7 +218,24 @@ function evaluate({ day, pnl, capital, prevGreen, cfg }) {
     const lastLoss = lastTrade && lastTrade.pnl < 0 ? lastTrade : null;
     const halfSize = cfg.halfSizeAfterGreenDay && (prevGreen === true || (prevGreen == null && cfg.unknownPrevDayIsGreen));
 
+    // losing streak across all symbols, in the order the trades closed
+    let streak = 0;
+    for (let i = day.trades.length - 1; i >= 0 && day.trades[i].pnl < 0; i--) streak++;
+    let worstStreak = 0;
+    for (let i = 0, run = 0; i < day.trades.length; i++) {
+        run = day.trades[i].pnl < 0 ? run + 1 : 0;
+        worstStreak = Math.max(worstStreak, run);
+    }
+
     const breaches = [];
+    /*
+    3 IN A ROW (10/12/2026, user's own rule: "when three consecutive losses
+    occur ... then i am totally wrong on that day for sure. disable all fno").
+    Not a stop that waits for you to get flat: everything open is squared off
+    and the kill switch goes straight after. No veto, no short covering waiver.
+    */
+    if (cfg.maxLossStreak > 0 && worstStreak >= cfg.maxLossStreak)
+        breaches.push({ code: 'streak', text: `${worstStreak} losing trades in a row (limit ${cfg.maxLossStreak}): you are wrong on the market today`, squareOffAll: true });
     if (losses.length >= cfg.maxLosingTrades)
         breaches.push({ code: 'losses', text: `${losses.length} losing trades today (limit ${cfg.maxLosingTrades})` });
     if (limit != null && pnl <= -limit)
@@ -242,7 +260,7 @@ function evaluate({ day, pnl, capital, prevGreen, cfg }) {
         breaches.push({ ...o, squareOffSymbol: o.symbol });
 
     return {
-        trades: day.trades.length, losses: losses.length, entries: day.entries.length,
+        trades: day.trades.length, losses: losses.length, lossStreak: streak, worstStreak, entries: day.entries.length,
         pnl, capital, limit, halfSize, prevGreen,
         maxSizeNow: cfg.noBiggerAfterLoss && lastLoss ? lastLoss.size : null,
         breaches,
@@ -259,6 +277,7 @@ function gateEntry({ status, stopped, reasons, cfg, qty, lotSize, sizeNow = 0, p
     if (stopped) return { allow: false, qty: 0, reason: `stopped for the day: ${reasons.join('; ')}` };
     const ent = status.entries + pendingEntries;
     if (ent >= cfg.maxEntries) return { allow: false, qty: 0, reason: `${ent} entries today, limit ${cfg.maxEntries}` };
+    if (cfg.maxLossStreak > 0 && status.worstStreak >= cfg.maxLossStreak) return { allow: false, qty: 0, reason: `${status.worstStreak} losing trades in a row today` };
     if (status.losses >= cfg.maxLosingTrades) return { allow: false, qty: 0, reason: `${status.losses} losing trades today, limit ${cfg.maxLosingTrades}` };
     if (status.limit != null && status.pnl <= -status.limit) return { allow: false, qty: 0, reason: `day loss limit hit (₹${status.pnl} vs -₹${status.limit})` };
 
@@ -384,7 +403,7 @@ function createRuleGuard(deps) {
 
             // square-offs
             for (const b of status.breaches) {
-                const target = b.squareOffAll ? (cfg.squareOffOnDayLoss ? null : undefined)
+                const target = b.squareOffAll ? ((b.code === 'streak' || cfg.squareOffOnDayLoss) ? null : undefined)
                     : (b.squareOffSymbol && cfg.squareOffOutsideBreach ? b.squareOffSymbol : undefined);
                 if (target === undefined) continue;
                 const key = `${b.code}:${target || 'ALL'}`;

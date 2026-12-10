@@ -89,3 +89,30 @@ test('gate: clamps size after a loss, halves after a green day, refuses when sto
     assert.strictEqual(gateEntry({ status: green, stopped: true, reasons: ['x'], cfg, qty: 75, lotSize: 75 }).allow, false);
     assert.strictEqual(gateEntry({ status: { ...green, entries: 9 }, stopped: false, reasons: [], cfg, qty: 75, lotSize: 75, pendingEntries: 1 }).allow, false);
 });
+
+test('3 losses in a row across symbols: square off everything, stop', () => {
+    const day = buildDay([
+        o('A', 'BUY', 75, 100, '11:00:00'), o('A', 'SELL', 75, 90, '11:01:00'),
+        o('B', 'BUY', 75, 100, '11:02:00'), o('B', 'SELL', 75, 99, '11:03:00'),
+        o('C', 'BUY', 75, 100, '11:04:00'), o('C', 'SELL', 75, 95, '11:05:00'),
+        o('D', 'BUY', 75, 100, '11:06:00'),
+    ], noPos);
+    const st = evaluate({ day, pnl: -1200, capital: 1e6, prevGreen: false, cfg: { ...cfg, maxLosingTrades: 99 } });
+    const b = st.breaches.find(x => x.code === 'streak');
+    assert.ok(b && b.squareOffAll);
+    assert.strictEqual(st.worstStreak, 3);
+    const g = gateEntry({ status: st, stopped: false, reasons: [], cfg: { ...cfg, maxLosingTrades: 99 }, qty: 75, lotSize: 75 });
+    assert.strictEqual(g.allow, false);
+});
+
+test('a win breaks the streak', () => {
+    const day = buildDay([
+        o('A', 'BUY', 75, 100, '11:00:00'), o('A', 'SELL', 75, 90, '11:01:00'),
+        o('B', 'BUY', 75, 100, '11:02:00'), o('B', 'SELL', 75, 101, '11:03:00'),
+        o('C', 'BUY', 75, 100, '11:04:00'), o('C', 'SELL', 75, 95, '11:05:00'),
+        o('E', 'BUY', 75, 100, '11:06:00'), o('E', 'SELL', 75, 95, '11:07:00'),
+    ], noPos);
+    const st = evaluate({ day, pnl: 0, capital: 1e6, prevGreen: false, cfg: { ...cfg, maxLosingTrades: 99 } });
+    assert.ok(!st.breaches.some(x => x.code === 'streak'));
+    assert.strictEqual(st.lossStreak, 2);
+});

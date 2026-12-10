@@ -1,6 +1,7 @@
 {
   "enabled": true,
   "maxLosingTrades": 2,
+  "maxLossStreak": 3,
   "maxEntries": 10,
   "dayLossPctOfCapital": 10,
   "capitalOverride": 0,
