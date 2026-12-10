@@ -106,21 +106,44 @@ async function clickByText(page, re, { tags = 'button, a, [role="tab"], [role="b
 // bare password inputs are left out on purpose: typing the OTP into the user
 // id box burns a login attempt.
 /*
-A field that is in the DOM but still animating in throws "Node is either not
-clickable or not an Element" on click. So: focus + clear through the DOM,
-never a mouse click, and any throw just means "not ready yet, try again".
+Kite's External TOTP box (10/12/2026 screenshot) draws six dots over the real
+<input>, which can be zero-size or transparent. A mouse click on it throws
+"Node is either not clickable", and a "must be visible" check skips it for
+ever ("TOTP field not found"). So: focus it through the DOM; if focus does not
+land, click the nearest ancestor that has a size; type with the keyboard; read
+the value back; and as a last resort set it the way React/Vue notice.
 */
-async function typeVerified(node, value) {
+async function typeVerified(page, node, value) {
     for (let i = 0; i < 3; i++) {
         try {
-            const visible = await node.evaluate(el => {
-                const r = el.getBoundingClientRect();
-                return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== 'hidden';
+            await node.evaluate(el => { el.scrollIntoView({ block: 'center' }); el.focus(); });
+            let focused = await node.evaluate(el => document.activeElement === el);
+            if (!focused) {
+                const pt = await node.evaluate(el => {
+                    let p = el;
+                    while (p && p.getBoundingClientRect().width === 0) p = p.parentElement;
+                    if (!p) return null;
+                    const r = p.getBoundingClientRect();
+                    return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+                });
+                if (pt) await page.mouse.click(pt.x, pt.y);
+                focused = await node.evaluate(el => document.activeElement === el);
+                if (!focused) await node.evaluate(el => el.focus());
+            }
+            await node.evaluate(el => {
+                const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                set.call(el, '');
+                el.dispatchEvent(new Event('input', { bubbles: true }));
             });
-            if (!visible) { await sleep(400); continue; }
-            await node.evaluate(el => { el.focus(); el.select && el.select(); });
-            await node.press('Backspace').catch(() => {});
-            await node.type(value, { delay: 100 });
+            await page.keyboard.type(value, { delay: 100 });
+            if ((await node.evaluate(el => el.value)) === value) return true;
+            // keystrokes did not stick: set it directly and tell the framework
+            await node.evaluate((el, v) => {
+                const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+                set.call(el, v);
+                el.dispatchEvent(new Event('input', { bubbles: true }));
+                el.dispatchEvent(new Event('change', { bubbles: true }));
+            }, value);
             if ((await node.evaluate(el => el.value)) === value) return true;
         } catch (e) {
             await sleep(400);
@@ -142,12 +165,16 @@ async function submitForm(page, field) {
 
 async function typeTotp(page, otp) {
     const selectors = ['#pin', 'input[name="twofa-value"]', 'input[autocomplete="one-time-code"]', 'input[type="number"]'];
+    // Kite's 2FA box can reuse id="userid" (label "External TOTP"). Only look at
+    // those once the password box is gone, so an OTP can never land in the user id field.
+    if (!(await page.$('input[type="password"], #password')))
+        selectors.push('input[label="External TOTP" i]', 'input[placeholder*="TOTP" i]', 'input#userid[maxlength="6"]', 'input[maxlength="6"]');
     for (const sel of selectors) {
         const nodes = await page.$$(sel);
-        if (nodes.length === 1) return typeVerified(nodes[0], otp);
+        if (nodes.length === 1) return typeVerified(page, nodes[0], otp);
         if (nodes.length >= 6 && otp.length === 6) {
             let ok = true;
-            for (let i = 0; i < 6; i++) if (!(await typeVerified(nodes[i], otp[i]))) ok = false;
+            for (let i = 0; i < 6; i++) if (!(await typeVerified(page, nodes[i], otp[i]))) ok = false;
             return ok;
         }
     }
@@ -196,8 +223,8 @@ async function login(page, dbg) {
 
     // type, read back, retype: a dropped key is a wrong password and a burned login attempt
     for (const [sel, val, name] of [['#userid', c.user, 'user id'], ['#password', c.pass, 'password']]) {
-        const el = await page.waitForSelector(sel, { visible: true, timeout: 10000 });
-        const ok = await typeVerified(el, val);
+        const el = await page.waitForSelector(sel, { timeout: 10000 });
+        const ok = await typeVerified(page, el, val);
         if (!ok) { await dbg(page, 'type-failed', true); throw Object.assign(new Error(`could not type the ${name} reliably; not submitting`), { noRetry: true }); }
     }
     await dbg(page, 'login-filled');
@@ -221,7 +248,14 @@ async function login(page, dbg) {
     }
     if (!done) {
         await dbg(page, 'no-totp-field', true);
-        throw Object.assign(new Error('TOTP field not found'), { noRetry: true });
+        // say what IS on the page, so the next fix needs no guessing (no values, only field names)
+        const info = await page.evaluate(() => ({
+            url: location.host + location.pathname,
+            inputs: [...document.querySelectorAll('input')].map(i =>
+                `${i.tagName.toLowerCase()}#${i.id || '-'}[name=${i.name || '-'} type=${i.type} ph=${i.placeholder || '-'} vis=${i.offsetParent !== null}]`),
+            text: (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').slice(0, 400),
+        })).catch(() => ({}));
+        throw Object.assign(new Error(`TOTP field not found at ${info.url}. Inputs: ${(info.inputs || []).join(' ')} | Page says: ${info.text}`), { noRetry: true });
     }
     await dbg(page, 'totp-filled');
     // Kite usually auto-submits after 6 digits; only press submit if still on kite
@@ -421,7 +455,7 @@ async function run({ action = 'status', segs = [], dryRun = false, debug = false
     }
 }
 
-module.exports = { run, SEGMENTS };
+module.exports = { run, SEGMENTS, _test: { typeTotp, typeVerified } };
 
 if (require.main === module) {
     const argv = process.argv.slice(2);
