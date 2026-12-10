@@ -2912,6 +2912,9 @@ async function loadSlot(slot) {
   // an error object here used to throw on .map and leave the chart silently blank
   if (!Array.isArray(body)) { msg(`❌ chart ${slot} candles: ${body.error || cr.status}`); return; }
   const candles = body.map(c => ({ ...c, time: c.time + IST_OFFSET }));
+  // fresh data or a new timeframe: the old no-overlap marks are not about
+  // these bars any more
+  if (typeof ovlMarks != 'undefined') ovlMarks[slot] = [];
   series[slot].setData(candles);
   candleData[slot] = candles;
   volBase[slot] = candles.slice(0, -1).reduce((s, c) => s + (c.volume || 0), 0);
@@ -4516,6 +4519,8 @@ function onTick(token, ltp, ts, vol, oi) {
     : Math.floor(ts / 1000 / TF_SEC[slot]) * TF_SEC[slot] + IST_OFFSET;
   if (!c || t > c.time) {
     if (c) volBase[slot] += c.volume || 0; // previous candle closed
+    // the candle that just closed, against the one before it
+    if (c && arr.length >= 2) checkOverlapGreen(slot, c, arr[arr.length - 2]);
     c = { time: t, open: ltp, high: ltp, low: ltp, close: ltp, volume: vol ? Math.max(0, vol - volBase[slot]) : 0, oi: oi || 0 };
     arr.push(c);
     recomputeIndicators(slot);
@@ -4546,6 +4551,61 @@ candle has not dropped back under the green candle's low. After the
 minute the same run stays quiet; a fresh lower-low run re-arms it.
 Alert only, no order.
 */
+/*
+A GREEN CANDLE THAT BARELY TOUCHES THE ONE BEFORE IT (10/12/2026, asked
+for: "when a green candle closes with less than 1% overlap with previos
+candle make sound").
+
+Overlap is the price range the two candles share:
+
+    overlap = min(highA, highB) - max(lowA, lowB)     (0 if they do not meet)
+
+read as a percent of the green candle's OWN range. Under 1% means the
+green candle has left the previous one behind -- a gap up in all but
+name, and the move most worth looking up for.
+
+It fires once, on the tick that closes the candle, on each chart at that
+chart's own timeframe. The beep says why in the mic badge, the message
+line says why in words, and a mark is put ON THAT CANDLE saying why.
+
+The 1% can be changed from the console: localStorage.ovlPct = 5.
+*/
+function ovlLimit() {
+  const v = Number(localStorage.getItem('ovlPct'));
+  return v > 0 ? v : 1;
+}
+
+function checkOverlapGreen(slot, closed, prev) {
+  if (!closed || !prev) return;
+  if (!(closed.close > closed.open)) return;         // green only
+  const range = closed.high - closed.low;
+  const overlap = Math.min(closed.high, prev.high) - Math.max(closed.low, prev.low);
+  const shared = Math.max(0, overlap);
+  // a doji with no range of its own: judge it on the previous candle's range
+  const base = range > 0 ? range : (prev.high - prev.low);
+  if (!(base > 0)) return;
+  const pct = shared / base * 100;
+  const lim = ovlLimit();
+  if (!(pct < lim)) return;
+
+  const name = document.getElementById('t' + slot).textContent.split(' ')[0];
+  const clock = new Date((closed.time - IST_OFFSET) * 1000).toLocaleTimeString('en-IN', { hour12: false }).slice(0, 5);
+  const why = `${name} ${clock}: green candle ${fmt(closed.open)} → ${fmt(closed.close)} shares only `
+    + `${pct.toFixed(1)}% with the candle before it (limit ${lim}%) — `
+    + (shared <= 0 ? 'a clean gap up, they do not touch at all' : `they touch over just ${fmt(shared)} of price`);
+
+  beep(1500, 3, why, 'ovl');
+  msg('\u26a1 ' + why);
+  // the mark sits ON that candle and says why the sound came
+  ovlMarks[slot] = (ovlMarks[slot] || []).filter(m => m.time != closed.time);
+  ovlMarks[slot].push({
+    time: closed.time, position: 'aboveBar', shape: 'circle', color: '#ffc857',
+    text: `${pct.toFixed(1)}% overlap`,
+  });
+  if (ovlMarks[slot].length > 40) ovlMarks[slot].shift();
+  paintMarkers(slot);
+}
+
 let llRev = [null, null, null];   // per slot: { firstAt, lastAt } of the running alert
 function checkLlReversal(slot, c) {
   const arr = candleData[slot];
@@ -5546,6 +5606,9 @@ const SOUND_TAGS = {
   // A curtained chart is one you stopped watching, so the moment it is
   // live again the speaker says so.
   cfBack: 'a hidden chart is live again',
+  // 10/12/2026: a green candle closing with under 1% overlap with the
+  // candle before it. The reason is said on the chart as well.
+  ovl: 'green candle closed with almost no overlap',
 };
 function soundAllowed(tag) { return !!(tag && SOUND_TAGS[tag]); }
 
@@ -8952,11 +9015,25 @@ const sigBuyEpoch  = b => Math.floor(new Date(b.at).getTime() / 1000);
 const sigSellEpoch = s => Math.floor(new Date(`${s.date}T${s.time}`).getTime() / 1000);
 const sigClock = ep => new Date(ep * 1000).toLocaleTimeString('en-IN', { hour12: false });
 
+/*
+ONE MARKER LAYER. lightweight-charts keeps a single marker list per
+series, so the B/S signal marks and the no-overlap marks are kept apart
+here and painted together. Whoever writes last must not wipe the other.
+*/
+let sigMarksBySlot = [[], [], []];
+let ovlMarks = [[], [], []];
+function paintMarkers(slot) {
+  if (!series[slot]) return;
+  const all = [...(sigMarksBySlot[slot] || []), ...(ovlMarks[slot] || [])]
+    .sort((a, b) => a.time - b.time);
+  try { series[slot].setMarkers(all); } catch (e) { /* an off-chart time must not kill the poll */ }
+}
+
 function applySignalMarkers(slot) {
   if (!series[slot]) return;
   const candles = candleData[slot];
   const sym = exSymbols[slot] && exSymbols[slot].tradingsymbol;
-  if (!sym || !candles || !candles.length) { try { series[slot].setMarkers([]); } catch (e) {} return; }
+  if (!sym || !candles || !candles.length) { sigMarksBySlot[slot] = []; paintMarkers(slot); return; }
   const first = candles[0].time, last = candles[candles.length - 1].time;
   // the bar this moment falls into, or null when it is off this chart
   const snap = ep => {
@@ -8983,8 +9060,8 @@ function applySignalMarkers(slot) {
     if (t == null || t < firstBuyAt) continue;
     marks.push({ time: t, position: 'aboveBar', shape: 'arrowDown', text: 'S', color: '#f6465d' });
   }
-  marks.sort((a, b) => a.time - b.time);
-  try { series[slot].setMarkers(marks); } catch (e) { /* an off-chart time must not kill the poll */ }
+  sigMarksBySlot[slot] = marks;
+  paintMarkers(slot);
 }
 
 function renderSignals() {
