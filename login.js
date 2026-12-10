@@ -1,6 +1,7 @@
 const puppeteer = require("puppeteer");
 const axios = require("axios");
-const { totp } = require("otplib");
+// authenticator, not totp: otplib totp reads the secret as ASCII; the Zerodha key is base32
+const { authenticator: totp } = require("otplib");
 const crypto = require("crypto");
 const fs = require("fs");
 const mongoose = require("mongoose");
@@ -30,7 +31,7 @@ const KITE_LOGIN_URL =
   `&redirect_url=${encodeURIComponent(REDIRECT_URL)}`;
 const KITE_TOKEN_URL = "https://api.kite.trade/session/token";
 
-totp.options = { step: 30, window: [1, 1] };
+totp.options = { step: 30, window: 1 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function next6amIST_UTC_ISO() {
@@ -344,9 +345,18 @@ async function run() {
   }
 }
 
+// a failed headless login earlier (see loginLock.js): do not try again until the lock file is deleted by hand
+const { loginLocked, lockLogin, LOCK_FILE } = require("./loginLock.js");
+if (loginLocked()) {
+  console.error(`🔒 Not logging in: ${LOCK_FILE} exists.\n${loginLocked()}`);
+  process.exit(1);
+}
+
 run()
   .then(() => process.exit(0))
   .catch((err) => {
-    console.error("❌ Error:", err?.response?.data || err?.message || err);
+    const msg = err?.response?.data || err?.message || err;
+    console.error("❌ Error:", msg);
+    lockLogin("login.js", typeof msg === "string" ? msg : JSON.stringify(msg));
     process.exit(1);
   });

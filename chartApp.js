@@ -122,6 +122,10 @@ const { getKiteConnectInstance, getTickerInstance } = require('./getKiteConnectI
 const { placeOrderInFreezeChunks: placeChunksRaw } = require('./placeOrderInFreezeChunks.js');
 const { getFreezeLimit } = require('./getFreezeLimit.js');
 const { initAlerts, alertPhone, marketOpenIst, alertStatus, setAlertSink } = require('./chartAlerts.js');
+// the behaviour rules from the FY26 tradebook, read from Kite and enforced -- see ruleGuard.js
+const { createRuleGuard } = require('./ruleGuard.js');
+const killSwitch = require('./killSwitch.js');
+let ruleGuard = null;
 const warnLog = require('./warnLog.js');
 const claudeLock = require('./claudeLock.js');
 const { createMockBroker } = require('./mockBroker.js');
@@ -1904,6 +1908,27 @@ async function placeOrderInFreezeChunks(kiteArg, orderParams, lotSize) {
     const sym = orderParams.tradingsymbol;
     const isOptionSell = orderParams.transaction_type == "SELL" &&
         OPTION_EXCHANGES.includes(orderParams.exchange || 'NFO');
+
+    /*
+    THE RULE GUARD (08/12/2026). Every F&O BUY from champ -- hand click,
+    trigger, OI auto-buy, autopilot, short covering -- passes here. No
+    overlay, no ticket, no waiver: a refused entry throws, a clamped one
+    goes at the smaller size. Exits (SELLs) never come this way.
+    */
+    if (ruleGuard && orderParams.transaction_type == "BUY" &&
+        OPTION_EXCHANGES.includes(orderParams.exchange || 'NFO')) {
+        const lot = lotSize || lotSizeByToken.get(Number(orderParams.instrument_token || tokenBySymbol.get(sym))) || 1;
+        const g = ruleGuard.checkEntry({ tradingsymbol: sym, quantity: orderParams.quantity, lotSize: lot });
+        if (!g.allow) {
+            console.log(`⛔ RULE GUARD refused BUY ${orderParams.quantity} ${sym}: ${g.reason}`);
+            alertPhone('⛔ Entry refused', `${sym}: ${g.reason}`, { key: `rgbuy:${sym}:${Math.floor(Date.now() / 60000)}` }).catch(() => {});
+            throw new Error(`⛔ RULE GUARD: ${g.reason}`);
+        }
+        if (g.qty != orderParams.quantity) {
+            console.log(`🛡️ RULE GUARD: ${sym} ${g.notes.join('; ')}`);
+            orderParams = { ...orderParams, quantity: g.qty };
+        }
+    }
 
     if (!isOptionSell) return placeChunksRaw(kiteArg, orderParams, lotSize);
 
@@ -4281,6 +4306,16 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
         }
     }
 
+    /*
+    The rule guard row goes in AFTER the waiver and the short covering
+    opening on purpose: nothing can stand it aside. See ruleGuard.js.
+    */
+    if (ruleGuard) {
+        const rg = ruleGuard.entryBlock();
+        chk.push({ code: 'rules', label: 'Rule guard: 2 losing trades / 10 entries / 10% day loss',
+                   ok: !rg, blocked: !!rg, hard: true, detail: rg || 'inside the rules' });
+    }
+
     const blockers = chk.filter(c => c.blocked);
     /*
     19/11/2026: chop is not a veto any more. A failed chop row rides
@@ -4491,7 +4526,7 @@ function entryBlocked(res, opts) {
     past every other rule; this one it cannot pass. No ticket, no overlay,
     no 1/4 -- the entry is refused until the window ends.
     */
-    const hardCodes = ['window'];
+    const hardCodes = ['window', 'rules'];   // 'rules' = ruleGuard.js, never a warning
     if (s.capHard !== false) hardCodes.push('cap');
     const winBlock = (g.blockers || []).find(b => hardCodes.includes(b.code));
     if (winBlock) {
@@ -9450,6 +9485,10 @@ async function main() {
         }
     });
 
+    app.get('/api/ruleGuard', (req, res) => {
+        res.json(ruleGuard ? ruleGuard.status() : { enabled: false, why: 'not started' });
+    });
+
     app.get('/api/noTrade', (req, res) => {
         const premium = req.query.premium != null ? Number(req.query.premium) : undefined;
         // autoRun rides along: the page polls this every 15s, so the chip
@@ -10092,6 +10131,15 @@ async function main() {
     loadLock();
     guardRefresh();
     setInterval(guardRefresh, GUARD_REFRESH_MS);
+
+    ruleGuard = createRuleGuard({
+        getKite: () => kite,
+        notify: (title, body) => alertPhone(title, body, { key: `rg:${title}:${Date.now()}` }),
+        exitAll: (symbol, why) => exitAllLongs(symbol, why),
+        killSwitch: (segs, dryRun) => killSwitch.run({ action: 'off', segs, dryRun, debug: true }),
+        isMock: () => !!mock,
+    });
+    ruleGuard.start();
     const gsb = readGuardSettings();
     if (gsb.guardOn === false)
       console.log(`🛑 GUARD IS OFF (guardOn: false in guardSettings.json) — nothing exits by itself: no breach exit, no trail, no partial, no time stop, no book target, no hard enforce.`

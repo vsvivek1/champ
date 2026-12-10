@@ -67,3 +67,7 @@ warnLog.jsonl
 warnLog.prev.jsonl
 mock-warnLog.jsonl
 mock-warnLog.prev.jsonl
+
+# ruleGuard / killSwitch runtime files
+ruleGuardState.json
+killSwitchDebug/
