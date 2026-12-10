@@ -4759,7 +4759,10 @@ function olTitle(l, pending) {
     */
     n = 't';
   } else {
-    n = 'T';
+    // short label, as asked on 02/12/2026 -- the chunk count and a split
+    // only show up when there is something to say
+    n = 'T' + (l.chunks > 1 ? ` (${l.chunks} freeze chunks, one target)` : '')
+      + (l.split ? ` ⚠ SPLIT ${l.split.join(' / ')}` : '');
   }
   return n + (pending ? ' …' : '');
 }
@@ -4810,7 +4813,19 @@ function renderOrderLines(positions) {
     02/12/2026 ("give it at +10 % dragabble"): the default is now +10%
     over the fill, not 1.5x. Drag it anywhere you like after that.
     */
-    if (p.quantity > 0 && p.entry > 0) {
+    /*
+    ONE TARGET LINE, ONE STOP LINE (10/12/2026, the user's rule: "only one
+    target and stop loss line shall be there. both may be able to be
+    dragged").
+
+    The free line and the resting target line were both drawn, so a
+    position with a target at the exchange showed two teal lines -- drag
+    one and the other stayed put. The free line is now drawn only while
+    NOTHING is resting as a target. The moment a target rests, that one
+    resting line is the only target line, and dragging it modifies the
+    order.
+    */
+    if (p.quantity > 0 && p.entry > 0 && !tgts.length) {
       const pct = FREE_TGT_PCT;
       const mult = 1 + pct / 100;
       const price = freeTgt[p.token] > 0 ? freeTgt[p.token] : roundTick(p.entry * mult);
@@ -4826,12 +4841,24 @@ function renderOrderLines(positions) {
       clearTgtChips(slot);
     }
 
-    for (const o of tgts) {
-      const l = { slot, order_id: o.order_id, mode: 'target', quantity: o.quantity,
-        price: o.price, token: p.token,
+    /*
+    Several target orders can exist -- the exchange forces the quantity
+    into freeze chunks over its limit -- but they are one target, so they
+    get one line. A drag sends the symbol and the price, and the server
+    modifies every resting LIMIT on it, so one drag moves them all.
+    */
+    if (tgts.length) {
+      const tp = [...new Set(tgts.map(o => +Number(o.price).toFixed(2)))];
+      const l = { slot, mode: 'target', token: p.token,
+        order_id: tgts[0].order_id, order_ids: tgts.map(o => o.order_id),
+        quantity: tgts.reduce((a, o) => a + Math.abs(o.quantity), 0),
+        chunks: tgts.length,
+        price: Math.min(...tp),                // on a rise this one fills first
+        split: tp.length > 1 ? tp.slice().sort((a, b) => a - b) : null,
         tradingsymbol: p.tradingsymbol, exchange: p.exchange };
       l.line = series[slot].createPriceLine({
-        price: l.price, color: '#26a69a', lineStyle: 2, lineWidth: 3, title: olTitle(l)
+        price: l.price, color: '#26a69a', lineStyle: 2, lineWidth: 3,
+        title: olTitle(l), axisLabelVisible: true
       });
       orderLines.push(l);
     }
