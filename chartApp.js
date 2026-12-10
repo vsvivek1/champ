@@ -3196,6 +3196,14 @@ const NO_TRADE_DEFAULTS = {
     blockNoStop: true,
 
     /*
+    NOTHING IS REFUSED, EVERYTHING IS WARNED (10/12/2026, the user's words:
+    "dont refuse anything just warn me"). Every blocking row is printed
+    with its number and the order goes as asked. false = the old refusals.
+    The autopilot is not covered -- see the note in entryBlocked.
+    */
+    noRefuse: true,
+
+    /*
     RISK-BASED SIZE. Max loss per trade = riskPctOfCapital of the Kite cash
     balance, and the SIZE is what moves to honour it -- never the stop. If
     the 3-candle low is far, the quantity shrinks; the stop stays where the
@@ -4592,6 +4600,32 @@ function entryBlocked(res, opts) {
     if (!g.blocked) return false;
 
     const s = g.settings;
+
+    /*
+    NOTHING IS REFUSED, EVERYTHING IS WARNED (10/12/2026, the user's words:
+    "dont refuse anything just warn me").
+
+    This is the top of the gate, before the hand block, the clock lock and
+    the warning overlay, so it covers EVERY path that calls entryBlocked:
+    the quick buttons, a chart LIMIT order, an armed trigger, the OI
+    auto-buy. Every blocking row is printed with its real number and the
+    order goes as asked, at the asked size.
+
+    Set noRefuse false in noTrade.json to bring the old refusals back.
+
+    The autopilot is NOT covered here -- it reads noTradeChecks() itself
+    and still obeys it, because nobody is at the screen to read a warning
+    when it fires.
+    */
+    if (s.noRefuse !== false) {
+        const rows = (g.blockers || []).map(b => `[${b.word || 'NOTE'}] ${b.label} — ${b.detail}`).join(' | ');
+        console.log(`⚠️ WARNING ONLY, NOTHING REFUSED — ${o.tradingsymbol || 'entry'}`
+            + (o.premium > 0 ? ` @ ₹${o.premium}` : '')
+            + `: ${(g.blockers || []).length} rule(s) stood aside — ${rows}`);
+        g.warnedOnly = true;
+        g.warnedRows = (g.blockers || []).map(b => b.label);
+        return false;
+    }
 
     /*
     A CHART LIMIT ORDER PLACED BY HAND IS NEVER VETOED (10/12/2026, the
@@ -6510,7 +6544,14 @@ async function checkSetups(token, ltp) {
         */
         const rrFloor = rrFloorFor(h.kind, cfg);
         const thin = rr == null ? !waive : (rr < rrFloor);
-        const verdict = g.blocked ? 'BLOCKED' : (thin ? 'THIN' : 'TAKE');
+        /*
+        'BLOCKED' was a lie from 10/12/2026 on: with noRefuse the rows are
+        warnings, a hand click goes anyway, and only the autopilot obeys
+        them. The card says WARNED so the word matches what happens.
+        */
+        const verdict = g.blocked
+            ? (readNoTrade().noRefuse !== false ? 'WARNED' : 'BLOCKED')
+            : (thin ? 'THIN' : 'TAKE');
 
         const row = {
             at: dayjs().format('YYYY-MM-DD HH:mm:ss'), date: dayjs().format('YYYY-MM-DD'),
