@@ -3555,7 +3555,7 @@ WHAT STILL REFUSES, with no button of any kind:
             few lines below, so they must not fall into the general quarter
             ticket as well.
 */
-const NEVER_WAIVED = ['guarded', 'minprice', 'slwide', 'runup', 'window'];
+const NEVER_WAIVED = ['guarded', 'minprice', 'slwide', 'runup'];   // 'window' dropped 10/12/2026
 
 /*
 A LEVEL BUY ONLY WARNS (01/12/2026, user's instruction: "for level buy just
@@ -4637,12 +4637,16 @@ function entryBlocked(res, opts) {
     a yes given at one premium is not a yes at another.
     */
     /*
-    THE CLOCK LOCK IS NOT A WARNING (02/12/2026). noVeto lets a hand click
-    past every other rule; this one it cannot pass. No ticket, no overlay,
-    no 1/4 -- the entry is refused until the window ends.
+    NOTHING REFUSES A HAND CLICK ANY MORE (10/12/2026, the user's words:
+    "why are u preventing me from trading did i ask"). The clock lock and
+    the rule guard used to refuse with no ticket, no overlay and no way
+    past. Now every row -- the clock window included -- comes back as a
+    warning with the real number on it, and the second click takes the
+    trade at the size the user picks. The machines (armed trigger, OI
+    auto-buy, autopilot) still read noTradeChecks() and still obey it.
     */
-    const hardCodes = ['window', 'rules'];   // 'rules' = ruleGuard.js, never a warning
-    if (s.capHard !== false) hardCodes.push('cap');
+    const hardCodes = [];
+    if (s.capHard === true) hardCodes.push('cap');
     const winBlock = (g.blockers || []).find(b => hardCodes.includes(b.code));
     if (winBlock) {
         const ar = autoRunState();

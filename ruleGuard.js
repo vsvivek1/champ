@@ -511,6 +511,10 @@ function createRuleGuard(deps) {
         // the banner prints the flags as they are, not as they were written:
         // on 10/12/2026 it still said "no bigger after a loss" after that
         // rule had been switched off, which is worse than saying nothing
+        if (!cfg.enabled) {
+            log('🛡️ ruleGuard OFF (enabled: false in ruleGuard.json) — it refuses nothing and clamps nothing. It still watches and logs.');
+            return;
+        }
         log(`🛡️ ruleGuard on: ${cfg.maxLosingTrades} losses / ${cfg.maxEntries} entries / ${cfg.dayLossPctOfCapital}% day loss`
             + (cfg.noBiggerAfterLoss ? ' / no bigger after a loss' : '')
             + (cfg.halfSizeAfterGreenDay ? ' / half size after a green day' : '')

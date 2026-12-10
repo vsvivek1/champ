@@ -1,5 +1,5 @@
 {
-  "enabled": true,
+  "enabled": false,
   "maxLosingTrades": 2,
   "maxLossStreak": 3,
   "maxEntries": 10,
