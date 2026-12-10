@@ -2925,6 +2925,8 @@ async function loadSlot(slot) {
   dayOpen[slot] = candles.length ? candles[0].open : null;
   dayLineKey[slot] = null;        // force a redraw: the whole series was replaced
   renderDayLines(slot);
+  meanAt[slot] = null;            // the series changed, so the mean must be re-read
+  renderMeanLine(slot);
   if (candles.length) { lastLtp[slot] = candles[candles.length - 1].close; updateOb(slot, lastLtp[slot]); }
   cmHold[slot] = 0;               // a tf change invalidates any pinned historical note
   recomputeIndicators(slot);
@@ -4539,6 +4541,7 @@ function onTick(token, ltp, ts, vol, oi) {
   lastCandle[slot] = c;
   series[slot].update(c);
   renderDayLines(slot);
+  renderMeanLine(slot);           // the mean moves with every tick
   drawOr(slot);              // the range is still forming while inside the interval
   liveIndicatorTick(slot, c);
   checkLlReversal(slot, c);
@@ -5393,6 +5396,53 @@ function renderDayLines(slot) {
     price: d.low, color: '#ef5350', lineWidth: 3, lineStyle: 0, title: 'DAY L' }));
   dayLines[slot].push(series[slot].createPriceLine({
     price: d.open, color: '#b0bec5', lineWidth: 3, lineStyle: 0, title: 'OPEN' }));
+}
+
+/*
+10/12/2026, asked for: the mean average price of the day, in orange.
+
+Mean = the average of every candle's typical price ((high+low+close)/3)
+for the session on screen. It is a plain mean, not VWAP: volume is not
+used, so a quiet bar counts as much as a loud one. Price far above or
+below this line is far from where the day has traded on average.
+
+The line is moved with applyOptions, not removed and made again, because
+it shifts on nearly every tick.
+*/
+let meanLine = [null, null, null];
+let meanAt = [null, null, null];
+function dayMean(slot) {
+  const arr = candleData[slot] || [];
+  if (!arr.length) return null;
+  const DAY = 86400;
+  // candle times are IST-shifted, so this buckets by IST midnight
+  const dayStart = Math.floor(arr[arr.length - 1].time / DAY) * DAY;
+  let sum = 0, n = 0;
+  for (const c of arr) {
+    if (c.time < dayStart) continue;
+    sum += (c.high + c.low + c.close) / 3;
+    n++;
+  }
+  return n ? sum / n : null;
+}
+function renderMeanLine(slot) {
+  if (!series[slot]) return;
+  const m = dayMean(slot);
+  if (!(m > 0)) {
+    if (meanLine[slot]) { try { series[slot].removePriceLine(meanLine[slot]); } catch (e) {} }
+    meanLine[slot] = null; meanAt[slot] = null;
+    return;
+  }
+  const title = 'MEAN ' + m.toFixed(2);
+  if (!meanLine[slot]) {
+    meanLine[slot] = series[slot].createPriceLine({
+      price: m, color: '#ff6d00', lineWidth: 2, lineStyle: 0, title });
+    meanAt[slot] = m;
+    return;
+  }
+  if (meanAt[slot] != null && Math.abs(m - meanAt[slot]) < 0.01) return;   // nothing moved
+  meanAt[slot] = m;
+  try { meanLine[slot].applyOptions({ price: m, title }); } catch (e) {}
 }
 
 /*
