@@ -3593,7 +3593,12 @@ repairing) and the price floor (a one-rupee option is not a trade).
 const LEVEL_HARD = ['guarded', 'minprice'];
 
 // the blockers a level buy must still obey; [] = nothing hard, only warnings
+// 10/12/2026 ("remobve all blocks all vetos only warnings"): under noRefuse
+// even these two only warn, so a level trigger arms and fires whatever the
+// rows say. The naked-SELL guard in placeOrderInFreezeChunks is untouched --
+// that one stops a short, it does not stop a trade.
 function levelHardBlockers(g) {
+    if (g && g.settings && g.settings.noRefuse !== false) return [];
     return (g && g.blocked ? g.blockers : []).filter(b => LEVEL_HARD.includes(b.code));
 }
 
@@ -6773,7 +6778,12 @@ async function checkOiSignal(token, ltp, oi) {
 
     if (cfg.autoBuy && !thin) {
         const g = noTradeChecks({ premium: ltp, tradingsymbol: inst.tradingsymbol });
-        if (g.blocked) {
+        // 10/12/2026: nothing refuses. The rows are printed and the buy goes.
+        const oiRefuse = g.blocked && g.settings && g.settings.noRefuse === false;
+        if (g.blocked && !oiRefuse)
+            console.log(`⚠️ OI signal ${inst.tradingsymbol}: ${g.blockers.length} rule(s) stood aside — `
+                + g.blockers.map(b => `${b.label} — ${b.detail}`).join(' | '));
+        if (oiRefuse) {
             row.skipped = 'NO TRADE: ' + g.blockers.map(b => b.label).join(' | ');
             console.log(`⛔ OI signal ${inst.tradingsymbol} not taken — ${row.skipped}`);
         } else {
