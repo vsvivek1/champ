@@ -6197,6 +6197,45 @@ async function checkSetups(token, ltp) {
     const c = lv.candles;
     const last = c[c.length - 1], prev = c[c.length - 2];
 
+    /*
+    EVERY GREEN CANDLE GETS THE ANALYSIS (10/12/2026, the user's
+    instruction: "when each green candle comes need an analysis like is
+    volume high, is oi falling , is it breaking any resistance").
+
+    The seven-tick checklist existed already, but it only ever ran on the
+    candle that FIRED a setup -- so on a minute with no setup, the green
+    candle in front of the user was never read at all. Now every completed
+    green minute on a charted strike is read, logged and pushed to the page
+    (type: green_candle), whether a setup fired on it or not.
+
+    Still ticks only: nothing here blocks or places an order. See greenTicks
+    for why vol and oi are shown but never enforced.
+    */
+    if (newMinute && last.close > last.open) {
+        try {
+            const gt = greenTicks(Number(token), last, c.slice(0, -1), lv, cfg);
+            if (gt) {
+                const yes = gt.ticks.filter(t => t.ok).map(t => t.label);
+                const no = gt.ticks.filter(t => !t.ok).map(t => t.label);
+                console.log(`\u{1F7E9} GREEN CANDLE ${inst.tradingsymbol} ${last.open} → ${last.close}`
+                    + ` — ${gt.score}/${gt.of}: YES ${yes.join(', ') || 'nothing'}`
+                    + ` | no ${no.join(', ') || 'nothing'}`);
+                broadcast({
+                    type: 'green_candle', token: Number(token),
+                    tradingsymbol: inst.tradingsymbol,
+                    at: dayjs().format('YYYY-MM-DD HH:mm:ss'), min,
+                    bar: { open: last.open, high: last.high, low: last.low, close: last.close,
+                           volume: last.volume || 0 },
+                    pct: last.open > 0 ? +(((last.close - last.open) / last.open) * 100).toFixed(1) : 0,
+                    greens: gt,
+                });
+            }
+        } catch (e) {
+            // the analysis is a readout: a broken one must not stop the scan
+            console.log('green candle analysis failed --', e.message || e);
+        }
+    }
+
     const hits = [];
     const sup = speedOnly ? null : pickSupport(lv, last.close);
     // average volume of every completed bar before the signal bar

@@ -515,6 +515,9 @@
   #setupList .thin .v    { color:#ffd98a; }
   #setupList .blocked .v { color:#ff9e9e; }
   #setupList .blocked    { opacity:.72; }
+  /* every green candle gets a row of its own -- read, not a signal */
+  #setupList .green .v   { color:#7ee2a8; opacity:.85; }
+  #setupList .green      { opacity:.85; }
   #setupList .t { color:var(--dim); font-variant-numeric:tabular-nums; }
   #setupList .sym { font-weight:bold; }
   #setupList .plan { font-variant-numeric:tabular-nums; }
@@ -4380,6 +4383,7 @@ function connectWs() {
     }
     if (m.type == 'regime') { paintRegime(m.regime, m.part); }
     if (m.type == 'setup_alert') { onSetupAlert(m); }
+    if (m.type == 'green_candle') { onGreenCandle(m); }
     /*
     The coil arms and releases on a minute boundary, so waiting for the
     20-second poll can cost most of the minute the release happens in.
@@ -8122,6 +8126,52 @@ function onSetupAlert(a) {
     + (a.rr != null ? ` — stop ${a.stop}, partial ${a.target}, ${a.rr}R` : '')
     + (a.verdict == 'BLOCKED' ? ' — ' + a.blockers.join(' | ') : ''));
   if (a.familiar && a.familiar.line) msg(`📖 ${a.familiar.line}`);
+}
+/*
+EVERY GREEN CANDLE, READ OUT (10/12/2026, the user's instruction: "when
+each green candle comes need an analysis like is volume high, is oi
+falling , is it breaking any resistance").
+
+The three the user named go first, by name, so the answer is readable
+without hovering: volume, OI, resistance. The other four ticks follow as
+a short score. No beep -- this arrives every minute a green candle
+closes, and a sound every minute is noise, not information.
+*/
+function onGreenCandle(m) {
+  const g = m.greens || {};
+  const tick = (code) => (g.ticks || []).find(x => x.code == code) || null;
+  const mark = (code, yes, no) => {
+    const r = tick(code);
+    if (!r) return '';
+    return (r.ok ? '✓ ' + yes : '✗ ' + no);
+  };
+  const head = `${mark('vol', 'volume high', 'volume low')}`
+    + ` · ${mark('oi', 'OI falling', 'OI not falling')}`
+    + ` · ${mark('brk', 'broke resistance', 'inside the range')}`;
+  const gt = (g.ticks || []).length
+    ? `<span class="gt" title="the full green candle checklist -- ticks only, nothing here places or blocks an order">`
+      + `<b>${g.score}/${g.of}</b>`
+      + g.ticks.map(t =>
+          `<i class="${t.ok ? 'gok' : 'gno'}" title="${esc(t.label)} — ${esc(t.detail || '')}">`
+          + `${t.ok ? '✓' : '✗'} ${esc(t.label)}</i>`).join('')
+      + `</span>`
+    : '';
+  const list = document.getElementById('setupList');
+  if (list) {
+    const empty = list.querySelector('.empty');
+    if (empty) empty.remove();
+    list.insertAdjacentHTML('afterbegin',
+      `<div class="row green fresh">`
+      + `<span class="t">${String(m.at || '').slice(11, 16)}</span>`
+      + `<span class="v">GREEN</span>`
+      + `<span class="sym">${esc(m.tradingsymbol || '')}</span>`
+      + `<span class="plan">${m.bar.open} → ${m.bar.close} (+${m.pct}%)</span>`
+      + `<span class="note">${esc(head)}</span>`
+      + gt
+      + `</div>`);
+    while (list.children.length > 60) list.lastElementChild.remove();
+  }
+  msg(`🟩 GREEN ${m.tradingsymbol} ${m.bar.open} → ${m.bar.close} (+${m.pct}%) — ${head} — ${g.score}/${g.of}`);
 }
 async function refreshSetups() {
   try {
