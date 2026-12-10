@@ -7486,15 +7486,26 @@ async function maybeBookTarget(token, ltp) {
     if (!ctx || ctx.booked || !(ctx.entry > 0) || !(ltp > 0)) return;
     const gs = readGuardSettings();
     if (!gs.bookTarget) return;
-    const gainPct = (ltp - ctx.entry) / ctx.entry * 100;
-    const gainRs = ctx.qty > 0 ? (ltp - ctx.entry) * ctx.qty : 0;
+    /*
+    10/12/2026, asked for: "target % shall cover cost also".
+
+    The gain is counted from the BREAK-EVEN, not from the fill. Both legs'
+    charges are already inside the break-even, so +5% here means 5% in the
+    hand, not 5% minus brokerage and taxes. On one lot of a 100 premium
+    that is the difference between booking at 105.00 and at 105.86.
+    */
+    const trip = roundTrip({ buy: ctx.entry, quantity: ctx.qty, exchange: exchangeOf(t) });
+    const be = trip && trip.breakEven > 0 ? trip.breakEven : ctx.entry;
+    const gainPct = (ltp - be) / be * 100;
+    const gainRs = ctx.qty > 0 ? (ltp - be) * ctx.qty : 0;
     const pctHit = gs.bookTargetPct > 0 && gainPct >= gs.bookTargetPct;
     const rsHit = gs.bookTargetRs > 0 && gainRs >= gs.bookTargetRs;
     if (!pctHit && !rsHit) return;
     ctx.booked = true;                       // set before any await: one book, once
-    const why = pctHit ? `+${gainPct.toFixed(1)}% ≥ book target ${gs.bookTargetPct}%`
-                       : `+₹${Math.round(gainRs)} ≥ book target ₹${gs.bookTargetRs}`;
-    console.log(`🎯 BOOK TARGET ${ctx.tradingsymbol}: LTP ${ltp} vs entry ${ctx.entry} — ${why} — booking the lot`);
+    const why = pctHit ? `+${gainPct.toFixed(1)}% net of charges ≥ book target ${gs.bookTargetPct}%`
+                       : `+₹${Math.round(gainRs)} net of charges ≥ book target ₹${gs.bookTargetRs}`;
+    console.log(`🎯 BOOK TARGET ${ctx.tradingsymbol}: LTP ${ltp} vs break-even ${be.toFixed(2)}`
+        + ` (fill ${ctx.entry}) — ${why} — booking the lot`);
     try {
         noteExitReason(t, 'book_target', why);
         await exitAllLongs(ctx.tradingsymbol, 'book_target');
@@ -9528,6 +9539,64 @@ async function main() {
             + `, time stop ${s.timeStop ? `${s.timeStop1On !== false ? `half at ${s.timeStop1Sec}s under +${s.timeStop1Pct}%, ` : 'half off, '}all at ${s.timeStop2Sec}s if not green` : 'off'}`
             + `, book target ${s.bookTarget ? `at +${s.bookTargetPct}%${s.bookTargetRs > 0 ? ` or +₹${s.bookTargetRs}` : ''}` : 'off'}`);
         res.json({ ...s, basisLabel: breachLabel(s) });
+    });
+
+    /*
+    TARGET MODE or SL MODE (10/12/2026, asked for: "need a settings as
+    target mode or sl mode . in target mode first sl is placed and when
+    entered target comes it fires").
+
+    One switch with two names, sitting on top of settings that already
+    exist. It adds nothing new to the engine.
+
+      target mode -> the STOP is still the order that goes to the exchange
+                     on the fill (firstOrder 'sl'), because that is the only
+                     exit that survives this app dying. The target is then
+                     watched here tick by tick and the sell FIRES the moment
+                     price touches it (bookTarget). The guard has to be ON
+                     for that -- nothing else is reading the ticks -- so this
+                     switch turns it on and says so.
+      sl mode     -> the resting stop and nothing else. No target is fired;
+                     the trade runs until the stop, a trail, or your click.
+
+    The target % is counted from the break-even, so it is money in hand.
+    */
+    function exitModeOf(s) {
+        return (s.bookTarget === true && (s.bookTargetPct > 0 || s.bookTargetRs > 0)) ? 'target' : 'sl';
+    }
+    app.get('/api/exitMode', (req, res) => {
+        const s = readGuardSettings();
+        res.json({
+            mode: exitModeOf(s), pct: s.bookTargetPct, rs: s.bookTargetRs,
+            firstOrder: s.firstOrder, guardOn: s.guardOn !== false, netOfCharges: true
+        });
+    });
+    app.post('/api/exitMode', (req, res) => {
+        const { mode, pct } = req.body || {};
+        if (!['target', 'sl'].includes(mode)) {
+            return res.status(400).json({ error: "mode must be 'target' or 'sl'" });
+        }
+        const s = readGuardSettings();
+        s.firstOrder = 'sl';                 // the stop is always the order that rests
+        if (mode == 'target') {
+            const v = pct == null ? (s.bookTargetPct > 0 ? s.bookTargetPct : 10) : Number(pct);
+            if (!(v > 0 && v <= 200)) return res.status(400).json({ error: 'pct must be 1 to 200' });
+            s.bookTargetPct = v;
+            s.bookTarget = true;
+            s.guardOn = true;                // without the guard nothing fires the target
+        } else {
+            s.bookTarget = false;
+        }
+        try { fs.writeFileSync(GUARD_SETTINGS_FILE, JSON.stringify(s, null, 2)); }
+        catch (e) { return res.status(500).json({ error: String(e.message || e) }); }
+        console.log(mode == 'target'
+            ? `🎯 TARGET MODE: the stop rests at the exchange on every fill, and the app fires the sell at`
+              + ` +${s.bookTargetPct}% over the BREAK-EVEN, so the charges are covered. Guard switched on.`
+            : `🛡 SL MODE: resting stop only. No target is fired; the trade runs until the stop,`
+              + ` a trail or your own click.`);
+        broadcast({ type: 'exit_mode', mode, pct: s.bookTargetPct, guardOn: s.guardOn !== false });
+        res.json({ mode: exitModeOf(s), pct: s.bookTargetPct, rs: s.bookTargetRs,
+            firstOrder: s.firstOrder, guardOn: s.guardOn !== false });
     });
 
     /*

@@ -96,6 +96,11 @@
   .chartbox h3 { position:absolute; z-index:5; top:6px; left:8px; font-size:12px; font-weight:600; color:var(--dim); }
   .chartbox h3 b { color:var(--text); }
   .chartbox .lp { position:absolute; z-index:5; top:6px; right:8px; font-size:13px; font-weight:700; }
+  /* 10/12/2026: the target / sl mode chip, next to the guard switch */
+  #exitModeTxt { cursor:pointer; font-weight:700; padding:1px 7px; border-radius:3px; white-space:nowrap; }
+  #exitModeTxt.tgt { background:#2e7d32; color:#fff; }
+  #exitModeTxt.slm { background:#ef6c00; color:#fff; }
+  #exitModeTxt.unk { background:var(--border); color:var(--dim); }
   /* the chart-filter curtain: drawn over an option chart that fails the
      ticked header tests. The box keeps its place in the row, so the chart
      comes straight back the moment the tests pass. Never in full view. */
@@ -1454,6 +1459,9 @@
     <span id="lockTxt"></span>
     <span id="marginTxt">—</span>
     <span id="guardTxt" title="Click to switch the guard off or on. OFF = it never exits, trails, takes a partial, time-stops or squares off by itself; the resting exchange SL is still placed on every fill and is then the only stop.">guard: …</span>
+    <!-- 10/12/2026, asked for: a target mode / sl mode setting. One click
+         switches it; the % is edited in the exit board. -->
+    <span id="exitModeTxt" class="unk" title="Click to switch between TARGET mode and SL mode. TARGET: the stop rests at the exchange on every fill and the app fires the sell when price touches the target (counted over the break-even, so charges are covered). SL: resting stop only, no target is fired.">mode: …</span>
     <span style="flex:1"></span>
   </div>
 
@@ -9329,6 +9337,59 @@ async function setGuard(on) {
   } catch (e) { msg('❌ guard switch failed: ' + e); }
   fetchGuard();
 }
+
+/*
+TARGET MODE / SL MODE (10/12/2026).
+
+TARGET: the stop still goes to the exchange on the fill -- it is the only
+exit that works if this app dies -- and the app watches the ticks and fires
+the sell when price touches the target. The target % is measured over the
+BREAK-EVEN, so brokerage and taxes are already paid at that price
+("target % shall cover cost also").
+
+SL: the resting stop and nothing else. No target is fired.
+
+One click each way. Switching to TARGET adds an exit, switching to SL takes
+the auto target away but never touches the stop, so neither needs a confirm.
+*/
+let exitMode = null;
+function paintExitMode(d) {
+  const el = document.getElementById('exitModeTxt');
+  if (!el) return;
+  if (!d || d.error) { el.className = 'unk'; el.textContent = 'mode: ?'; return; }
+  exitMode = d.mode;
+  if (d.mode == 'target') {
+    el.className = 'tgt';
+    el.textContent = `TARGET MODE +${d.pct}% net${d.guardOn ? '' : ' ⚠ guard off'}`;
+  } else {
+    el.className = 'slm';
+    el.textContent = 'SL MODE — stop only';
+  }
+}
+async function fetchExitMode() {
+  try { paintExitMode(await (await fetch(BASE + '/api/exitMode')).json()); }
+  catch (e) { paintExitMode(null); }
+}
+async function setExitMode(mode) {
+  try {
+    const r = await fetch(BASE + '/api/exitMode', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode })
+    });
+    const d = await r.json();
+    if (d.error) { msg('❌ mode switch failed: ' + d.error); return; }
+    paintExitMode(d);
+    msg(mode == 'target'
+      ? `🎯 TARGET MODE — stop rests at the exchange, the app fires the sell at +${d.pct}% over the break-even (charges covered). Guard on.`
+      : '🛡 SL MODE — resting stop only. No target is fired; the stop, a trail or your click closes the trade.');
+    beep(mode == 'target' ? 1180 : 660, 2,
+      mode == 'target' ? 'target mode is on' : 'sl mode is on');
+  } catch (e) { msg('❌ mode switch failed: ' + e); }
+  fetchGuard();
+}
+fetchExitMode();
+setInterval(fetchExitMode, 30000);
+document.getElementById('exitModeTxt').onclick = () => setExitMode(exitMode == 'target' ? 'sl' : 'target');
 
 document.getElementById('guardTxt').onclick = () => {
   if (!guardOn) { guardArmed = false; setGuard(true); return; }   // switching ON: one click
