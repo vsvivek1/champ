@@ -1882,8 +1882,24 @@ async function sellableQty(tradingsymbol, token) {
     const pos = (positions.net || []).find(p => p.tradingsymbol == tradingsymbol);
     let held = pos && pos.quantity > 0 ? pos.quantity : 0;
 
+    /*
+    10/12/2026 -- WHY THE STOP DID NOT REST.
+
+    This used to read `held = max(Kite, what we think we bought)`. A BUY
+    that goes out in freeze chunks can have some chunks REJECTED (today:
+    "Insufficient funds, margin required 125186, available 119572"), so
+    the intent was 5785 and the real long was smaller. The SL was then
+    sent for 5785, the extra was a NAKED SHORT to the exchange, and
+    Zerodha refused it for 42.7 lakh of margin -- leaving the position
+    with no stop at all.
+
+    The memory now only covers the lag case: Kite shows nothing yet and
+    the fill is seconds old. Once Kite reports a long, that number wins.
+    Asking for less than is held is safe -- the next refresh tops it up.
+    Asking for more gets the whole stop rejected.
+    */
     const buy = buyFilledByToken.get(t);
-    if (buy && Date.now() - buy.at < SELL_MEMORY_MS) held = Math.max(held, buy.qty);
+    if (held <= 0 && buy && Date.now() - buy.at < SELL_MEMORY_MS) held = buy.qty;
     if (held <= 0) return 0;
 
     let covered = 0;
@@ -1979,9 +1995,33 @@ async function placeOrderInFreezeChunks(kiteArg, orderParams, lotSize, opts) {
         }
     }
 
-    const ids = await placeChunksRaw(kiteArg, orderParams, lotSize);
-    if (token) noteSellSent(token, orderParams.quantity);
-    return ids;
+    /*
+    A SELL refused for funds is the one rejection that must not be left
+    alone: it means the quantity asked for was bigger than the long, so
+    the exchange priced it as a fresh short. Read the real held quantity
+    again -- no memory, no guessing -- and send the stop once more at that
+    size, so the position is never left bare.
+    */
+    try {
+        const ids = await placeChunksRaw(kiteArg, orderParams, lotSize);
+        if (token) noteSellSent(token, orderParams.quantity);
+        return ids;
+    } catch (e) {
+        const why = String(e.message || e);
+        if (!/insufficient funds|margin/i.test(why)) throw e;
+        let real = 0;
+        try {
+            const positions = await kiteRetry(() => kite.getPositions());
+            const pos = (positions.net || []).find(p => p.tradingsymbol == sym);
+            real = pos && pos.quantity > 0 ? pos.quantity : 0;
+        } catch (e2) { /* fall through to the throw below */ }
+        if (!(real > 0) || real >= orderParams.quantity) throw e;
+        console.log(`🛡️ ${sym}: SELL of ${orderParams.quantity} refused for margin `
+            + `(${why.slice(0, 90)}) — the real long is ${real}, re-sending the stop at ${real}`);
+        const ids = await placeChunksRaw(kiteArg, { ...orderParams, quantity: real }, lotSize);
+        if (token) noteSellSent(token, real);
+        return ids;
+    }
 }
 
 // tokens the guard needs ticks for (an open position), so setChartedTokens
