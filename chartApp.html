@@ -959,6 +959,27 @@
   #warnOverlay #woFull { background:transparent; color:var(--red); border:1px solid var(--red); }
   #warnOverlay #woExit { background:var(--red); color:#1b0e10; border:1px solid var(--red); }
 
+  /*
+  THE BREAK REMINDER. A loud card, but it blocks NOTHING: there is no
+  backdrop and no pointer trap, so every button under it still works
+  while it sits there. It only talks.
+  */
+  /* bottom-left on purpose: only chart canvas sits there, so the card never
+     hides a button, a field or a price. Nothing of the page is lost. */
+  #breakPop { position:fixed; bottom:12px; left:12px; z-index:120;
+              display:none; width:min(420px, calc(100% - 24px)); }
+  #breakPop.open { display:block; }
+  #breakPop .bpBox { background:var(--panel); border:1px solid #6b2230; border-top:4px solid var(--red);
+                     border-radius:10px; padding:14px 16px; box-shadow:0 14px 40px rgba(0,0,0,.6); }
+  #breakPop .bpHead { font-size:19px; font-weight:800; color:var(--red); letter-spacing:.3px; }
+  #breakPop .bpMoney { font-size:14px; font-weight:700; color:#ffd4da; margin-top:4px; }
+  #breakPop .bpCap { font-size:13.5px; color:#ffc857; font-weight:700; margin-top:8px; line-height:1.5; }
+  #breakPop .bpDo { background:rgba(255,90,110,.07); border:1px solid #5d2029; border-left:3px solid var(--red);
+                    border-radius:6px; padding:9px 11px; margin-top:10px; font-size:14px; color:#e8eaf0; line-height:1.5; }
+  #breakPop .bpFoot { display:flex; align-items:center; gap:8px; margin-top:12px; flex-wrap:wrap; }
+  #breakPop .bpFoot button { font-size:13px; padding:7px 13px; font-weight:800; }
+  #breakPop .bpHint { color:var(--dim); font-size:11px; line-height:1.5; margin-top:7px; }
+
   #review.tagentry .why, #analysis.tagentry .why, #review.tagexit .why, #analysis.tagexit .why, #review.taglevel .why, #analysis.taglevel .why, #review.tagrisk .why, #analysis.tagrisk .why, #review.tagtiming .why, #analysis.tagtiming .why, #review.tagtheta .why, #analysis.tagtheta .why { border-left-color:var(--red); }
   #review table, #analysis table { width:100%; border-collapse:collapse; margin-top:6px; }
   #review th, #analysis th, #review td, #analysis td { border-bottom:1px solid var(--border); padding:4px 6px; text-align:right; font-size:12px; }
@@ -1598,6 +1619,24 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
       <button id="woClose" class="sec">do nothing</button>
     </div>
     <div class="woHint" id="woHint"></div>
+  </div>
+</div>
+
+<!-- THE BREAK REMINDER (10/12/2026, asked for). Past the day loss limit it
+     asks you to step away and reminds you to protect the capital. It never
+     blocks: no backdrop, nothing under it is disabled, every order button
+     keeps working while it is open. -->
+<div id="breakPop" role="alert" aria-live="assertive">
+  <div class="bpBox">
+    <div class="bpHead" id="bpHead">&#9888; TAKE A BREAK</div>
+    <div class="bpMoney" id="bpMoney"></div>
+    <div class="bpCap">PROTECT YOUR CAPITAL. The money you keep today is the money you trade tomorrow.</div>
+    <div class="bpDo" id="bpDo"></div>
+    <div class="bpFoot">
+      <button id="bpOk">OK &mdash; I will step away</button>
+      <button id="bpLater" class="sec">remind me in 5 min</button>
+    </div>
+    <div class="bpHint">Nothing is blocked. Every button still works. This only asks.</div>
   </div>
 </div>
 
@@ -4751,6 +4790,7 @@ async function refreshPosition() {
   if (posRetry) { clearTimeout(posRetry); posRetry = null; }
   try { sessionStorage.setItem(POS_CACHE_KEY, JSON.stringify({ at: Date.now(), d, levels: breachLevels })); } catch (e) {}
   renderPositions(d, false);
+  breakWatch(d.totalPnl);        // asks for a break past the day loss limit, blocks nothing
   setPosStale('');
 }
 
@@ -4764,6 +4804,80 @@ function paintCachedPositions() {
   renderPositions(c.d, true);
   setPosStale('showing the snapshot from ' + new Date(c.at).toLocaleTimeString() + ' — loading live…');
 }
+
+/*
+THE BREAK REMINDER (10/12/2026, the user's own instruction).
+
+Past a day loss of 10,000 it asks them to get away from the screen -- read a
+book, walk, browse something else -- and reminds them to protect the capital.
+It keeps asking: on every further 10,000 step down, and every 15 minutes while
+the day is still past the limit.
+
+It REFUSES NOTHING. There is no backdrop, no disabled button, no gate row and
+no order touched. The card sits on top and talks; the whole page works under
+it exactly as before.
+
+BREAK_AT can be changed from the console: localStorage.breakLossRs = 5000.
+*/
+const BREAK_DEFAULT = 10000;          // rupees of day loss
+const BREAK_SNOOZE = 15 * 60 * 1000;  // say it again after this, while still down
+const BREAK_LATER = 5 * 60 * 1000;    // "remind me in 5 min"
+let breakNextAt = 0;                  // clock time the card may show again
+let breakStepSaid = 0;                // deepest 10k step already said
+
+const BREAK_DOS = [
+  'Close the laptop and read a book for 30 minutes. The market will still be here.',
+  'Stand up and walk outside for 15 minutes. No phone chart.',
+  'Browse something else. Watch a video, read the news, anything but the chart.',
+  'Make tea and sit away from the screen. Come back only if you are calm.',
+  'Call someone and talk about something else for 10 minutes.',
+  'Read one chapter of a book. One chapter, then decide.',
+  'Put the phone down. A loss day gets worse when you watch every tick.'
+];
+
+function breakLimit() {
+  const v = Number(localStorage.getItem('breakLossRs'));
+  return v > 0 ? v : BREAK_DEFAULT;
+}
+
+function showBreak(loss, step) {
+  const lim = breakLimit();
+  document.getElementById('bpHead').innerHTML =
+    '\u26a0 TAKE A BREAK \u2014 \u20b9' + fmt(loss) + ' down today';
+  document.getElementById('bpMoney').textContent =
+    'Day P&L \u2212\u20b9' + fmt(loss) + '. The limit you set is \u20b9' + fmt(lim) + '.'
+    + (step > 1 ? ' That is ' + step + ' times over.' : '');
+  document.getElementById('bpDo').textContent = BREAK_DOS[Math.floor(Math.random() * BREAK_DOS.length)];
+  document.getElementById('breakPop').classList.add('open');
+  try { msg('\u26a0 \u20b9' + fmt(loss) + ' down today \u2014 step away, protect the capital'); } catch (e) {}
+}
+
+function hideBreak(ms) {
+  document.getElementById('breakPop').classList.remove('open');
+  breakNextAt = Date.now() + ms;
+}
+
+// called on every position poll with Kite's own day figure
+function breakWatch(dayPnl) {
+  const lim = breakLimit();
+  const loss = -Number(dayPnl);
+  if (!(loss >= lim)) {                     // back above the limit: start clean
+    document.getElementById('breakPop').classList.remove('open');
+    breakStepSaid = 0; breakNextAt = 0;
+    return;
+  }
+  const step = Math.floor(loss / lim);      // 1 at -10k, 2 at -20k, ...
+  const deeper = step > breakStepSaid;      // a new 10k step says it at once
+  if (!deeper && Date.now() < breakNextAt) return;
+  breakStepSaid = step;
+  showBreak(loss, step);
+  breakNextAt = Date.now() + BREAK_SNOOZE;
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('bpOk').onclick = () => hideBreak(BREAK_SNOOZE);
+  document.getElementById('bpLater').onclick = () => hideBreak(BREAK_LATER);
+});
 
 // stale = painted from the cache: no beeps, the prices are not live yet
 function renderPositions(d, stale) {
