@@ -2317,6 +2317,21 @@ async function reviewLockout(rec, flatMinutes) {
         return;
     }
 
+    /*
+    FIVE MINUTES, NEVER LONGER (10/12/2026, the user's instruction: "also
+    lock time in 5 minutes", "that too not hard one overridable one").
+
+    The review used to be allowed to make the lock longer without any
+    bar -- today it moved a 5 minute lock to 15 and refused four setups
+    while it ran. The flat LOCKOUT_MIN is now the ceiling as well as the
+    opening bid: the review may shorten or clear it on an ultra-positive
+    exit, and nothing else.
+    */
+    if (out.lock && out.minutes > flatMinutes) {
+        console.log(`🔒 claude wanted ${out.minutes} min — capped at the flat ${flatMinutes} min lock — ${out.why}`);
+        return;
+    }
+
     if (!out.lock) {
         unlockTrading(`claude: ${out.why}`);
         broadcast({ type: 'lock', lock: lockInfo(), claude: out });
@@ -3418,8 +3433,13 @@ no resting SELL, the open-position limit, already holding the symbol, and
 the premium and price floors. Those are not opinions about the tape, so a
 setup, a trigger or the autopilot is not allowed to vote on them.
 */
-const NO_BLIND_WAIVE = ['dayloss', 'streak', 'cap', 'lock', 'guarded',
+const NO_BLIND_WAIVE = ['dayloss', 'streak', 'cap', 'guarded',
     'open_count', 'same_symbol', 'premium', 'minprice', 'slwide', 'runup'];
+/*
+'lock' left this list on 10/12/2026 ("that too not hard one overridable
+one"). The 5 minute pause after an exit is now a warning on every path,
+not only on a hand click: it is logged and shown, and the entry goes.
+*/
 
 /*
 SHORT COVERING DISABLES EVERY VETO (07/12/2026, user's instruction: "time
