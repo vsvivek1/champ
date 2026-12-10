@@ -5265,10 +5265,51 @@ async function joinRestingStop(tradingsymbol, token) {
 
     const want = stopCoverQty(pos, resting);
     await mergeStops(token, pos, resting, 'new leg');
-    const live = (guardRestingByToken.get(Number(token)) || resting)
+    /*
+    Read the book again, do not trust the plan. mergeStops can top up or
+    cancel chunks, and a refusal must be SAID -- a claim that the leg is
+    covered when it is not is how a position ends up bare (10/12/2026).
+    */
+    let live = (guardRestingByToken.get(Number(token)) || resting)
         .filter(o => !o.gone && o.order_type == 'SL');
+    try {
+        const fresh = await kiteRetry(() => kite.getOrders());
+        const mine = fresh.filter(o => o.tradingsymbol == tradingsymbol &&
+            o.transaction_type == 'SELL' && RESTING_ORDER_STATUSES.includes(o.status));
+        if (mine.some(o => o.order_type == 'SL')) live = mine.filter(o => o.order_type == 'SL');
+    } catch (e) {}
+    const covered = live.reduce((a, o) => a + Math.max(0, (o.quantity || 0) - (o.filled_quantity || 0)), 0);
+    if (covered < want) {
+        /*
+        Place ONLY the missing units, at the trigger already being watched.
+        Letting placeFirstOrderInner run instead would send a stop for this
+        leg's whole quantity on top of what is already resting, and for a
+        moment the resting SELL would be more than is held -- a spike in
+        that moment sells short.
+        */
+        const miss = want - covered;
+        const lvl = breachLevelByToken.get(Number(token))
+            ?? Math.min(...live.map(o => Number(o.trigger_price)).filter(p => p > 0));
+        const trigger = roundDownToTick(Number(lvl));
+        if (trigger > 0) {
+            try {
+                const ids = await placeOrderInFreezeChunks(kite, {
+                    exchange: pos.exchange || 'NFO', tradingsymbol, instrument_token: Number(token),
+                    transaction_type: 'SELL', order_type: 'SL', quantity: miss,
+                    product: pos.product || 'NRML', price: roundDownToTick(trigger * 0.99),
+                    trigger_price: trigger, validity: 'DAY'
+                }, lotSizeByToken.get(Number(token)) || 1);
+                console.log(`\ud83c\udfaf ${tradingsymbol}: the resting stop covered ${covered} of ${want} held \u2014 the missing ${miss} rested at ${trigger}, one price, one line`);
+                return live.map(o => o.order_id).concat(ids || []);
+            } catch (err) {
+                console.log(err, `\u274c ${tradingsymbol}: could not rest the missing ${miss} \u2014 those units have NO stop`);
+            }
+        }
+        console.log(`\u26a0\ufe0f ${tradingsymbol}: the resting stop covers ${covered} of ${want} held \u2014 placing a fresh stop`);
+        return null;
+    }
     console.log(`\ud83d\udccf ${tradingsymbol}: a stop is already resting \u2014 this leg joined it`
-        + `, one stop for ${want} (${live.length} order${live.length == 1 ? '' : 's'}), no second SL placed`);
+        + `, one stop for ${covered} (${live.length} order${live.length == 1 ? '' : 's'}), no second SL placed`);
     return live.map(o => o.order_id);
 }
 
@@ -7093,6 +7134,70 @@ function stopCoverQty(position, resting) {
 to be placed. Without it the sum is read off the book, which is right for
 every guard pass.
 */
+/*
+THE CHUNKED STOP MUST COVER EVERYTHING HELD.
+
+Over the exchange freeze limit a stop cannot be one order. So the chunks
+are reconciled instead: short of the held quantity, another chunk is
+rested at the SAME trigger; over it, the smallest extras are cancelled.
+All chunks sit on one price, so the chart still draws one line.
+*/
+async function coverChunkedStop(token, position, sls, want, have, cap, tag) {
+    const t = Number(token);
+    const sym = position.tradingsymbol;
+    const left = o => Math.max(0, (o.quantity || 0) - (o.filled_quantity || 0));
+    if (have == want) {
+        if (sls.length > 1)
+            console.log(`\u2139\ufe0f ${sym}: ${sls.length} SL orders kept \u2014 ${want} is over the ${cap} freeze limit, so the exchange forces chunks (one price, one line)`);
+        return 0;
+    }
+    // every chunk rests on the tightest trigger -- the one that fires first
+    const trigger = roundDownToTick(Math.min(...sls.map(o => Number(o.trigger_price)).filter(p => p > 0)));
+    const limit = roundDownToTick(trigger * 0.99);
+    if (!(trigger > 0)) return 0;
+
+    if (have < want) {
+        const add = want - have;
+        try {
+            const ids = await placeOrderInFreezeChunks(kite, {
+                exchange: position.exchange || 'NFO',
+                tradingsymbol: sym,
+                instrument_token: t,
+                transaction_type: 'SELL',
+                order_type: 'SL',
+                quantity: add,
+                product: position.product || 'NRML',
+                price: limit,
+                trigger_price: trigger,
+                validity: 'DAY'
+            }, lotSizeByToken.get(t) || 1);
+            console.log(`\ud83c\udfaf ${sym}: the stop covered only ${have} of ${want} held \u2014 ${add} more rested at ${trigger}`
+                + ` (${(ids || []).length} chunk${(ids || []).length == 1 ? '' : 's'})`
+                + (tag ? ` [${tag}]` : ''));
+        } catch (err) {
+            console.log(err, `\u274c ${sym}: could not top the stop up from ${have} to ${want} \u2014 ${want - have} units are UNPROTECTED`);
+        }
+        return 0;
+    }
+
+    // more resting than held: drop the smallest chunks until the sum fits
+    let over = have - want;
+    const smallestFirst = sls.slice().sort((a, b) => left(a) - left(b));
+    for (const o of smallestFirst) {
+        if (over <= 0) break;
+        if (left(o) > over) continue;              // cancelling this one would under-cover
+        try {
+            await kite.cancelOrder('regular', o.order_id);
+            over -= left(o); o.gone = true;
+            console.log(`\ud83d\udccf ${sym}: resting stop was ${have} against ${want} held \u2014 chunk ${o.order_id} of ${left(o)} cancelled`);
+        } catch (err) {
+            console.log(err, `\u274c ${sym}: could not cancel the extra SL chunk ${o.order_id}`);
+        }
+    }
+    guardRestingByToken.set(t, (sls || []).filter(o => !o.gone));
+    return 0;
+}
+
 async function mergeStops(token, position, resting, tag, wantOverride) {
     const t = Number(token);
     if (exitInProgressByToken.has(t) || trailInProgress.has(t)) return 0;
@@ -7106,9 +7211,15 @@ async function mergeStops(token, position, resting, tag, wantOverride) {
 
     const cap = freezeCap(position.tradingsymbol);
     if (cap && want > cap) {
-        if (sls.length > 1)
-            console.log(`\u2139\ufe0f ${position.tradingsymbol}: ${sls.length} SL orders kept \u2014 ${want} is over the ${cap} freeze limit, so the exchange forces chunks (one price, one line)`);
-        return 0;
+        /*
+        OVER THE FREEZE LIMIT, THE CHUNKS MUST STILL ADD UP (10/12/2026).
+        One order is impossible over the freeze limit, so chunks stay. But
+        until today this branch just returned: a second leg that pushed the
+        position over the limit was told "the leg joined the stop" and
+        nothing was actually placed, so that leg had NO stop. Now the
+        chunks are topped up to cover every unit held.
+        */
+        return await coverChunkedStop(t, position, sls, want, have, cap, tag);
     }
 
     // keep the biggest, drop the rest
