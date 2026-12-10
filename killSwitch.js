@@ -221,7 +221,14 @@ async function login(page, dbg) {
     }
     if (!done) {
         await dbg(page, 'no-totp-field', true);
-        throw Object.assign(new Error('TOTP field not found'), { noRetry: true });
+        // say what IS on the page, so the next fix needs no guessing (no values, only field names)
+        const info = await page.evaluate(() => ({
+            url: location.host + location.pathname,
+            inputs: [...document.querySelectorAll('input')].map(i =>
+                `${i.tagName.toLowerCase()}#${i.id || '-'}[name=${i.name || '-'} type=${i.type} ph=${i.placeholder || '-'} vis=${i.offsetParent !== null}]`),
+            text: (document.body ? document.body.innerText : '').replace(/\s+/g, ' ').slice(0, 400),
+        })).catch(() => ({}));
+        throw Object.assign(new Error(`TOTP field not found at ${info.url}. Inputs: ${(info.inputs || []).join(' ')} | Page says: ${info.text}`), { noRetry: true });
     }
     await dbg(page, 'totp-filled');
     // Kite usually auto-submits after 6 digits; only press submit if still on kite
