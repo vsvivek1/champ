@@ -9369,9 +9369,28 @@ async function main() {
             res.json({ side, pct: p, qty, price, order_ids: ids });
         } catch (e) {
             console.log(e, "❌ /api/quick");
-            res.status(500).json({ error: String(e.message || e) });
+            res.status(500).json({ error: brokerSaid(e) });
         }
     });
+
+    /*
+    WHOSE REFUSAL IS IT (10/12/2026). When an order dies it matters whether
+    this app stopped it or the broker did, and Zerodha's own wording is not
+    always plain. This app blocks nothing -- so anything arriving here came
+    back from Kite, and the message says so in words.
+    */
+    function brokerSaid(e) {
+        const raw = String((e && e.message) || e);
+        if (/disabled for your account/i.test(raw)) {
+            return 'Zerodha refused the order, not champ: the BSE F&O segment (BFO) is not active on your account. '
+                + 'SENSEX and BANKEX options need it. Activate it in Kite console, or trade NIFTY (NFO) meanwhile. '
+                + '[Kite said: ' + raw + ']';
+        }
+        if (/Insufficient funds/i.test(raw)) {
+            return 'Zerodha refused the order, not champ: not enough margin for this quantity. [Kite said: ' + raw + ']';
+        }
+        return raw;
+    }
 
     /*
     The built-in guard's on-fill behavior (guardSettings.json): which SELL
