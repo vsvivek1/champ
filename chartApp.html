@@ -232,6 +232,18 @@
   /* the rail EXIT ALL: red, centred, greyed while nothing is open, blinking
      once it is armed so a half-pressed button is never mistaken for idle */
   #csRail #csExitAll { text-align:center; font-size:11px; padding:7px; margin-bottom:2px; }
+  /* 10/12/2026, asked for: "in new tab screen also fecility to set target %
+     is required". The same mode chip and % box as the top bar, on the rail,
+     so one chart on its own screen can still set the target. */
+  #csTgt { display:flex; margin-top:4px; flex-direction:column; gap:3px; margin-bottom:4px; }
+  #csTgt #csModeTxt { font-size:10px; font-weight:700; padding:3px 4px; border-radius:3px;
+    text-align:center; cursor:pointer; line-height:1.25; }
+  #csTgt #csModeTxt.tgt { background:#2e7d32; color:#fff; }
+  #csTgt #csModeTxt.slm { background:#ef6c00; color:#fff; }
+  #csTgt #csModeTxt.unk { background:var(--border); color:var(--dim); }
+  #csTgt .csPctRow { display:flex; align-items:center; gap:3px; font-size:10px; color:var(--dim); font-weight:600; }
+  #csTgt #csPct { flex:1 1 auto; width:100%; min-width:0; background:var(--panel); color:var(--text);
+    border:1px solid var(--border); border-radius:3px; padding:2px 4px; font:inherit; font-weight:700; text-align:right; }
   #csRail #csExitAll.flat { background:transparent; border-color:var(--border); color:var(--dim); font-weight:600; }
   #csRail #csExitAll.armed { background:var(--red); color:#fff; animation:csExitBlink .6s steps(1) infinite; }
   @keyframes csExitBlink { 50% { opacity:.45; } }
@@ -1577,6 +1589,13 @@
       <button data-only="0" title="only the spot chart">SPOT</button>
       <button data-only="1" title="only the CE chart">CE</button>
       <button data-only="2" title="only the PE chart">PE</button>
+    </div>
+    <!-- 10/12/2026: the target mode chip and the target % box, on the rail.
+         It sits at the top: the break reminder popup is fixed bottom left and
+         covers the bottom of the rail. -->
+    <div id="csTgt">
+      <span id="csModeTxt" class="unk" title="Click to switch between TARGET mode and SL mode. TARGET: the stop rests at the exchange and the app fires the sell when price touches the target. SL: resting stop only.">mode: …</span>
+      <span class="csPctRow"><span>tgt</span><input id="csPct" type="number" min="0.5" max="200" step="0.5" title="the target in %, counted over the break-even, so charges are covered. Enter to save."><span>%</span></span>
     </div>
     <!-- The tab buttons are NOT written here. buildCsRail() makes one per
          entry in CS_PANES, so a feature added to that one list turns up in
@@ -9521,22 +9540,32 @@ One click each way. Switching to TARGET adds an exit, switching to SL takes
 the auto target away but never touches the stop, so neither needs a confirm.
 */
 // exitMode and exitPctNet are declared up by renderOrderLines, which reads them
+// the top bar and the chart-screen rail show the same thing, so one paint
+// fills both. 10/12/2026: the rail copy was asked for because a chart on its
+// own screen hides the top bar.
+const MODE_CHIPS = ['exitModeTxt', 'csModeTxt'];
+const PCT_BOXES = ['exitPct', 'csPct'];
 function paintExitMode(d) {
-  const el = document.getElementById('exitModeTxt');
-  if (!el) return;
-  if (!d || d.error) { el.className = 'unk'; el.textContent = 'mode: ?'; return; }
+  for (const id of MODE_CHIPS) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    if (!d || d.error) { el.className = 'unk'; el.textContent = 'mode: ?'; continue; }
+    if (d.mode == 'target') {
+      el.className = 'tgt';
+      el.textContent = `TARGET +${d.pct}% net${d.guardOn ? '' : ' ⚠ guard off'}`;
+    } else {
+      el.className = 'slm';
+      el.textContent = 'SL MODE — stop only';
+    }
+  }
+  if (!d || d.error) return;
   exitMode = d.mode;
   exitPctNet = Number(d.pct) || 0;
-  if (d.mode == 'target') {
-    el.className = 'tgt';
-    el.textContent = `TARGET MODE +${d.pct}% net${d.guardOn ? '' : ' ⚠ guard off'}`;
-  } else {
-    el.className = 'slm';
-    el.textContent = 'SL MODE — stop only';
+  // do not fight the typing: only refill a box that is not in use
+  for (const id of PCT_BOXES) {
+    const box = document.getElementById(id);
+    if (box && document.activeElement !== box) box.value = d.pct;
   }
-  // do not fight the typing: only refill the box when it is not in use
-  const box = document.getElementById('exitPct');
-  if (box && document.activeElement !== box) box.value = d.pct;
 }
 
 /*
@@ -9546,20 +9575,25 @@ The number is the gain over the BREAK-EVEN, not over the fill, so what you
 type is what you keep. Saving a % also switches TARGET mode on -- typing a
 target and not having it fire would be the worst of both.
 */
-async function saveExitPct() {
-  const box = document.getElementById('exitPct');
+async function saveExitPct(id) {
+  const box = document.getElementById(id || 'exitPct');
   const v = Number(box.value);
   if (!(v > 0 && v <= 200)) { msg('❌ target % must be between 0.5 and 200'); fetchExitMode(); return; }
   try {
     const r = await fetch(BASE + '/api/exitMode', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: 'target', pct: v })
+      // send the pct only. Typing a number must not switch the mode: before
+      // this it posted mode 'target' too, so editing the % in SL mode turned
+      // target mode on by itself (10/12/2026).
+      body: JSON.stringify({ pct: v })
     });
     const d = await r.json();
     if (d.error) { msg('❌ target % not saved: ' + d.error); fetchExitMode(); return; }
     paintExitMode(d);
     if (typeof refreshPosition == 'function') refreshPosition();   // redraw the green line
-    msg(`🎯 target set to +${d.pct}% over the break-even — charges covered. The app fires the sell on touch.`);
+    msg(d.mode == 'target'
+      ? `🎯 target set to +${d.pct}% over the break-even — charges covered. The app fires the sell on touch.`
+      : `🎯 target saved as +${d.pct}% over the break-even. It starts working when you switch to TARGET mode.`);
     beep(1320, 2, `target set to ${d.pct}% net of charges`);
   } catch (e) { msg('❌ target % not saved: ' + e); }
 }
@@ -9588,8 +9622,14 @@ async function setExitMode(mode) {
 fetchExitMode();
 setInterval(fetchExitMode, 30000);
 document.getElementById('exitModeTxt').onclick = () => setExitMode(exitMode == 'target' ? 'sl' : 'target');
-document.getElementById('exitPct').onkeydown = e => { if (e.key == 'Enter') { e.preventDefault(); saveExitPct(); e.target.blur(); } };
-document.getElementById('exitPct').onchange = () => saveExitPct();
+for (const id of PCT_BOXES) {
+  const box = document.getElementById(id);
+  if (!box) continue;
+  box.onkeydown = e => { if (e.key == 'Enter') { e.preventDefault(); saveExitPct(id); e.target.blur(); } };
+  box.onchange = () => saveExitPct(id);
+}
+const csChip = document.getElementById('csModeTxt');
+if (csChip) csChip.onclick = () => setExitMode(exitMode == 'target' ? 'sl' : 'target');
 
 document.getElementById('guardTxt').onclick = () => {
   if (!guardOn) { guardArmed = false; setGuard(true); return; }   // switching ON: one click
