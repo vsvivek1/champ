@@ -5177,6 +5177,20 @@ function olTitle(l, pending) {
   let n;
   // an armed trigger keeps its own label; a drag shows where it is heading
   if (l.mode == 'trigger') return l.label + (pending ? ` → ${l.price.toFixed(2)} …` : '');
+  if (l.mode == 'booktgt') {
+    /*
+    10/12/2026, asked for: "the target mode green shall be a different
+    line and shall be blinking and dragable".
+
+    This is the TARGET MODE line. It is not an order resting at the
+    exchange -- the app fires the sell when price touches it -- so it is
+    green, blinking, and its own shape, nothing like the teal resting
+    target or the red stop. The label carries the % so the number you
+    dragged to is readable without the panel.
+    */
+    return `TARGET ${Number(l.price).toFixed(2)} (+${l.pct.toFixed(1)}% net, app fires)`
+      + (pending ? ' …' : '');
+  }
   if (l.mode == 'guard') {
     // this line is only ever drawn when NO stop is resting at the exchange,
     // so it is not a label detail -- it is the whole warning
@@ -5203,6 +5217,26 @@ function olTitle(l, pending) {
   }
   return n + (pending ? ' …' : '');
 }
+/*
+The blink (10/12/2026). A price line cannot be animated by CSS, so the
+colour and the weight are swapped on a timer. Only the target-mode line
+blinks, so it is the one thing on the chart that moves by itself.
+*/
+// read by renderOrderLines above the panel code, so they are declared here
+let exitMode = null;      // 'target' or 'sl', as the server last reported
+let exitPctNet = 0;       // the target %, as the green blinking line uses it
+const BLINK_ON = '#00e676';
+const BLINK_OFF = 'rgba(0,230,118,.22)';
+let blinkLit = true;
+setInterval(() => {
+  blinkLit = !blinkLit;
+  for (const l of orderLines) {
+    if (l.mode != 'booktgt' || !l.line) continue;
+    try { l.line.applyOptions({ color: blinkLit ? BLINK_ON : BLINK_OFF, lineWidth: blinkLit ? 3 : 1 }); }
+    catch (e) {}
+  }
+}, 550);
+
 function renderOrderLines(positions) {
   if (ordDrag) return; // never yank the line out from under an active drag
   for (const l of orderLines) { try { series[l.slot].removePriceLine(l.line); } catch (e) {} }
@@ -5262,7 +5296,28 @@ function renderOrderLines(positions) {
     resting line is the only target line, and dragging it modifies the
     order.
     */
-    if (p.quantity > 0 && p.entry > 0 && !tgts.length) {
+    /*
+    TARGET MODE LINE (10/12/2026). In target mode the target is not an
+    order, it is this app watching the ticks, so it gets its own green
+    blinking line at the price that will actually fire: the break-even
+    plus the target %, which is why the number on it is money in hand.
+    Drag it and the % is re-read from where you dropped it.
+
+    It stands IN PLACE OF the free teal line, to keep the user's rule of
+    one target line and one stop line on a chart.
+    */
+    const bookOn = exitMode == 'target' && exitPctNet > 0 && p.quantity > 0 && p.entry > 0;
+    if (bookOn && !tgts.length) {
+      const be = p.breakEven > 0 ? p.breakEven : p.entry;
+      const price = roundTick(be * (1 + exitPctNet / 100));
+      const l = { slot, mode: 'booktgt', token: p.token, be, price, pct: exitPctNet,
+        quantity: Math.abs(p.quantity), tradingsymbol: p.tradingsymbol, exchange: p.exchange };
+      l.line = series[slot].createPriceLine({
+        price, color: BLINK_ON, lineStyle: 0, lineWidth: 3, title: olTitle(l), axisLabelVisible: true
+      });
+      orderLines.push(l);
+      clearTgtChips(slot);
+    } else if (!bookOn && p.quantity > 0 && p.entry > 0 && !tgts.length) {
       const pct = FREE_TGT_PCT;
       const mult = 1 + pct / 100;
       const price = freeTgt[p.token] > 0 ? freeTgt[p.token] : roundTick(p.entry * mult);
@@ -9465,12 +9520,13 @@ SL: the resting stop and nothing else. No target is fired.
 One click each way. Switching to TARGET adds an exit, switching to SL takes
 the auto target away but never touches the stop, so neither needs a confirm.
 */
-let exitMode = null;
+// exitMode and exitPctNet are declared up by renderOrderLines, which reads them
 function paintExitMode(d) {
   const el = document.getElementById('exitModeTxt');
   if (!el) return;
   if (!d || d.error) { el.className = 'unk'; el.textContent = 'mode: ?'; return; }
   exitMode = d.mode;
+  exitPctNet = Number(d.pct) || 0;
   if (d.mode == 'target') {
     el.className = 'tgt';
     el.textContent = `TARGET MODE +${d.pct}% net${d.guardOn ? '' : ' ⚠ guard off'}`;
@@ -9502,6 +9558,7 @@ async function saveExitPct() {
     const d = await r.json();
     if (d.error) { msg('❌ target % not saved: ' + d.error); fetchExitMode(); return; }
     paintExitMode(d);
+    if (typeof refreshPosition == 'function') refreshPosition();   // redraw the green line
     msg(`🎯 target set to +${d.pct}% over the break-even — charges covered. The app fires the sell on touch.`);
     beep(1320, 2, `target set to ${d.pct}% net of charges`);
   } catch (e) { msg('❌ target % not saved: ' + e); }
@@ -9519,6 +9576,7 @@ async function setExitMode(mode) {
     const d = await r.json();
     if (d.error) { msg('❌ mode switch failed: ' + d.error); return; }
     paintExitMode(d);
+    if (typeof refreshPosition == 'function') refreshPosition();   // redraw the green line
     msg(mode == 'target'
       ? `🎯 TARGET MODE — stop rests at the exchange, the app fires the sell at +${d.pct}% over the break-even (charges covered). Guard on.`
       : '🛡 SL MODE — resting stop only. No target is fired; the stop, a trail or your click closes the trade.');
@@ -9705,6 +9763,8 @@ for (const slot of [0, 1, 2]) {
           ? `trigger ${ordDrag.label} fires ${ordDrag.direction} ${ordDrag.price.toFixed(2)} (release to move it)`
           : ordDrag.mode == 'newtarget'
           ? `target ${ordDrag.price.toFixed(2)} = ${ordDrag.mult.toFixed(2)}× the fill ${ordDrag.entry.toFixed(2)} (release to place it)`
+          : ordDrag.mode == 'booktgt'
+          ? `target → ${ordDrag.price.toFixed(2)} = +${((ordDrag.price - ordDrag.be) / ordDrag.be * 100).toFixed(1)}% over the break-even ${ordDrag.be.toFixed(2)} (release to save)`
           : `${ordDrag.mode == 'target' ? 'target' : 'stop'} → ${ordDrag.price.toFixed(2)} (release to ${ordDrag.mode == 'target' ? 'modify' : 'move the whole stop'})`);
       }
       justDragged = true;
@@ -9759,6 +9819,30 @@ window.addEventListener('mouseup', async () => {
       msg(dd.error ? ('❌ trigger: ' + dd.error)
         : `✅ ${od.label} now fires ${dd.trigger.direction} ${dd.trigger.level} (was ${dd.was})`);
       refreshTriggers();
+    } else if (od.mode == 'booktgt') {
+      /*
+      Dropping the line sets the target %, not an order. The % is the gap
+      from the BREAK-EVEN, so wherever you leave the line, that price is
+      what lands in your hand.
+      */
+      const pct = (od.price - od.be) / od.be * 100;
+      if (!(pct > 0)) {
+        msg(`❌ a target under the break-even ${od.be.toFixed(2)} would book a loss — line put back`);
+        refreshPosition();
+      } else {
+        const r = await fetch(BASE + '/api/exitMode', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pct: +pct.toFixed(2) }) });
+        const dd = await r.json();
+        if (dd.error) { msg('❌ target not saved: ' + dd.error); }
+        else {
+          paintExitMode(dd);
+          msg(`🎯 target → ${od.price.toFixed(2)} = +${dd.pct}% over the break-even (charges covered).`
+            + ` The app fires the sell on touch.`);
+          beep(1320, 2, `target moved to ${dd.pct}% net of charges`);
+        }
+        refreshPosition();
+      }
     } else if (od.mode == 'newtarget') {
       // nothing is sent by a drag: the chips on the line do the placing
       paintTgtChips();
