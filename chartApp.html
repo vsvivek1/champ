@@ -116,6 +116,9 @@
   .chartbox .mq.none { background:rgba(239,83,80,.16); color:var(--red); }
   .chartbox .mq .mqs { font-weight:600; opacity:.75; }
   .ktlink { font-size:11px; font-weight:600; color:#f0b90b; text-decoration:none; margin-left:6px; }
+  /* 10/12/2026, asked for: the Kite link under each of the three charts */
+  .ktbot { padding:3px 6px 6px; }
+  .ktbot .ktlink { margin-left:0; font-size:12px; }
   .ktlink:hover { text-decoration:underline; }
   .chartbox .quick { position:absolute; z-index:6; top:6px; left:50%; transform:translateX(-50%); display:flex; gap:4px; }
   .chartbox .quick button { font-size:11px; font-weight:700; padding:2px 7px; border:none; border-radius:3px; color:#fff; cursor:pointer; opacity:.85; }
@@ -1537,9 +1540,9 @@
 </div>
 
 <div class="charts">
-  <div class="chartbox"><h3 id="t0">SPOT</h3><div class="quick" id="qk0"></div><div class="tfbox" id="tfbox0"></div><div class="lp" id="lp0"></div><div class="nt" onclick="openInTab(0)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(0)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c0"></div><div class="cm" id="cm0"></div><div class="cfc" id="cfc0"></div></div>
-  <div class="chartbox"><h3 id="t1">CE</h3><div class="quick" id="qk1"></div><div class="tfbox" id="tfbox1"></div><div class="lp" id="lp1"></div><div class="ob" id="ob1"></div><div class="mq" id="mq1"></div><div class="sd" id="sd1"></div><div class="pb" id="pb1"></div><div class="vb" id="vb1"></div><div class="nt" onclick="openInTab(1)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(1)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c1"></div><div class="cm" id="cm1"></div><div class="cfc" id="cfc1"></div></div>
-  <div class="chartbox"><h3 id="t2">PE</h3><div class="quick" id="qk2"></div><div class="tfbox" id="tfbox2"></div><div class="lp" id="lp2"></div><div class="ob" id="ob2"></div><div class="mq" id="mq2"></div><div class="sd" id="sd2"></div><div class="pb" id="pb2"></div><div class="vb" id="vb2"></div><div class="nt" onclick="openInTab(2)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(2)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c2"></div><div class="cm" id="cm2"></div><div class="cfc" id="cfc2"></div></div>
+  <div class="chartbox"><h3 id="t0">SPOT</h3><div class="quick" id="qk0"></div><div class="tfbox" id="tfbox0"></div><div class="lp" id="lp0"></div><div class="nt" onclick="openInTab(0)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(0)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c0"></div><div class="cm" id="cm0"></div><div class="ktbot"><a class="ktlink" id="kb0" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc0"></div></div>
+  <div class="chartbox"><h3 id="t1">CE</h3><div class="quick" id="qk1"></div><div class="tfbox" id="tfbox1"></div><div class="lp" id="lp1"></div><div class="ob" id="ob1"></div><div class="mq" id="mq1"></div><div class="sd" id="sd1"></div><div class="pb" id="pb1"></div><div class="vb" id="vb1"></div><div class="nt" onclick="openInTab(1)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(1)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c1"></div><div class="cm" id="cm1"></div><div class="ktbot"><a class="ktlink" id="kb1" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc1"></div></div>
+  <div class="chartbox"><h3 id="t2">PE</h3><div class="quick" id="qk2"></div><div class="tfbox" id="tfbox2"></div><div class="lp" id="lp2"></div><div class="ob" id="ob2"></div><div class="mq" id="mq2"></div><div class="sd" id="sd2"></div><div class="pb" id="pb2"></div><div class="vb" id="vb2"></div><div class="nt" onclick="openInTab(2)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(2)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c2"></div><div class="cm" id="cm2"></div><div class="ktbot"><a class="ktlink" id="kb2" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc2"></div></div>
 </div>
 
 <!-- THE LEFT TABS of chart screen. Empty on a normal page: the header,
@@ -3526,6 +3529,7 @@ async function load() {
   // no step count in the title — the sd1/sd2 badges carry it and stay live
   document.getElementById('t1').innerHTML = `<b>${cfg.ce.tradingsymbol}</b> (CE ${cfg.ce.strike})` + kiteLink(cfg.ce.exchange, cfg.ce.tradingsymbol, cfg.ce.token);
   document.getElementById('t2').innerHTML = `<b>${cfg.pe.tradingsymbol}</b> (PE ${cfg.pe.strike})` + kiteLink(cfg.pe.exchange, cfg.pe.tradingsymbol, cfg.pe.token);
+  kiteBottomSync();                     // the same links under the charts
   document.getElementById('expiryTxt').textContent = 'exp ' + cfg.expiry;
   if (cfg.spot.yday) {
     // default brk levels to yday high/low; keep a hand-edited value
@@ -4948,6 +4952,25 @@ OPEN EVERY CHART IN KITE (10/12/2026, asked for). It reads the same
 right now -- spot, CE, PE, and a symbol swapped in by hand -- is what
 opens. One tab each.
 */
+/*
+The same Kite link, once more under each chart (10/12/2026: "no at the
+bottom of 3 charts i need it"). It copies whatever the chart title is
+already pointing at, so a strike change or a hand-charted symbol moves it
+too, and there is only ever one place that builds the URL.
+*/
+function kiteBottomSync() {
+  for (const slot of [0, 1, 2]) {
+    const top = document.querySelector('#t' + slot + ' .ktlink');
+    const bot = document.getElementById('kb' + slot);
+    if (!bot) continue;
+    if (!top) { bot.style.display = 'none'; continue; }
+    bot.style.display = '';
+    bot.href = top.href;
+    const name = document.getElementById('t' + slot).textContent.split(' ')[0];
+    bot.textContent = `Kite \u2197 ${name}`;
+  }
+}
+
 function openAllInKite() {
   const links = [...document.querySelectorAll('#t0 .ktlink, #t1 .ktlink, #t2 .ktlink')];
   if (!links.length) { msg('no chart is loaded yet'); return; }
@@ -4957,6 +4980,8 @@ function openAllInKite() {
 
 document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('kiteAll').onclick = openAllInKite;
+  kiteBottomSync();
+  setInterval(kiteBottomSync, 5000);    // strike chips change the title too
   document.getElementById('bpOk').onclick = () => hideBreak(BREAK_SNOOZE);
   document.getElementById('bpLater').onclick = () => hideBreak(BREAK_LATER);
 });
@@ -7292,6 +7317,7 @@ async function chartSym(sym) {
         document.getElementById('t' + slot).innerHTML =
             `<b>${d.tradingsymbol}</b> (${d.type}${d.strike ? ' ' + d.strike : ''})`
             + ` <a class="ktlink" target="_blank" href="https://kite.zerodha.com/chart/ext/tvc/${d.exchange}/${encodeURIComponent(d.tradingsymbol)}/${d.token}">Kite ↗</a>`;
+        kiteBottomSync();
         const toks = Object.keys(tokenSlot).map(Number).filter(t => t > 0);
         if (toks.length) fetch(BASE + '/api/watch', { method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ tokens: toks }) }).catch(() => {});
