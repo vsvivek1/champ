@@ -174,6 +174,7 @@
   .nt:hover { opacity:1; }
   .chartbox.full .nt { display:none; }
   .depthOverlay { position:absolute; inset:0; z-index:3; pointer-events:none; }
+  .orOverlay { position:absolute; inset:0; z-index:2; pointer-events:none; }
   .chartbox .tfbox { position:absolute; z-index:6; top:24px; left:8px; font-size:11px; color:var(--dim); }
   .chartbox .tfbox select { background:#1e222d; color:var(--text); border:1px solid #2a2e39; border-radius:3px; font-size:11px; padding:1px 3px; cursor:pointer; }
   .chartbox.full { position:fixed; inset:0; z-index:40; padding:6px 10px; overflow:auto; display:flex; flex-direction:column; }
@@ -1328,6 +1329,12 @@
     <label><input type="checkbox" id="iMa" checked> MA20</label>
     <label><input type="checkbox" id="iVwap" checked> VWAP</label>
     <label title="The faint dashed R (resistance) and S (support) lines on the option charts -- the clustered swing pivots the stop trails up through. They are a map, not orders: untick to clear the chart. The guard still uses them server-side either way; hiding them changes nothing about where the stop goes."><input type="checkbox" id="iLvl" checked> R/S</label>
+    <!-- OPENING RANGE SHADE. The user gives the interval; the high and low
+         of the candles inside it are shaded on all three charts and the two
+         edges are carried to the right as the ORH / ORL lines. Display
+         only -- nothing here trades and no gate reads it. -->
+    <label title="Shade the opening range: the high and low of every candle between these two IST times, drawn as a band on all three charts, with the ORH and ORL lines carried forward to the right edge. Change the times and the shade moves at once; the times are remembered on this browser. Display only -- it places no orders and no rule reads it."><input type="checkbox" id="iOr" checked> OR shade
+      <input id="orFrom" type="time" value="09:15" step="60" style="width:92px">–<input id="orTo" type="time" value="09:30" step="60" style="width:92px"></label>
   </span>
   <!-- the chart filter: curtain an option chart whose price is not where
        the ticked tests want it. Display only — nothing here trades. -->
@@ -2258,6 +2265,7 @@ const chartOpts = {
 
 const charts = [], series = [], volSeries = [], oiSeries = [], ma20Series = [], vwapSeries = [];
 const depthCanvas = [];
+const orCanvas = [];
 for (let i = 0; i < 3; i++) {
   const el = document.getElementById('c' + i);
   const ch = LightweightCharts.createChart(el, chartOpts);
@@ -2276,8 +2284,174 @@ for (let i = 0; i < 3; i++) {
   el.style.position = 'relative';
   el.appendChild(dc);
   depthCanvas.push(dc);
-  new ResizeObserver(() => { ch.applyOptions({ width: el.clientWidth, height: el.clientHeight }); drawDepth(i); }).observe(el);
+  // the opening-range shade, on its own canvas behind the depth bars
+  const oc = document.createElement('canvas');
+  oc.className = 'orOverlay';
+  el.appendChild(oc);
+  orCanvas.push(oc);
+  // the shade is pinned to times and prices, so it has to follow a pan,
+  // a zoom and a price-scale drag, not just a resize
+  ch.timeScale().subscribeVisibleLogicalRangeChange(() => drawOr(i));
+  new ResizeObserver(() => {
+    ch.applyOptions({ width: el.clientWidth, height: el.clientHeight });
+    drawDepth(i); drawOr(i);
+  }).observe(el);
 }
+
+/* ---------------------------------------------------------------------
+OPENING RANGE SHADE (10/12/2026, the user's words: "need an openg range
+shade r the time intraval i will give").
+
+The interval is the user's: two IST clock times in the header. Every
+candle whose bar OPENS inside [from, to) is in the range; the band is the
+highest high and the lowest low of those candles. It is shaded from the
+first bar of the range to the last, and the two edges then run on to the
+right edge of the chart as ORH and ORL -- the levels a break is measured
+against.
+
+Display only. No order path and no gate reads any of this.
+
+The times are read straight off the inputs on every draw, so a change
+shows at once, and they are kept in localStorage so the next page load
+opens on the same interval.
+
+Candle times on this page are epoch + IST_OFFSET (see loadSlot), so the
+clock minute of a bar is read off a UTC date built from that number --
+that is already IST.
+--------------------------------------------------------------------- */
+const OR_KEY = 'chartOrWindow';
+
+function orMinsOf(v) {
+  const m = /^(\d{1,2}):(\d{2})$/.exec(String(v || '').trim());
+  if (!m) return null;
+  const h = +m[1], mi = +m[2];
+  if (h > 23 || mi > 59) return null;
+  return h * 60 + mi;
+}
+
+// the interval as minutes from midnight IST, or null when it is unusable
+function orWindow() {
+  const on = document.getElementById('iOr');
+  if (on && !on.checked) return null;
+  const f = orMinsOf((document.getElementById('orFrom') || {}).value);
+  const t = orMinsOf((document.getElementById('orTo') || {}).value);
+  if (f == null || t == null || !(t > f)) return null;
+  return { from: f, to: t };
+}
+
+// high, low and the bar times of the candles inside the interval
+function orRange(slot) {
+  const w = orWindow();
+  if (!w) return null;
+  const arr = candleData[slot] || [];
+  if (!arr.length) return null;
+  // only today's bars: the last bar's IST date is today on a live chart
+  const dayOf = c => Math.floor(c.time / 86400);
+  const today = dayOf(arr[arr.length - 1]);
+  let hi = -Infinity, lo = Infinity, t0 = null, t1 = null, n = 0;
+  for (const c of arr) {
+    if (dayOf(c) != today) continue;
+    const d = new Date(c.time * 1000);
+    const mins = d.getUTCHours() * 60 + d.getUTCMinutes();
+    if (mins < w.from || mins >= w.to) continue;
+    if (c.high > hi) hi = c.high;
+    if (c.low < lo) lo = c.low;
+    if (t0 == null) t0 = c.time;
+    t1 = c.time;
+    n++;
+  }
+  if (!n || !(hi > -Infinity) || !(lo < Infinity)) return null;
+  return { hi, lo, t0, t1, bars: n, from: w.from, to: w.to };
+}
+
+function orClock(mins) {
+  return String(Math.floor(mins / 60)).padStart(2, '0') + ':' + String(mins % 60).padStart(2, '0');
+}
+
+function drawOr(slot) {
+  const oc = orCanvas[slot]; if (!oc) return;
+  const el = oc.parentElement;
+  const w = el.clientWidth, h = el.clientHeight;
+  if (oc.width != w || oc.height != h) { oc.width = w; oc.height = h; }
+  const ctx = oc.getContext('2d');
+  ctx.clearRect(0, 0, w, h);
+  const r = orRange(slot); if (!r) return;
+
+  const ts = charts[slot].timeScale();
+  const yHi = series[slot].priceToCoordinate(r.hi);
+  const yLo = series[slot].priceToCoordinate(r.lo);
+  if (yHi == null || yLo == null) return;
+  let x0 = ts.timeToCoordinate(r.t0);
+  let x1 = ts.timeToCoordinate(r.t1);
+  if (x0 == null || x1 == null) return;
+  // a bar is drawn centred on its time, so the band must reach half a bar
+  // past each end -- otherwise it starts and stops mid-candle
+  let bs = 6;
+  try { bs = Math.max(2, ts.options().barSpacing || 6); } catch (e) {}
+  x0 -= bs / 2; x1 += bs / 2;
+
+  let psw = 0;
+  try { psw = charts[slot].priceScale('right').width(); } catch (e) {}
+  const right = Math.max(0, w - psw);          // do not paint over the price axis
+
+  const top = Math.min(yHi, yLo), bot = Math.max(yHi, yLo);
+  // the band itself
+  ctx.fillStyle = 'rgba(120,170,255,0.10)';
+  ctx.fillRect(Math.max(0, x0), top, Math.min(right, x1) - Math.max(0, x0), Math.max(1, bot - top));
+  // the two edges, carried on to the right edge as ORH and ORL
+  ctx.strokeStyle = 'rgba(120,170,255,0.75)';
+  ctx.lineWidth = 1;
+  ctx.setLineDash([4, 3]);
+  for (const y of [top, bot]) {
+    ctx.beginPath();
+    ctx.moveTo(Math.max(0, x0), y + 0.5);
+    ctx.lineTo(right, y + 0.5);
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  // the interval's own two edges, so it is clear what was measured
+  ctx.strokeStyle = 'rgba(120,170,255,0.35)';
+  for (const x of [x0, x1]) {
+    if (x < 0 || x > right) continue;
+    ctx.beginPath(); ctx.moveTo(x + 0.5, top); ctx.lineTo(x + 0.5, bot); ctx.stroke();
+  }
+  // labels
+  ctx.font = '9px sans-serif';
+  ctx.fillStyle = 'rgba(160,195,255,0.95)';
+  ctx.textAlign = 'right';
+  const lx = Math.max(40, right - 4);
+  ctx.fillText('ORH ' + r.hi, lx, top - 3);
+  ctx.fillText('ORL ' + r.lo, lx, bot + 10);
+  ctx.textAlign = 'left';
+  if (x0 > 0 && x0 < right - 60)
+    ctx.fillText(`OR ${orClock(r.from)}-${orClock(r.to)} · ${r.bars} bar${r.bars == 1 ? '' : 's'} · ${(r.hi - r.lo).toFixed(2)} wide`, x0 + 3, top - 3);
+}
+
+function drawOrAll() { for (let i = 0; i < 3; i++) drawOr(i); }
+
+/* the interval is the user's, so it survives a reload */
+document.addEventListener('DOMContentLoaded', () => {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(OR_KEY) || 'null'); } catch (e) {}
+  const on = document.getElementById('iOr');
+  const f = document.getElementById('orFrom');
+  const t = document.getElementById('orTo');
+  if (saved) {
+    if (saved.from) f.value = saved.from;
+    if (saved.to) t.value = saved.to;
+    if (on && typeof saved.on == 'boolean') on.checked = saved.on;
+  }
+  const save = () => {
+    try { localStorage.setItem(OR_KEY, JSON.stringify({ from: f.value, to: t.value, on: on ? on.checked : true })); } catch (e) {}
+    drawOrAll();
+    const w = orWindow();
+    msg(w ? `🟦 opening range ${orClock(w.from)}–${orClock(w.to)} — shaded on all three charts`
+          : (on && !on.checked ? '🟦 opening range shade off' : '🟦 opening range: give a start time before the end time'));
+  };
+  for (const elm of [on, f, t]) if (elm) elm.addEventListener('change', save);
+  drawOrAll();
+});
+
 
 /*
 MARKET DEPTH ON THE Y AXIS. The 5 resting buy levels (green) and 5 sell
@@ -2708,6 +2882,7 @@ async function loadSlot(slot) {
   recomputeIndicators(slot);
   applySignalMarkers(slot);      // B/S marks re-bucket to this chart's tf
   charts[slot].timeScale().fitContent();
+  drawOr(slot);
   renderCommentary();
   applyChartFilter();
 }
@@ -4308,6 +4483,7 @@ function onTick(token, ltp, ts, vol, oi) {
   lastCandle[slot] = c;
   series[slot].update(c);
   renderDayLines(slot);
+  drawOr(slot);              // the range is still forming while inside the interval
   liveIndicatorTick(slot, c);
   checkLlReversal(slot, c);
 }
