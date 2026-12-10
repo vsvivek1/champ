@@ -101,6 +101,12 @@
   #exitModeTxt.tgt { background:#2e7d32; color:#fff; }
   #exitModeTxt.slm { background:#ef6c00; color:#fff; }
   #exitModeTxt.unk { background:var(--border); color:var(--dim); }
+  /* 10/12/2026: the range-bound warning on the spot chart */
+  .chartbox .rg { position:absolute; z-index:5; top:26px; right:8px; font-size:11px; font-weight:700;
+    padding:2px 6px; border-radius:3px; pointer-events:none; white-space:nowrap; }
+  .chartbox .rg.in { background:#4e342e; color:#ffd54f; }
+  .chartbox .rg.out { background:transparent; color:var(--dim); font-weight:600; }
+  .chartbox .rg.brk { background:#ff6d00; color:#000; }
   /* the chart-filter curtain: drawn over an option chart that fails the
      ticked header tests. The box keeps its place in the row, so the chart
      comes straight back the moment the tests pass. Never in full view. */
@@ -1548,7 +1554,7 @@
 </div>
 
 <div class="charts">
-  <div class="chartbox"><h3 id="t0">SPOT</h3><div class="quick" id="qk0"></div><div class="tfbox" id="tfbox0"></div><div class="lp" id="lp0"></div><div class="nt" onclick="openInTab(0)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(0)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c0"></div><div class="cm" id="cm0"></div><div class="ktbot"><a class="ktlink" id="kb0" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc0"></div></div>
+  <div class="chartbox"><h3 id="t0">SPOT</h3><div class="quick" id="qk0"></div><div class="tfbox" id="tfbox0"></div><div class="lp" id="lp0"></div><div class="rg" id="rg0"></div><div class="nt" onclick="openInTab(0)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(0)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c0"></div><div class="cm" id="cm0"></div><div class="ktbot"><a class="ktlink" id="kb0" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc0"></div></div>
   <div class="chartbox"><h3 id="t1">CE</h3><div class="quick" id="qk1"></div><div class="tfbox" id="tfbox1"></div><div class="lp" id="lp1"></div><div class="ob" id="ob1"></div><div class="mq" id="mq1"></div><div class="sd" id="sd1"></div><div class="pb" id="pb1"></div><div class="vb" id="vb1"></div><div class="nt" onclick="openInTab(1)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(1)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c1"></div><div class="cm" id="cm1"></div><div class="ktbot"><a class="ktlink" id="kb1" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc1"></div></div>
   <div class="chartbox"><h3 id="t2">PE</h3><div class="quick" id="qk2"></div><div class="tfbox" id="tfbox2"></div><div class="lp" id="lp2"></div><div class="ob" id="ob2"></div><div class="mq" id="mq2"></div><div class="sd" id="sd2"></div><div class="pb" id="pb2"></div><div class="vb" id="vb2"></div><div class="nt" onclick="openInTab(2)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(2)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c2"></div><div class="cm" id="cm2"></div><div class="ktbot"><a class="ktlink" id="kb2" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc2"></div></div>
 </div>
@@ -2935,6 +2941,7 @@ async function loadSlot(slot) {
   renderDayLines(slot);
   meanAt[slot] = null;            // the series changed, so the mean must be re-read
   renderMeanLine(slot);
+  if (slot == 0) { rngBox[0] = null; rngClearLines(0); rangeWatch(0); }   // the box belongs to the old series
   if (candles.length) { lastLtp[slot] = candles[candles.length - 1].close; updateOb(slot, lastLtp[slot]); }
   cmHold[slot] = 0;               // a tf change invalidates any pinned historical note
   recomputeIndicators(slot);
@@ -4550,6 +4557,7 @@ function onTick(token, ltp, ts, vol, oi) {
   series[slot].update(c);
   renderDayLines(slot);
   renderMeanLine(slot);           // the mean moves with every tick
+  if (slot == 0) rangeWatch(0);   // the index box: warn inside it, alarm outside it
   drawOr(slot);              // the range is still forming while inside the interval
   liveIndicatorTick(slot, c);
   checkLlReversal(slot, c);
@@ -5433,6 +5441,101 @@ function dayMean(slot) {
   }
   return n ? sum / n : null;
 }
+/*
+RANGE BOUND WARNING AND BREAK ALARM (10/12/2026, asked for: "need a
+warning to show whether nifty is in range bounded . then alarm when it
+breaks").
+
+The box is the highest high and the lowest low of the last `rangeBars`
+CLOSED candles. If that box is thinner than `rangePct` % of its own
+middle, the index is going nowhere and the badge says so in amber -- a
+warning only, no sound, because sitting in a range is not an event.
+
+The box is then frozen and watched. The first tick outside it is the
+event: the alarm sounds, the badge turns orange and says which way it
+went. After a break the box is dropped and no new one is drawn for two
+minutes, so one break does not ring again and again while price is still
+running.
+
+Both numbers can be changed from the console:
+  localStorage.rangeBars = 30   // candles in the box
+  localStorage.rangePct  = 0.2  // how thin it has to be, in %
+*/
+let rngBox = [null, null, null];
+let rngCool = [0, 0, 0];
+let rngLines = [[], [], []];
+function rngBars() { const v = Number(localStorage.getItem('rangeBars')); return v >= 5 ? v : 20; }
+function rngPct() { const v = Number(localStorage.getItem('rangePct')); return v > 0 ? v : 0.25; }
+function rngBadge(slot, cls, txt, tip) {
+  const el = document.getElementById('rg' + slot);
+  if (!el) return;
+  el.className = 'rg ' + cls;
+  el.textContent = txt;
+  el.title = tip || '';
+}
+function rngClearLines(slot) {
+  for (const l of rngLines[slot]) { try { series[slot].removePriceLine(l); } catch (e) {} }
+  rngLines[slot] = [];
+}
+function rngDrawLines(slot, box) {
+  rngClearLines(slot);
+  if (!series[slot]) return;
+  rngLines[slot].push(series[slot].createPriceLine({
+    price: box.hi, color: '#ffd54f', lineWidth: 1, lineStyle: 2, title: 'RNG H' }));
+  rngLines[slot].push(series[slot].createPriceLine({
+    price: box.lo, color: '#ffd54f', lineWidth: 1, lineStyle: 2, title: 'RNG L' }));
+}
+function rangeWatch(slot) {
+  const el = document.getElementById('rg' + slot);
+  if (!el || !series[slot]) return;
+  const arr = candleData[slot] || [];
+  const n = rngBars();
+  const name = (document.getElementById('t' + slot).textContent.split(' ')[0]) || 'index';
+  if (arr.length < n + 1) { rngBadge(slot, 'out', `range: ${arr.length}/${n} candles`); return; }
+  const ltp = lastLtp[slot] > 0 ? lastLtp[slot] : arr[arr.length - 1].close;
+
+  // a frozen box: the only question is whether price is still inside it
+  const box = rngBox[slot];
+  if (box) {
+    const out = ltp > box.hi ? 'up' : ltp < box.lo ? 'down' : null;
+    if (!out) {
+      rngBadge(slot, 'in', `⚖ RANGE ${box.lo.toFixed(2)}–${box.hi.toFixed(2)} · ${box.pts} pts · ${box.width.toFixed(2)}%`,
+        `${name} has stayed inside this box for ${n} candles. It is range bound. The alarm sounds on the first tick outside.`);
+      return;
+    }
+    const why = `${name} BROKE ${out == 'up' ? 'UP over' : 'DOWN under'} its range:`
+      + ` ${ltp.toFixed(2)} is outside ${box.lo.toFixed(2)}–${box.hi.toFixed(2)}`
+      + ` (${box.pts} pts wide, ${box.width.toFixed(2)}%, ${n} candles)`;
+    beep(out == 'up' ? 1800 : 1200, 4, why, 'rng');
+    msg('⚡ ' + why);
+    rngBadge(slot, 'brk', `⚡ RANGE BREAK ${out == 'up' ? '↑' : '↓'} ${ltp.toFixed(2)}`, why);
+    rngBox[slot] = null;
+    rngClearLines(slot);
+    rngCool[slot] = Date.now() + 120000;     // one break, one alarm
+    return;
+  }
+
+  if (Date.now() < rngCool[slot]) return;    // still cooling off after a break
+  const win = arr.slice(0, -1).slice(-n);    // the forming candle is not part of the box
+  let hi = -Infinity, lo = Infinity;
+  for (const c of win) { hi = Math.max(hi, c.high); lo = Math.min(lo, c.low); }
+  const mid = (hi + lo) / 2;
+  if (!(mid > 0)) return;
+  const width = (hi - lo) / mid * 100;
+  const lim = rngPct();
+  if (width > lim) {
+    rngBadge(slot, 'out', `not range bound · ${width.toFixed(2)}% in ${n}`,
+      `${name} moved ${width.toFixed(2)}% over the last ${n} candles. Range bound starts under ${lim}%.`);
+    return;
+  }
+  const b = { hi, lo, width, pts: Math.round(hi - lo), from: Date.now() };
+  rngBox[slot] = b;
+  rngDrawLines(slot, b);
+  rngBadge(slot, 'in', `⚖ RANGE ${lo.toFixed(2)}–${hi.toFixed(2)} · ${b.pts} pts · ${width.toFixed(2)}%`,
+    `${name} is range bound: ${n} candles inside ${b.pts} points (${width.toFixed(2)}%, limit ${lim}%).`);
+  msg(`⚖ ${name} is RANGE BOUND — ${n} candles inside ${lo.toFixed(2)}–${hi.toFixed(2)}`
+    + ` (${b.pts} pts, ${width.toFixed(2)}%). The alarm will sound when it breaks.`);
+}
 function renderMeanLine(slot) {
   if (!series[slot]) return;
   const m = dayMean(slot);
@@ -5692,6 +5795,9 @@ const SOUND_TAGS = {
   // 10/12/2026: a green candle closing with under 1% overlap with the
   // candle before it. The reason is said on the chart as well.
   ovl: 'green candle closed with almost no overlap',
+  // 10/12/2026, asked for: a warning while the index is range bound and an
+  // alarm the moment it breaks out of that range.
+  rng: 'the index broke out of its range',
 };
 function soundAllowed(tag) { return !!(tag && SOUND_TAGS[tag]); }
 
