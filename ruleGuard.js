@@ -508,8 +508,15 @@ function createRuleGuard(deps) {
         if (timer) return;
         refresh();
         timer = setInterval(refresh, Math.max(5, cfg.pollSec) * 1000);
+        // the banner prints the flags as they are, not as they were written:
+        // on 10/12/2026 it still said "no bigger after a loss" after that
+        // rule had been switched off, which is worse than saying nothing
         log(`🛡️ ruleGuard on: ${cfg.maxLosingTrades} losses / ${cfg.maxEntries} entries / ${cfg.dayLossPctOfCapital}% day loss`
-            + ` / no bigger after a loss / half size after a green day; kill switch ${cfg.killSwitch ? (cfg.killSwitchDryRun ? 'DRY RUN' : 'LIVE') : 'off'}`);
+            + (cfg.noBiggerAfterLoss ? ' / no bigger after a loss' : '')
+            + (cfg.halfSizeAfterGreenDay ? ' / half size after a green day' : '')
+            + ` / square-off on day loss ${cfg.squareOffOnDayLoss ? 'ON' : 'OFF'}`
+            + ` / square-off outside breach ${cfg.squareOffOutsideBreach ? 'ON' : 'OFF'}`
+            + `; kill switch ${cfg.killSwitch ? (cfg.killSwitchDryRun ? 'DRY RUN' : 'LIVE') : 'off'}`);
     }
 
     return { start, refresh, checkEntry, entryBlock, status };
