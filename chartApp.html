@@ -637,7 +637,20 @@
   .pos { color:var(--green); } .neg { color:var(--red); }
   .orderctl { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px; }
   .orderctl input { width:90px; }
-  #msg { margin-top:6px; color:var(--dim); min-height:17px; }
+  #msg { margin-top:6px; color:var(--dim); min-height:17px; cursor:pointer; }
+  /* THE MESSAGE LOG (10/12/2026: "log every chat so that it could be
+     remembered in browser session"). The message line is overwritten by the
+     next thing that happens, so every line is also kept here and in
+     sessionStorage -- a reload keeps the whole session's commentary. */
+  #msgLog { display:none; margin-top:4px; max-height:180px; overflow-y:auto;
+    border:1px solid var(--line); border-radius:4px; font-size:11px;
+    color:var(--dim); background:rgba(0,0,0,.18); }
+  #msgLog.on { display:block; }
+  #msgLog .ml { padding:2px 7px; border-bottom:1px solid var(--line);
+    display:flex; gap:8px; align-items:baseline; }
+  #msgLog .ml:last-child { border-bottom:0; }
+  #msgLog .ml .mt { color:var(--fg); opacity:.55; font-variant-numeric:tabular-nums; }
+  #msgLog .ml .mx { white-space:pre-wrap; word-break:break-word; }
   #totalPnl { font-size:15px; font-weight:700; }
 
   /* ---------------------------------------------------------------
@@ -1387,7 +1400,8 @@
        rule the app enforces. Only the display moves; no element is removed,
        so every script on this page still finds its ids. -->
   <!-- every control that used to sit here rides the top tab bar now -->
-  <div id="msg"></div>
+  <div id="msg" title="every line this app has said this session — click to open the log"></div>
+  <div id="msgLog"></div>
 
   <div class="pane on" id="paneTrade">
   <!-- band 1: state. Who is stopping you, what you can spend, is the guard
@@ -7028,7 +7042,57 @@ reason would be a downgrade, so beep() only writes when the line is older
 than 1.2s. lastMsgAt is how that is known.
 */
 let lastMsgAt = 0;
-function msg(s) { document.getElementById('msg').textContent = s; lastMsgAt = Date.now(); }
+/*
+EVERY LINE IS KEPT (10/12/2026, the user's instruction: "log every chat so
+that it could be remembered in browser session").
+
+msg() writes one line and the next event overwrites it, so a refusal, a
+fill or a green candle read could be gone before it was read, and a reload
+wiped the lot. Now every line also goes into a log under the message
+line and into sessionStorage, so it survives a reload for as long as the
+browser tab lives. Last 400 lines, newest first. Click the message line to
+open or close it.
+*/
+const MSG_LOG_KEY = 'chartMsgLog';
+const MSG_LOG_MAX = 400;
+let msgLog = [];
+try { msgLog = JSON.parse(sessionStorage.getItem(MSG_LOG_KEY) || '[]') || []; } catch (e) { msgLog = []; }
+function msgLogRow(r) {
+  return `<div class="ml"><span class="mt">${r.t}</span><span class="mx">${esc(r.s)}</span></div>`;
+}
+function paintMsgLog() {
+  const box = document.getElementById('msgLog');
+  if (!box) return;
+  box.innerHTML = msgLog.map(msgLogRow).join('')
+    || `<div class="ml"><span class="mx">nothing said yet this session</span></div>`;
+}
+function msg(s) {
+  const el = document.getElementById('msg');
+  if (el) el.textContent = s;
+  lastMsgAt = Date.now();
+  const txt = String(s == null ? '' : s);
+  if (!txt) return;
+  const d = new Date();
+  const t = String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
+    + ':' + String(d.getSeconds()).padStart(2, '0');
+  // the same line repeating every refresh is noise, so only the time moves
+  if (msgLog.length && msgLog[0].s == txt) msgLog[0].t = t;
+  else msgLog.unshift({ t, s: txt });
+  if (msgLog.length > MSG_LOG_MAX) msgLog.length = MSG_LOG_MAX;
+  try { sessionStorage.setItem(MSG_LOG_KEY, JSON.stringify(msgLog)); } catch (e) { /* full or blocked */ }
+  const box = document.getElementById('msgLog');
+  if (box && box.classList.contains('on')) paintMsgLog();
+}
+document.addEventListener('DOMContentLoaded', () => {
+  const line = document.getElementById('msg');
+  const box = document.getElementById('msgLog');
+  if (!line || !box) return;
+  paintMsgLog();
+  line.addEventListener('click', () => {
+    box.classList.toggle('on');
+    if (box.classList.contains('on')) paintMsgLog();
+  });
+});
 
 /*
 THE MIC BADGE (07/12/2026: "when sound is beeped, it should show why sound
