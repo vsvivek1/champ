@@ -1923,7 +1923,21 @@ async function placeOrderInFreezeChunks(kiteArg, orderParams, lotSize, opts) {
         console.log(`✋ RULE GUARD SKIPPED for a hand LIMIT order: ${orderParams.quantity} ${sym}`
             + (rg ? ` — it would have refused: ${rg}` : ' — it was allowing this anyway'));
     }
-    if (!noVeto && ruleGuard && orderParams.transaction_type == "BUY" &&
+    /*
+    10/12/2026: the same two openings as the checklist -- a clear short
+    covering fire, or a range breakout with volume on this strike. The rule
+    guard is checked here as well as in noTradeChecks, so without this the
+    waiver over there would be undone right at the order.
+    */
+    const openNow = ruleGuard && orderParams.transaction_type == "BUY"
+        ? vetoOpenNow(orderParams.instrument_token || tokenBySymbol.get(sym)) : null;
+    if (openNow) {
+        const rg = ruleGuard.entryBlock();
+        console.log(`\u{1F513} RULE GUARD STANDS ASIDE for ${orderParams.quantity} ${sym}: `
+            + `${openNow.kind} ${openNow.age}m ago (${openNow.why})`
+            + (rg ? ` — it would have refused: ${rg}` : ''));
+    }
+    if (!noVeto && !openNow && ruleGuard && orderParams.transaction_type == "BUY" &&
         OPTION_EXCHANGES.includes(orderParams.exchange || 'NFO')) {
         const lot = lotSize || lotSizeByToken.get(Number(orderParams.instrument_token || tokenBySymbol.get(sym))) || 1;
         const g = ruleGuard.checkEntry({ tradingsymbol: sym, quantity: orderParams.quantity, lotSize: lot });
@@ -4299,8 +4313,23 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
     exactly the bug the user hit: "u still locked trading on short
     covering".
     */
-    const sc = clearShortCoverNow(stTok)
-        || (!tradingsymbol ? clearShortCoverAnyNow() : null);
+    /*
+    The rule guard row goes in BEFORE the opening below (10/12/2026). It used
+    to be pushed after it, so nothing could ever stand it aside -- and that
+    is exactly what refused the 09:21 chart order on a stopped day. The
+    user's instruction, twice now: on a short covering fire or a range
+    breakout with volume, EVERY veto stands aside, the day loss cap with it.
+    The row stays in the checklist, marked OPEN, with the fire's own numbers
+    on it. See ruleGuard.js and SC_OPEN.
+    */
+    if (ruleGuard) {
+        const rg = ruleGuard.entryBlock();
+        chk.push({ code: 'rules', label: 'Rule guard: 2 losing trades / 10 entries / 10% day loss',
+                   ok: !rg, blocked: !!rg, hard: true, detail: rg || 'inside the rules' });
+    }
+
+    const sc = vetoOpenNow(stTok)
+        || (!tradingsymbol ? (clearShortCoverAnyNow() || breakoutOpenAnyNow()) : null);
     if (sc) {
         for (const c of chk) {
             if (!c.blocked) continue;
@@ -4309,19 +4338,9 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
             c.waived = true;
             c.scOpen = true;
             c.detail = (c.detail || '')
-                + ` — OPEN: short covering on ${sc.tradingsymbol || 'this strike'}`
+                + ` — OPEN: ${sc.kind || 'short covering'} on ${sc.tradingsymbol || 'this strike'}`
                 + ` ${sc.age}m ago (${sc.why}) — every veto stands aside`;
         }
-    }
-
-    /*
-    The rule guard row goes in AFTER the waiver and the short covering
-    opening on purpose: nothing can stand it aside. See ruleGuard.js.
-    */
-    if (ruleGuard) {
-        const rg = ruleGuard.entryBlock();
-        chk.push({ code: 'rules', label: 'Rule guard: 2 losing trades / 10 entries / 10% day loss',
-                   ok: !rg, blocked: !!rg, hard: true, detail: rg || 'inside the rules' });
     }
 
     const blockers = chk.filter(c => c.blocked);
@@ -5734,6 +5753,56 @@ function clearShortCoverAnyNow() {
     return best;
 }
 
+/*
+A LIVE RANGE BREAKOUT WITH VOLUME, per token -- the twin of
+markClearShortCover above, and read the same way by every entry path. Only
+checkSetups writes it, and only when its own numbers clear
+breakOpenVolMult. Newest fire per token wins and restarts the clock.
+*/
+const breakFire = new Map();   // token -> { min, why }
+
+function markBreakoutOpen(token, why) {
+    breakFire.set(Number(token), { min: Math.floor(Date.now() / 60000), why });
+}
+
+function breakoutOpenNow(token) {
+    const t = Number(token);
+    if (!(t > 0)) return null;
+    const f = breakFire.get(t);
+    if (!f) return null;
+    const open = readSetupCfg().breakOpenMin || 10;
+    const age = Math.floor(Date.now() / 60000) - f.min;
+    if (age < 0 || age > open) return null;
+    return { ...f, age, kind: 'range breakout with volume' };
+}
+
+function breakoutOpenAnyNow() {
+    let best = null;
+    for (const tok of breakFire.keys()) {
+        const f = breakoutOpenNow(tok);
+        if (!f) continue;
+        if (!best || f.min > best.min) {
+            const inst = instByToken.get(Number(tok));
+            best = { ...f, token: Number(tok),
+                     tradingsymbol: inst ? inst.tradingsymbol : String(tok) };
+        }
+    }
+    return best;
+}
+
+/*
+IS EVERY VETO OPEN ON THIS STRIKE RIGHT NOW?
+
+The two moves the user says must never be argued with: a clear short
+covering fire, and a range breakout with volume. Both answer here, so an
+entry path asks one question instead of two.
+*/
+function vetoOpenNow(token) {
+    const sc = clearShortCoverNow(token);
+    if (sc) return { ...sc, kind: sc.kind || 'short covering' };
+    return breakoutOpenNow(token);
+}
+
 function clearShortCoverNow(token) {
     const t = Number(token);
     if (!(t > 0)) return null;
@@ -5846,6 +5915,19 @@ const SETUP_DEFAULTS = {
     // data yet -> does not block.
     bounceOiMult: 0.25,
     breakClearPct: 0.5,  // how far past the level the close must be
+    /*
+    THE RANGE BREAKOUT THAT OPENS EVERY VETO (10/12/2026, the user's
+    instruction: "when ... range break out with voulume is happening no veto
+    shall over ride that").
+
+    A break hit alone is a level crossed. With volume behind it, it is size
+    leaving the range -- the same argument as a clear short covering fire, so
+    it gets the same waiver: every rule stands aside on THIS strike for
+    breakOpenMin minutes, the rule guard included. The bar's volume must beat
+    breakOpenVolMult times the average of the completed bars before it.
+    */
+    breakOpenVolMult: 1.5,
+    breakOpenMin: 10,
     wickPct: 0.2,        // how deep into the support the low may poke
 
     // speedgreen: the option moving this many times its own recent pace
@@ -6155,6 +6237,33 @@ async function checkSetups(token, ltp) {
         && prev.close < R.price) {
         hits.push({ kind: 'break', level: R.price, touches: R.touches,
             what: `closed ${last.close} — ${cfg.breakClearPct}% clear of ${R.price} (${R.touches}t)` });
+    }
+
+    /*
+    RANGE BREAKOUT WITH VOLUME -> EVERY VETO OPENS (10/12/2026, the user's
+    instruction). Two ways to be out of the range, and either counts:
+    closing clear of a clustered resistance, or closing over the high of the
+    last tickRangeBars completed bars. The volume behind it is what turns a
+    level crossed into size leaving the box, so breakOpenVolMult decides.
+
+    This only ever turns vetoes OFF on this strike, for breakOpenMin
+    minutes -- it never places an order and never arms anything. See
+    markBreakoutOpen / vetoOpenNow.
+    */
+    if (!speedOnly && (last.volume || 0) >= cfg.breakOpenVolMult * avgVol && avgVol > 0) {
+        const rb = c.slice(-1 - (cfg.tickRangeBars || 20), -1);
+        const rangeHi = rb.length ? Math.max(...rb.map(b => b.high)) : null;
+        const overLevel = R && last.close >= R.price * (1 + cfg.breakClearPct / 100) && prev.close < R.price;
+        const overRange = rangeHi != null && last.close > rangeHi && prev.close <= rangeHi;
+        if (overLevel || overRange) {
+            const why = (overLevel
+                ? `closed ${last.close} clear of ${R.price} (${R.touches}t)`
+                : `closed ${last.close} over the ${rb.length}-bar high ${+rangeHi.toFixed(2)}`)
+                + ` on ${Math.round(last.volume)} volume, ${(last.volume / avgVol).toFixed(1)}x the average`;
+            markBreakoutOpen(Number(token), why);
+            console.log(`\u{1F513} RANGE BREAKOUT WITH VOLUME ${inst.tradingsymbol} — ${why}`
+                + ` — EVERY veto is off on this strike for ${cfg.breakOpenMin}m`);
+        }
     }
     /*
     SPEEDGREEN -- the option is moving more than speedMult times its own
