@@ -1059,7 +1059,7 @@ async function fireTrigger(trig, spotLtp) {
                     moneyAtFire = true;
                     console.log(`‼️ trigger #${trig.id} ${trig.tradingsymbol}: MONEY BRAKE OVERRULED — `
                         + money.map(b => `${b.label} — ${b.detail}`).join(' | ')
-                        + ` — firing at QUARTER quantity instead of skipping`);
+                        + ` — firing at FULL quantity: the size is yours, not the gate's`);
                 }
             }
             const price = roundToTick(optLtp * 1.02); // marketable LIMIT
@@ -10077,7 +10077,7 @@ async function main() {
                     quarterArmed = true;
                     console.log(`‼️ level BUY trigger: MONEY BRAKE OVERRULED — `
                         + money.map(b => b.label).join(' | ')
-                        + ` — arming at QUARTER quantity`);
+                        + ` — arming at FULL quantity: the size is yours, not the gate's`);
                 }
             }
         }
@@ -10094,7 +10094,7 @@ async function main() {
             token: act == 'exitall' ? 0 : Number(token),
             quantity: qty, // sell/exitall use live position qty at fire time
             firstOrder: fo, // null = whatever guardSettings.json says at fill time
-            quarter: quarterArmed, // true = a money brake was overruled: fires at 1/4
+            quarter: quarterArmed, // true = a money brake was overruled; size is NOT cut, only logged
             warn: armWarn, // rules that said no at arm time -- warning only, it still armed
             created: new Date().toISOString()
         };
@@ -10104,7 +10104,7 @@ async function main() {
         const onWhat = wat == 'option' ? `${trig.tradingsymbol} price` : `${index} spot`;
         console.log(`🎯 trigger #${trig.id}: ${act.toUpperCase()} ${act == 'buy' ? qty + ' ' : ''}${trig.tradingsymbol} if ${onWhat} ${direction} ${lvl}` +
             (fo ? ` → ${fo.toUpperCase()} first on fill` : '') +
-            (trig.quarter ? ' — veto overruled at arm: fires at QUARTER quantity' : '')
+            (trig.quarter ? ' — veto overruled at arm: fires at FULL quantity, nothing is cut' : '')
             + (armWarn ? ` — ⚠ over a warning: ${armWarn}` : ''));
         res.json({ id: trig.id, trigger: trig, warn: armWarn });
     });
