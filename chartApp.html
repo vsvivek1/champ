@@ -101,6 +101,10 @@
   #exitModeTxt.tgt { background:#2e7d32; color:#fff; }
   #exitModeTxt.slm { background:#ef6c00; color:#fff; }
   #exitModeTxt.unk { background:var(--border); color:var(--dim); }
+  /* 10/12/2026, asked for: "need option to enter target %" */
+  #exitPctBox { display:inline-flex; align-items:center; gap:3px; font-size:11px; color:var(--dim); font-weight:600; }
+  #exitPct { width:48px; background:var(--panel); color:var(--text); border:1px solid var(--border);
+    border-radius:3px; padding:1px 4px; font:inherit; font-weight:700; text-align:right; }
   /* 10/12/2026: the range-bound warning on the spot chart */
   .chartbox .rg { position:absolute; z-index:5; top:26px; right:8px; font-size:11px; font-weight:700;
     padding:2px 6px; border-radius:3px; pointer-events:none; white-space:nowrap; }
@@ -1468,6 +1472,9 @@
     <!-- 10/12/2026, asked for: a target mode / sl mode setting. One click
          switches it; the % is edited in the exit board. -->
     <span id="exitModeTxt" class="unk" title="Click to switch between TARGET mode and SL mode. TARGET: the stop rests at the exchange on every fill and the app fires the sell when price touches the target (counted over the break-even, so charges are covered). SL: resting stop only, no target is fired.">mode: …</span>
+    <span id="exitPctBox" title="The target in %, counted over the break-even, so brokerage and taxes are already paid at that price. Type a number and press Enter. Saving a % switches TARGET mode on.">
+      <span>target</span><input id="exitPct" type="number" min="0.5" max="200" step="0.5" value=""><span>% net</span>
+    </span>
     <span style="flex:1"></span>
   </div>
 
@@ -9471,6 +9478,33 @@ function paintExitMode(d) {
     el.className = 'slm';
     el.textContent = 'SL MODE — stop only';
   }
+  // do not fight the typing: only refill the box when it is not in use
+  const box = document.getElementById('exitPct');
+  if (box && document.activeElement !== box) box.value = d.pct;
+}
+
+/*
+The target % box (10/12/2026: "need option to enter target %").
+
+The number is the gain over the BREAK-EVEN, not over the fill, so what you
+type is what you keep. Saving a % also switches TARGET mode on -- typing a
+target and not having it fire would be the worst of both.
+*/
+async function saveExitPct() {
+  const box = document.getElementById('exitPct');
+  const v = Number(box.value);
+  if (!(v > 0 && v <= 200)) { msg('❌ target % must be between 0.5 and 200'); fetchExitMode(); return; }
+  try {
+    const r = await fetch(BASE + '/api/exitMode', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'target', pct: v })
+    });
+    const d = await r.json();
+    if (d.error) { msg('❌ target % not saved: ' + d.error); fetchExitMode(); return; }
+    paintExitMode(d);
+    msg(`🎯 target set to +${d.pct}% over the break-even — charges covered. The app fires the sell on touch.`);
+    beep(1320, 2, `target set to ${d.pct}% net of charges`);
+  } catch (e) { msg('❌ target % not saved: ' + e); }
 }
 async function fetchExitMode() {
   try { paintExitMode(await (await fetch(BASE + '/api/exitMode')).json()); }
@@ -9496,6 +9530,8 @@ async function setExitMode(mode) {
 fetchExitMode();
 setInterval(fetchExitMode, 30000);
 document.getElementById('exitModeTxt').onclick = () => setExitMode(exitMode == 'target' ? 'sl' : 'target');
+document.getElementById('exitPct').onkeydown = e => { if (e.key == 'Enter') { e.preventDefault(); saveExitPct(); e.target.blur(); } };
+document.getElementById('exitPct').onchange = () => saveExitPct();
 
 document.getElementById('guardTxt').onclick = () => {
   if (!guardOn) { guardArmed = false; setGuard(true); return; }   // switching ON: one click

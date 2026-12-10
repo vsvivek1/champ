@@ -9573,15 +9573,25 @@ async function main() {
     });
     app.post('/api/exitMode', (req, res) => {
         const { mode, pct } = req.body || {};
-        if (!['target', 'sl'].includes(mode)) {
+        // 10/12/2026, asked for: "need option to enter target %". The % can
+        // be sent on its own, and it is kept even in sl mode, so the number
+        // is ready the moment target mode is switched back on.
+        if (mode != null && !['target', 'sl'].includes(mode)) {
             return res.status(400).json({ error: "mode must be 'target' or 'sl'" });
+        }
+        if (mode == null && pct == null) {
+            return res.status(400).json({ error: 'send a mode, a pct, or both' });
         }
         const s = readGuardSettings();
         s.firstOrder = 'sl';                 // the stop is always the order that rests
-        if (mode == 'target') {
-            const v = pct == null ? (s.bookTargetPct > 0 ? s.bookTargetPct : 10) : Number(pct);
+        if (pct != null) {
+            const v = Number(pct);
             if (!(v > 0 && v <= 200)) return res.status(400).json({ error: 'pct must be 1 to 200' });
             s.bookTargetPct = v;
+        }
+        const want = mode == null ? exitModeOf(s) : mode;
+        if (want == 'target') {
+            if (!(s.bookTargetPct > 0)) s.bookTargetPct = 10;
             s.bookTarget = true;
             s.guardOn = true;                // without the guard nothing fires the target
         } else {
@@ -9589,12 +9599,12 @@ async function main() {
         }
         try { fs.writeFileSync(GUARD_SETTINGS_FILE, JSON.stringify(s, null, 2)); }
         catch (e) { return res.status(500).json({ error: String(e.message || e) }); }
-        console.log(mode == 'target'
+        console.log(want == 'target'
             ? `🎯 TARGET MODE: the stop rests at the exchange on every fill, and the app fires the sell at`
               + ` +${s.bookTargetPct}% over the BREAK-EVEN, so the charges are covered. Guard switched on.`
             : `🛡 SL MODE: resting stop only. No target is fired; the trade runs until the stop,`
               + ` a trail or your own click.`);
-        broadcast({ type: 'exit_mode', mode, pct: s.bookTargetPct, guardOn: s.guardOn !== false });
+        broadcast({ type: 'exit_mode', mode: want, pct: s.bookTargetPct, guardOn: s.guardOn !== false });
         res.json({ mode: exitModeOf(s), pct: s.bookTargetPct, rs: s.bookTargetRs,
             firstOrder: s.firstOrder, guardOn: s.guardOn !== false });
     });
