@@ -1344,6 +1344,9 @@
     <option value="1h">1h</option><option value="day">day</option>
   </select></label>
   <button id="loadBtn">Load</button>
+  <!-- 10/12/2026, asked for: one press opens EVERY chart on screen in Kite,
+       in its own tab. The per-chart "Kite ↗" links stay as they are. -->
+  <button id="kiteAll" class="sec" title="Open all three charts on screen (spot, CE, PE) in Kite, each in its own tab">Kite all ↗</button>
   <span class="indsel">
     <label><input type="checkbox" id="iVol" checked> Vol</label>
     <label><input type="checkbox" id="iOi" checked> OI</label>
@@ -4879,7 +4882,21 @@ function breakWatch(dayPnl) {
   breakNextAt = Date.now() + BREAK_SNOOZE;
 }
 
+/*
+OPEN EVERY CHART IN KITE (10/12/2026, asked for). It reads the same
+"Kite ↗" links the chart titles already carry, so whatever is on screen
+right now -- spot, CE, PE, and a symbol swapped in by hand -- is what
+opens. One tab each.
+*/
+function openAllInKite() {
+  const links = [...document.querySelectorAll('#t0 .ktlink, #t1 .ktlink, #t2 .ktlink')];
+  if (!links.length) { msg('no chart is loaded yet'); return; }
+  links.forEach(a => window.open(a.href, '_blank', 'noopener'));
+  msg(`\u2197 opened ${links.length} chart(s) in Kite`);
+}
+
 document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('kiteAll').onclick = openAllInKite;
   document.getElementById('bpOk').onclick = () => hideBreak(BREAK_SNOOZE);
   document.getElementById('bpLater').onclick = () => hideBreak(BREAK_LATER);
 });
