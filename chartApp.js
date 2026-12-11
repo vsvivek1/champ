@@ -2209,6 +2209,121 @@ function startBreak(why) {
     console.log(`⏸️ COMPULSORY BREAK ${BREAK_MIN} min — ${why}. Nothing clears this one.`);
 }
 
+/* ================== THE STANDING ALERT (the warning box) ==================
+11/12/2026, the user's instructions: "closed means in alett wqwrning box",
+"also break after closing below buy price or sl , the same warning shall
+come in open in new tab also", "write if there is no trade dont force
+trade".
+
+The post-trade review window is thrown up by the LIVE `trade_closed` push,
+so a tab opened after the event knew nothing about it. This is the same
+warning held on the server instead: it rides on lockInfo(), so /api/lock
+paints it on a fresh tab, on a reload and on the second screen, for as long
+as the break runs.
+
+It only talks. No backdrop, nothing disabled, every EXIT button keeps
+working while it is up -- the same rule as the break reminder.
+========================================================================= */
+let standAlert = null;   // {id, kind, token, head, symbol, why, points[], until}
+
+function alertInfo() {
+    if (!standAlert) return null;
+    if (standAlert.until && standAlert.until <= Date.now()) { standAlert = null; return null; }
+    const left = standAlert.until ? Math.max(0, standAlert.until - Date.now()) : 0;
+    return { ...standAlert, secondsLeft: Math.ceil(left / 1000) };
+}
+
+/*
+Trades done against the day's cap (11/12/2026: "alos show against decison
+of 10 trades how much i traded"). It goes in the box and in the review
+window, because the count is the one number that decides whether the day
+is over.
+*/
+function tradeCount() {
+    try {
+        const st = todayStats(), cap = readNoTrade().maxTradesPerDay || 0;
+        const trades = st.trades || 0;
+        return { trades, cap, left: Math.max(0, cap - trades), allDay: st.tradesAllDay };
+    } catch (e) { return { trades: 0, cap: 0, left: 0 }; }
+}
+
+function raiseAlert(a) {
+    standAlert = Object.assign({
+        id: Date.now(),
+        at: Date.now(),
+        // it lives as long as the break does; the page gives it one more
+        // minute on screen and then takes it down by itself
+        until: breakIsOn() ? breakUntil : Date.now() + 60000,
+        count: tradeCount()
+    }, a);
+    saveLock();
+    broadcast({ type: 'alert', alert: alertInfo(), lock: lockInfo() });
+    console.log(`⚠️ WARNING BOX — ${a.head}: ${a.why}`);
+}
+
+/* ============ CLOSED BELOW THE BUY PRICE, OR BELOW THE STOP ============
+11/12/2026, the user's instruction: "also break after closing below buy
+price or sl".
+
+Not a tick dipping under -- a 1-minute candle CLOSING under. Two ways,
+both while the position is still open:
+
+  - closed under the buy price: on the minute the trade is under water,
+    not on a wick. The entry has not worked.
+  - closed under the stop: the stop basis itself has broken. The resting
+    exchange SL is the real exit; this only says it out loud.
+
+Both arm the same compulsory 5 minute break and the same warning box.
+
+One candle fires at most one alert: the bar's own timestamp is the key, so
+a hundred ticks inside the minute cannot repeat it, and while the break
+from this position is still running the same reading does not come again.
+======================================================================= */
+const closeBelowBar = new Map();   // token -> the bar time already judged
+
+function checkCloseBelow(token, position) {
+    const tok = Number(token);
+    const ctx = tradeCtxByToken.get(tok);
+    if (!ctx || !(ctx.entry > 0)) return;
+
+    const bars = minBarsFromSec(tok, 1);
+    const bar = bars[bars.length - 1];
+    if (!bar) return;
+    if (closeBelowBar.get(tok) == bar.time) return;
+    closeBelowBar.set(tok, bar.time);
+
+    const stop = breachLevelByToken.get(tok);
+    const underBuy = bar.close < ctx.entry;
+    const underStop = stop != null && bar.close < stop;
+    if (!underBuy && !underStop) return;
+
+    const kind = underStop ? 'below_sl' : 'below_buy';
+    // the same reading on the same position, while its break still runs,
+    // is not news
+    if (breakIsOn() && standAlert && standAlert.token == tok && standAlert.kind == kind) return;
+
+    const sym = position.tradingsymbol || ctx.tradingsymbol;
+    const pct = (bar.close - ctx.entry) / ctx.entry * 100;
+    const why = underStop
+        ? `${hhmmIst(bar.time)} candle CLOSED ${fmtRs(bar.close)} — under the stop ${fmtRs(stop)}. The stop basis itself has broken, not a wick.`
+        : `${hhmmIst(bar.time)} candle CLOSED ${fmtRs(bar.close)} — under your buy ${fmtRs(ctx.entry)} (${pct.toFixed(1)}%). On the minute, the entry has not worked.`;
+
+    startBreak(underStop ? `closed under the stop on ${sym}` : `closed under the buy price on ${sym}`);
+
+    let after = null;
+    try { after = postExitRead(tok, sym, bar.close); }
+    catch (e) { console.log('⚠️ close-below read failed —', e.message || e); }
+
+    raiseAlert({
+        kind, token: tok,
+        head: underStop ? '⚠ CLOSED UNDER THE STOP' : '⚠ CLOSED UNDER YOUR BUY PRICE',
+        symbol: sym,
+        why,
+        points: (after && after.points) || [],
+        after
+    });
+}
+
 /*
 When the last entry actually FILLED. Set in placeFirstOrder(), which every
 entry path funnels through on its BUY fill, so there is exactly one writer
@@ -2384,6 +2499,8 @@ function lockInfo() {
     info.breakMinutes = BREAK_MIN;
     info.breakSecondsLeft = Math.ceil(breakLeftMs() / 1000);
     info.breakWhy = info.breakOn ? breakWhy : null;
+    // the warning box, held here so a tab opened after the event gets it
+    info.alert = alertInfo();
     if (info.breakOn) {
         info.canClear = false;
         info.clearWhy = `compulsory ${BREAK_MIN} min break — ${info.breakSecondsLeft}s left, nothing opens it`;
@@ -2392,7 +2509,7 @@ function lockInfo() {
 }
 
 function saveLock() {
-    try { fs.writeFileSync(LOCK_FILE, JSON.stringify({ until: lockUntil, why: lockWhy, breakUntil, breakWhy }, null, 2)); }
+    try { fs.writeFileSync(LOCK_FILE, JSON.stringify({ until: lockUntil, why: lockWhy, breakUntil, breakWhy, alert: standAlert }, null, 2)); }
     catch (e) { console.log('⚠️ lock save failed', e.message || e); }
 }
 
@@ -2409,6 +2526,8 @@ function loadLock() {
             breakUntil = d.breakUntil; breakWhy = d.breakWhy;
             console.log(`⏸️ compulsory break still running for ${Math.ceil(breakLeftMs() / 1000)}s (${breakWhy})`);
         }
+        // and so does the warning box that went with it
+        if (d.alert && d.alert.until > Date.now()) standAlert = d.alert;
     } catch (e) { /* no lock file */ }
 }
 
@@ -8409,6 +8528,11 @@ async function guardOnTick(token, ltp) {
     const position = guardPositionByToken.get(token);
     if (!position) return;
 
+    // a 1-minute candle closing under the buy price or under the stop arms
+    // the compulsory break and the warning box. Above the guard-off return
+    // on purpose: it is a reading, not an exit (11/12/2026)
+    try { checkCloseBelow(token, position); } catch (e) { /* never break the tick */ }
+
     /*
     GUARD OFF: nothing below this line runs -- no breach exit, no trail, no
     partial, no lock question, no time stop, no book target. The resting
@@ -8625,6 +8749,20 @@ async function guardOnOrderUpdate(u) {
                 rec.after = after;              // the window reads this, the log file does not carry it
                 lastClosedTrade = rec;
                 broadcast({ type: 'trade_closed', trade: rec, lock: lockInfo(), after });
+                /*
+                The same warning, held on the server (11/12/2026: "the same
+                warning shall come in open in new tab also"). The review
+                window only reaches the tabs that were open; this reaches
+                the next one too.
+                */
+                raiseAlert({
+                    kind: 'closed', token,
+                    head: '⚠ TRADE CLOSED — COMPULSORY BREAK',
+                    symbol: tradingsymbol,
+                    why: `${EXIT_LABELS[reason] || 'closed'} · P&L ${(rec.pnl || 0) >= 0 ? '+' : '-'}₹${Math.abs(rec.pnl || 0).toFixed(0)} · ${fmtRs(rec.buy)} → ${fmtRs(rec.sell)}`,
+                    points: (after && after.points) || [],
+                    after
+                });
             }
 
             tradeCtxByToken.delete(token);
@@ -10149,6 +10287,9 @@ async function main() {
             bySymbol,
             wins: todays.filter(t => (t.pnl || 0) > 0).length,
             losses: todays.filter(t => (t.pnl || 0) < 0).length,
+            // trades done against the day's cap (11/12/2026: "alos show
+            // against decison of 10 trades how much i traded")
+            count: tradeCount(),
             lock: lockInfo()
         });
     });

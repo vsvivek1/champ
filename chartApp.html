@@ -1013,6 +1013,33 @@
   #breakPop .bpFoot { display:flex; align-items:center; gap:8px; margin-top:12px; flex-wrap:wrap; }
   #breakPop .bpFoot button { font-size:13px; padding:7px 13px; font-weight:800; }
   #breakPop .bpHint { color:var(--dim); font-size:11px; line-height:1.5; margin-top:7px; }
+  #review .rvCount { font:800 16px/1.2 system-ui,sans-serif; color:var(--amber,#ffc857); margin:8px 0 2px;
+                     background:rgba(255,200,87,.08); border:1px solid #6b4a22; border-radius:6px;
+                     padding:6px 10px; display:inline-block; }
+
+  /*
+  THE ALERT WARNING BOX (11/12/2026, asked for: "closed means in alett
+  wqwrning box"). Top centre, over everything, in both screen modes. Like
+  the break reminder it has no backdrop and traps no clicks: every button
+  under it, EXIT included, keeps working while it sits there.
+  */
+  #alertPop { position:fixed; top:8px; left:50%; transform:translateX(-50%); z-index:121;
+              display:none; width:min(560px, calc(100% - 16px)); }
+  #alertPop.open { display:block; }
+  #alertPop .apBox { background:var(--panel); border:1px solid #6b4a22; border-top:4px solid var(--amber,#ffc857);
+                     border-radius:10px; padding:12px 15px; box-shadow:0 14px 40px rgba(0,0,0,.65);
+                     max-height:72vh; overflow:auto; }
+  #alertPop .apHead { font-size:19px; font-weight:800; color:var(--amber,#ffc857); letter-spacing:.3px; }
+  #alertPop .apSym { font-size:15px; font-weight:800; color:#e8ebf0; margin-top:3px; }
+  #alertPop .apWhy { font-size:13.5px; color:#dfe3ea; margin-top:5px; line-height:1.5; }
+  #alertPop .apBrk { font-size:13px; font-weight:800; color:var(--amber,#ffc857); margin-top:8px; }
+  #alertPop .apBrk.done { color:var(--green); }
+  #alertPop .apCount { font-size:14px; font-weight:800; color:#e8ebf0; margin-top:6px; }
+  #alertPop .apPts { margin:8px 0 0 16px; padding:0; color:#c9ced8; font-size:12.5px; line-height:1.55; }
+  #alertPop .apCap { font-size:13.5px; color:var(--amber,#ffc857); font-weight:800; margin-top:9px; line-height:1.5; }
+  #alertPop .apFoot { display:flex; align-items:center; gap:8px; margin-top:11px; flex-wrap:wrap; }
+  #alertPop .apFoot button { font-size:13px; padding:7px 13px; font-weight:800; }
+  #alertPop .apHint { color:var(--dim); font-size:11px; line-height:1.5; margin-top:6px; }
 
   #review.tagentry .why, #analysis.tagentry .why, #review.tagexit .why, #analysis.tagexit .why, #review.taglevel .why, #analysis.taglevel .why, #review.tagrisk .why, #analysis.tagrisk .why, #review.tagtiming .why, #analysis.tagtiming .why, #review.tagtheta .why, #analysis.tagtheta .why { border-left-color:var(--red); }
   #review table, #analysis table { width:100%; border-collapse:collapse; margin-top:6px; }
@@ -1074,6 +1101,10 @@
       background:rgba(38,166,154,.14); color:var(--green); white-space:nowrap; }
   #tradeBig.warn { background:rgba(255,183,77,.16); color:var(--amber,#ffb74d); }
   #tradeBig.full { background:rgba(239,83,80,.18); color:var(--red); }
+  #csTrades { font:800 15px/1 system-ui,sans-serif; padding:3px 7px; border-radius:5px; text-align:center;
+              background:rgba(255,255,255,.05); color:var(--text); border:1px solid var(--border); }
+  #csTrades.warn { background:rgba(255,183,77,.16); color:var(--amber,#ffb74d); border-color:#6b4a22; }
+  #csTrades.full { background:rgba(239,83,80,.18); color:var(--red); border-color:#6b2230; }
   #capBig { font:800 22px/1 system-ui,sans-serif; letter-spacing:-.5px; padding:2px 8px; border-radius:5px;
       background:rgba(41,98,255,.14); color:#7aa2ff; white-space:nowrap; }
   #capBig.low { background:rgba(255,183,77,.16); color:var(--amber,#ffb74d); }
@@ -1609,6 +1640,10 @@
     <div id="csTgt">
       <span id="csModeTxt" class="unk" title="Click to switch between TARGET mode and SL mode. TARGET: the stop rests at the exchange and the app fires the sell when price touches the target. SL: resting stop only.">mode: …</span>
       <span class="csPctRow"><span>tgt</span><input id="csPct" type="number" min="0.5" max="200" step="0.5" title="the target in %, counted over the break-even, so charges are covered. Enter to save."><span>%</span></span>
+      <!-- 11/12/2026, asked for: trades done against the day's cap. It was
+           only in the trading floor, so chart screen never showed how much
+           of the day was already spent. -->
+      <span id="csTrades" title="closed trades today against the day's cap (maxTradesPerDay)">—</span>
     </div>
     <!-- The tab buttons are NOT written here. buildCsRail() makes one per
          entry in CS_PANES, so a feature added to that one list turns up in
@@ -1696,6 +1731,33 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
       <button id="bpLater" class="sec">remind me in 5 min</button>
     </div>
     <div class="bpHint">Nothing is blocked. Every button still works. This only asks.</div>
+  </div>
+</div>
+
+<!-- THE ALERT WARNING BOX (11/12/2026, asked for: "closed means in alett
+     wqwrning box", "also break after closing below buy price or sl , the
+     same warning shall come in open in new tab also", "write if there is no
+     trade dont force trade").
+
+     Three events raise it: a trade closing, a 1-minute candle closing under
+     the buy price, and a 1-minute candle closing under the stop. The server
+     holds it for as long as the compulsory break runs, so a tab opened
+     AFTER the event gets the same warning off /api/lock. It blocks
+     nothing. -->
+<div id="alertPop" role="alert" aria-live="assertive">
+  <div class="apBox">
+    <div class="apHead" id="apHead">&#9888; WARNING</div>
+    <div class="apSym" id="apSym"></div>
+    <div class="apWhy" id="apWhy"></div>
+    <div class="apBrk" id="apBrk"></div>
+    <div class="apCount" id="apCount"></div>
+    <ul class="apPts" id="apPts"></ul>
+    <div class="apCap">IF THERE IS NO TRADE, DO NOT FORCE A TRADE. Sitting out is also a position.</div>
+    <div class="apFoot">
+      <button id="apOk" class="sec">OK &mdash; I have read it</button>
+      <span class="apHint" id="apSeenHint"></span>
+    </div>
+    <div class="apHint">Nothing is blocked. Exits always work.</div>
   </div>
 </div>
 
@@ -4905,6 +4967,9 @@ function connectWs() {
       }
     }
     if (m.type == 'lock') applyLock(m.lock);
+    // the warning box: a trade closed, or a candle closed under the buy
+    // price / under the stop (11/12/2026)
+    if (m.type == 'alert') { if (m.lock) applyLock(m.lock); applyAlert(m.alert); }
     if (m.type == 'unprotected') {
       bareWhy = {};
       (m.list || []).forEach(b => bareWhy[b.tradingsymbol] = b.why);
@@ -6412,6 +6477,13 @@ function paintGate() {
     tb.className = capN && doneN >= capN ? 'full' : (capN && doneN >= capN - 1 ? 'warn' : '');
     tb.title = `${doneN} closed trade(s) today against the cap of ${capN}`
       + (st.countFrom ? ` — counted from ${st.countFrom}, ${st.tradesAllDay} all day` : '');
+    // the same count on the chart-screen rail, so it is never out of sight
+    const ct = document.getElementById('csTrades');
+    if (ct) {
+      ct.textContent = capN ? `${doneN}/${capN}` : `${doneN}`;
+      ct.className = tb.className;
+      ct.title = tb.title;
+    }
   }
 
   bar.className = scLive() ? 'ok' : ((hard || !dead.ok) ? 'no' : 'ok');
@@ -7203,6 +7275,7 @@ function paintLock() {
     } catch (e) { /* chart not built yet */ }
   }
   paintBreak();
+  paintAlertPop();      // the box counts the same break down
 }
 
 /*
@@ -7228,10 +7301,69 @@ function paintBreak() {
       : `✅ break done — the structure above is what you are buying into. Check it once more before the next entry.`;
   }
 }
+
+/* ==================== THE ALERT WARNING BOX ====================
+11/12/2026, asked for. The warning the server is holding (lockInfo().alert):
+a trade closing, a candle closing under the buy price, a candle closing
+under the stop. It arrives three ways and they all end here --
+
+  - live, on the `alert` websocket push,
+  - on load, because refreshLock() reads /api/lock,
+  - on any lock push, since the alert rides inside lockInfo().
+
+So a tab opened after the event shows the same warning as the tab that was
+already open. OK dismisses it for THIS tab only (the id is remembered in
+sessionStorage); the next tab still gets it, which is the point.
+=============================================================== */
+let standAlert = null;
+const AP_SEEN_KEY = 'champ.alertSeen';
+function apSeen() { try { return sessionStorage.getItem(AP_SEEN_KEY); } catch (e) { return null; } }
+
+function applyAlert(a) {
+  const fresh = a && (!standAlert || standAlert.id != a.id);
+  standAlert = a || null;
+  if (fresh) msg(`${a.head} — ${a.symbol || ''} ${a.why || ''}`);
+  paintAlertPop();
+}
+
+function paintAlertPop() {
+  const box = document.getElementById('alertPop');
+  if (!box) return;
+  const a = standAlert;
+  // gone, already read in this tab, or a minute past its break: off screen
+  if (!a || String(a.id) == apSeen() || (a.until && Date.now() > a.until + 60000)) {
+    box.classList.remove('open');
+    return;
+  }
+  document.getElementById('apHead').textContent = a.head || '⚠ WARNING';
+  document.getElementById('apSym').textContent = a.symbol || '';
+  document.getElementById('apWhy').textContent = a.why || '';
+  const c = a.count || {};
+  document.getElementById('apCount').textContent = c.cap
+    ? `TRADED ${c.trades} OF ${c.cap} TODAY — ${c.left} LEFT`
+    : (c.trades != null ? `TRADED ${c.trades} TODAY` : '');
+  document.getElementById('apPts').innerHTML = (a.points || []).map(x => `<li>${esc(x)}</li>`).join('');
+  const left = breakLeft();
+  const b = document.getElementById('apBrk');
+  b.classList.toggle('done', left == 0);
+  b.textContent = left > 0
+    ? `⏸ COMPULSORY BREAK — ${mmss(left)} left. Hands off the keyboard.`
+    : `✅ break done — nothing says you have to click.`;
+  box.classList.add('open');
+}
+
+function hideAlertPop() {
+  if (standAlert) { try { sessionStorage.setItem(AP_SEEN_KEY, String(standAlert.id)); } catch (e) { } }
+  document.getElementById('alertPop').classList.remove('open');
+}
+document.getElementById('apOk').onclick = hideAlertPop;
+
 setInterval(paintLock, 1000);
 
 function applyLock(l) {
   if (!l) return;
+  // the warning box rides on every lockInfo(), so a fresh tab gets it too
+  if ('alert' in l) applyAlert(l.alert || null);
   breakUntilMs = l.breakOn && l.breakSecondsLeft ? Date.now() + l.breakSecondsLeft * 1000 : 0;
   breakWhyTxt = l.breakWhy || null;
   lockUntilMs = l.locked && l.secondsLeft ? Date.now() + l.secondsLeft * 1000 : 0;
@@ -7271,6 +7403,12 @@ function reviewHtml(d) {
     <div class="big" ${pc(t.pnl)}>${money(t.pnl)}</div>
     <div class="sub">${t.quantity} qty · ${fmt(t.buy)} → ${fmt(t.sell)} (${pct(t.exitPct)}) · held ${held}</div>
     <div id="lockBig"></div>
+    <!-- 11/12/2026, asked for: "alos show against decison of 10 trades how
+         much i traded". The cap is the decision; this is how much of it is
+         already spent. -->
+    <div class="rvCount">${d.count && d.count.cap
+      ? `TRADED ${d.count.trades} OF ${d.count.cap} TODAY — ${d.count.left} LEFT`
+      : `TRADED ${(d.today || []).length} TODAY`}</div>
     <div class="grid">
       <div class="cell"><span class="sub">best (MFE)</span><b class="g">${pct(t.mfePct)}</b></div>
       <div class="cell"><span class="sub">worst (MAE)</span><b class="r">${pct(t.maePct)}</b></div>
