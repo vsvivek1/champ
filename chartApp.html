@@ -2359,16 +2359,25 @@ for (let i = 0; i < 3; i++) {
   const v = ch.addHistogramSeries({ priceScaleId:'vol', priceFormat:{ type:'volume' }, lastValueVisible:false, priceLineVisible:false });
   ch.priceScale('vol').applyOptions({ scaleMargins:{ top:0.8, bottom:0 } });
   /*
-  OI AS BARS (11/12/2026). OI used to be a thin line. A line hides how much
-  OI moved candle by candle, so it is a bar now, in a band at the top of the
-  chart: blue bar = OI went up on that candle (fresh contracts), amber bar =
-  OI came down (contracts closing). The bars do NOT start from zero -- OI
-  numbers are big and nearly flat, so a zero base would make every bar the
-  same full height. The base is set to just under the lowest OI on the chart
-  (see oiBars), so the bar heights show the real change.
+  OI AS BARS UNDER THE CHART (11/12/2026, user's instruction: "oi shall be
+  seen as an over lay as bars" then "i wanted to see as over lay iunder
+  chart itself"). OI used to be a thin line across the top. A line hides how
+  much OI moved candle by candle, so it is a bar now, and it sits UNDER the
+  candles, in its own band just above the volume bars: blue bar = OI went up
+  on that candle (fresh contracts), amber bar = OI came down (contracts
+  closing).
+
+  The two bottom bands do not overlap -- volume keeps the bottom 20% of the
+  chart and OI takes the strip above it -- so the candles stay clear and
+  both bar rows read on their own.
+
+  The bars do NOT start from zero: OI numbers are big and nearly flat, so a
+  zero base would make every bar the same full height. The base is set to
+  just under the lowest OI on the chart (see oiBars), so the bar heights
+  show the real change.
   */
   const o = ch.addHistogramSeries({ priceScaleId:'oi', priceFormat:{ type:'volume' }, lastValueVisible:false, priceLineVisible:false, title:'OI' });
-  ch.priceScale('oi').applyOptions({ scaleMargins:{ top:0.04, bottom:0.70 } });
+  ch.priceScale('oi').applyOptions({ scaleMargins:{ top:0.62, bottom:0.21 } });
   const m = ch.addLineSeries({ color:'#ff9800', lineWidth:1, priceLineVisible:false, title:'MA20' });
   const w = ch.addLineSeries({ color:'#ab47bc', lineWidth:1, priceLineVisible:false, title:'VWAP' });
   charts.push(ch); series.push(s); volSeries.push(v); oiSeries.push(o); ma20Series.push(m); vwapSeries.push(w);
