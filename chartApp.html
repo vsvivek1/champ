@@ -2725,10 +2725,14 @@ function drawPct(slot) {
     ctx.translate(x, y);
     if (sideways) ctx.rotate(-Math.PI / 2);
     ctx.textAlign = 'center';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(14,19,32,0.92)';   // a dark outline, so it reads over anything
+    // black letters on a light pad (the user's call). The pad keeps the
+    // direction colour -- light green for an up candle, light red for a down
+    // one -- so the number reads over the candle and over the dark chart.
+    ctx.lineWidth = 4;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = body > 0 ? '#9ff3d0' : (body < 0 ? '#ffc2c8' : '#e3e8f2');
     ctx.strokeText(txt, 0, 0);
-    ctx.fillStyle = body > 0 ? '#9ff3d0' : (body < 0 ? '#ffc2c8' : '#cfd6e4');
+    ctx.fillStyle = '#000';
     ctx.fillText(txt, 0, 0);
     ctx.restore();
   };
