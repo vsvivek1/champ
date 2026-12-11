@@ -5249,6 +5249,57 @@ has no resting SELL, say so on the line itself: on 28/10 the guard line was
 drawn, the resting target had been rejected by the circuit band, and nothing
 executed the stop at all.
 */
+/*
+HOW FAR THE TARGET IS, IN CANDLES (11/12/2026, user's instruction: "tgt
+should also has candle size as % 1 candle hald candle etc of recent 10
+candles").
+
+A target in rupees or in percent does not say whether it is reachable. The
+same +4% is one easy candle on a fast strike and five candles on a dead
+one. So every target line also reads how far it is from the live price in
+CANDLES: the distance divided by the average high-to-low of the LAST 10
+CLOSED candles on that chart.
+
+"1 candle" means one normal candle of this chart covers the whole
+distance. "half candle" is half of one. "3 candles" means price has to do
+what it normally does three times over.
+
+Closed candles only -- the live forming candle has not made its range yet,
+and counting it would shrink the average early in every minute.
+*/
+const TGT_CANDLE_LOOK = 10;        // how many closed candles make the average
+function avgCandleSize(slot) {
+  const arr = candleData[slot];
+  if (!arr || arr.length < 2) return 0;
+  const closed = arr.slice(0, -1).slice(-TGT_CANDLE_LOOK);   // drop the live one
+  const spans = closed.map(c => Math.abs(c.high - c.low)).filter(v => v > 0);
+  if (!spans.length) return 0;
+  return spans.reduce((a, v) => a + v, 0) / spans.length;
+}
+/*
+Words, not decimals: a trader reads "1½ candles" faster than "1.47". It is
+rounded to the nearest half candle, and anything over 5 is just "5+" --
+past that the number stops meaning anything useful.
+*/
+function candlesAway(slot, price) {
+  const ltp = lastLtp[slot];
+  const size = avgCandleSize(slot);
+  if (!(ltp > 0) || !(size > 0) || !(price > 0)) return '';
+  const n = Math.abs(price - ltp) / size;
+  if (n >= 5) return '5+ candles away';
+  const half = Math.round(n * 2) / 2;
+  if (half <= 0) return 'at the price';
+  if (half == 0.5) return 'half candle away';
+  const whole = Math.floor(half);
+  const frac = half - whole >= 0.5 ? '½' : '';
+  return `${whole}${frac} candle${half > 1 ? 's' : ''} away`;
+}
+/* the same reading, as a tail for a line label */
+function candleTail(l) {
+  const t = candlesAway(l.slot, Number(l.price));
+  return t ? ' · ' + t : '';
+}
+
 function olTitle(l, pending) {
   let n;
   // an armed trigger keeps its own label; a drag shows where it is heading
@@ -5274,6 +5325,7 @@ function olTitle(l, pending) {
     const pct = be > 0 ? (Number(l.price) - be) / be * 100 : l.pct;
     const sign = pct >= 0 ? '+' : '';
     return `TARGET ${Number(l.price).toFixed(2)} (${sign}${pct.toFixed(1)}% net, app fires)`
+      + candleTail(l)
       + (pct <= 0 ? ' ⚠ under the break-even' : '')
       + (pending ? ' …' : '');
   }
@@ -5294,12 +5346,13 @@ function olTitle(l, pending) {
     T is a target order actually resting at the exchange. The long words
     were covering the candles they sit on.
     */
-    n = 't';
+    n = 't' + candleTail(l);
   } else {
     // short label, as asked on 02/12/2026 -- the chunk count and a split
     // only show up when there is something to say
     n = 'T' + (l.chunks > 1 ? ` (${l.chunks} freeze chunks, one target)` : '')
-      + (l.split ? ` ⚠ SPLIT ${l.split.join(' / ')}` : '');
+      + (l.split ? ` ⚠ SPLIT ${l.split.join(' / ')}` : '')
+      + candleTail(l);
   }
   return n + (pending ? ' …' : '');
 }
