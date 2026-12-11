@@ -2358,8 +2358,17 @@ for (let i = 0; i < 3; i++) {
   // indicator series (hidden until data is set)
   const v = ch.addHistogramSeries({ priceScaleId:'vol', priceFormat:{ type:'volume' }, lastValueVisible:false, priceLineVisible:false });
   ch.priceScale('vol').applyOptions({ scaleMargins:{ top:0.8, bottom:0 } });
-  const o = ch.addLineSeries({ priceScaleId:'oi', color:'#29b6f6', lineWidth:1, priceLineVisible:false, title:'OI' });
-  ch.priceScale('oi').applyOptions({ scaleMargins:{ top:0.05, bottom:0.55 } });
+  /*
+  OI AS BARS (11/12/2026). OI used to be a thin line. A line hides how much
+  OI moved candle by candle, so it is a bar now, in a band at the top of the
+  chart: blue bar = OI went up on that candle (fresh contracts), amber bar =
+  OI came down (contracts closing). The bars do NOT start from zero -- OI
+  numbers are big and nearly flat, so a zero base would make every bar the
+  same full height. The base is set to just under the lowest OI on the chart
+  (see oiBars), so the bar heights show the real change.
+  */
+  const o = ch.addHistogramSeries({ priceScaleId:'oi', priceFormat:{ type:'volume' }, lastValueVisible:false, priceLineVisible:false, title:'OI' });
+  ch.priceScale('oi').applyOptions({ scaleMargins:{ top:0.04, bottom:0.70 } });
   const m = ch.addLineSeries({ color:'#ff9800', lineWidth:1, priceLineVisible:false, title:'MA20' });
   const w = ch.addLineSeries({ color:'#ab47bc', lineWidth:1, priceLineVisible:false, title:'VWAP' });
   charts.push(ch); series.push(s); volSeries.push(v); oiSeries.push(o); ma20Series.push(m); vwapSeries.push(w);
@@ -3681,11 +3690,39 @@ function indState() {
 
 function volColor(c) { return c.close >= c.open ? 'rgba(38,166,154,.45)' : 'rgba(239,83,80,.45)'; }
 
+/*
+OI bars. Blue when OI is up on the previous candle, amber when it is down.
+Also works out the base for the bars: a little under the lowest OI on the
+chart, so flat OI does not draw three hundred bars of the same height.
+*/
+const OI_UP_COLOR = 'rgba(41,182,246,.55)';     // OI rising -- fresh contracts
+const OI_DOWN_COLOR = 'rgba(255,167,38,.55)';   // OI falling -- contracts closing
+let oiBaseVal = [0, 0, 0];                      // the bar base in use, per slot
+function oiBars(arr) {
+  const rows = arr.filter(c => c.oi > 0);
+  const out = [];
+  let prev = null;
+  for (const c of rows) {
+    out.push({ time: c.time, value: c.oi, color: prev == null || c.oi >= prev ? OI_UP_COLOR : OI_DOWN_COLOR });
+    prev = c.oi;
+  }
+  return out;
+}
+function oiBase(vals) {
+  if (!vals.length) return 0;
+  const lo = Math.min(...vals), hi = Math.max(...vals);
+  const span = (hi - lo) || lo * 0.01;          // all equal: fake a small span
+  return Math.max(0, lo - span * 0.3);
+}
+
 function recomputeIndicators(slot) {
   const ind = indState();
   const arr = candleData[slot];
   volSeries[slot].setData(ind.vol && slot > 0 ? arr.map(c => ({ time: c.time, value: c.volume || 0, color: volColor(c) })) : []);
-  oiSeries[slot].setData(ind.oi && slot > 0 ? arr.filter(c => c.oi > 0).map(c => ({ time: c.time, value: c.oi })) : []);
+  const oib = ind.oi && slot > 0 ? oiBars(arr) : [];
+  oiBaseVal[slot] = oiBase(oib.map(b => b.value));
+  oiSeries[slot].applyOptions({ base: oiBaseVal[slot] });
+  oiSeries[slot].setData(oib);
   const ma = [];
   if (ind.ma20) {
     let s = 0;
@@ -3713,7 +3750,18 @@ function liveIndicatorTick(slot, c) {
   const arr = candleData[slot];
   const n = arr.length;
   if (ind.vol && slot > 0) volSeries[slot].update({ time: c.time, value: c.volume || 0, color: volColor(c) });
-  if (ind.oi && slot > 0 && c.oi > 0) oiSeries[slot].update({ time: c.time, value: c.oi });
+  if (ind.oi && slot > 0 && c.oi > 0) {
+    /*
+    Colour the live bar against the LAST CLOSED candle, not against the last
+    tick of this same candle. Ticking against itself made the bar change
+    colour every second.
+    */
+    let prev = null;
+    for (let i = n - 2; i >= 0; i--) if (arr[i].oi > 0) { prev = arr[i].oi; break; }
+    oiSeries[slot].update({ time: c.time, value: c.oi, color: prev == null || c.oi >= prev ? OI_UP_COLOR : OI_DOWN_COLOR });
+    // OI dropped under the base: the bar would point the wrong way, so re-base
+    if (c.oi <= oiBaseVal[slot]) recomputeIndicators(slot);
+  }
   if (ind.ma20 && n >= 20) {
     let s = 0;
     for (let i = n - 20; i < n; i++) s += arr[i].close;

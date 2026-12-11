@@ -6789,16 +6789,46 @@ async function checkOiSignal(token, ltp, oi) {
         } else {
             try {
                 const lot = lotSizeByToken.get(token) || 1;
-                let qty = cfg.quantity > 0 ? cfg.quantity : lot;
+                /*
+                FULL SIZE ON AN OI ENTRY (11/12/2026, user's instruction:
+                "why auto mode oi entry is not full amout. make it ful
+                amount"). It used to buy ONE LOT while autopilot's own
+                entries took maxLots -- so the same signal bought four
+                times less through this path than through that one.
+
+                Now it buys the same number autopilot asks for: maxLots x
+                lot, FULL, every time. Nothing here cuts it -- no cash
+                check, no risk cap, no chop trim. If the cash is short the
+                line says so and the order still goes out at full size; the
+                broker can refuse it, this app does not. A `quantity` in
+                oiSignals.json still wins if it is set, so a fixed size
+                stays possible; quantity 0 means full.
+                */
+                const price = roundToTick(ltp * 1.02);
+                const apCfg = require('./autoPilot.js').readCfg();
+                const qty = cfg.quantity > 0
+                    ? cfg.quantity
+                    : Math.max(1, Number(apCfg.maxLots) || 1) * lot;
+                // a cash warning, never a cut
+                try {
+                    const m = await kite.getMargins();
+                    const cash = (m.equity && m.equity.available && m.equity.available.live_balance != null)
+                        ? m.equity.available.live_balance : (m.equity ? m.equity.net : 0);
+                    if (cash < price * qty)
+                        console.log(`\u{1F4B0} OI signal ${inst.tradingsymbol}: cash ${Math.round(cash)} is under the ${Math.round(price * qty)} this needs - buying FULL ${qty} anyway`);
+                } catch (e) {
+                    console.log(`⚠️ OI signal ${inst.tradingsymbol}: margin read failed (${e.message || e}) - buying FULL ${qty}`);
+                }
                 // warning only, never a cut (10/12/2026)
                 if (g.halfQty)
-                    console.log(`⚠️ OI signal ${inst.tradingsymbol}: ${g.halfWhy} — warning only, FULL quantity ${qty}`);
+                    console.log(`⚠️ OI signal ${inst.tradingsymbol}: ${g.halfWhy} - warning only, FULL quantity ${qty}`);
+                console.log(`\u{1F4CF} OI signal ${inst.tradingsymbol}: quantity ${qty} (${Math.round(qty / lot)} lot(s) of ${lot})`);
                 // on disk before the BUY: the fill can land before the next line runs
                 setFirstOrderOverride(token, 'sl');
                 row.orderIds = await placeOrderInFreezeChunks(kite, {
                     exchange: inst.exchange, tradingsymbol: inst.tradingsymbol,
                     transaction_type: "BUY", quantity: qty, order_type: "LIMIT",
-                    price: roundToTick(ltp * 1.02), product: "NRML", validity: "DAY", tag: "OISIG"
+                    price, product: "NRML", validity: "DAY", tag: "OISIG"
                 }, lot);
                 row.bought = true; row.quantity = qty;
                 console.log(`🟩 OI SIGNAL BUY ${qty} ${inst.tradingsymbol} @ ~${ltp} → ${row.orderIds.join(',')}`);
