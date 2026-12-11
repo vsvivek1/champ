@@ -193,6 +193,26 @@
   .dl { position:absolute; z-index:7; top:46px; right:52px; cursor:pointer; opacity:.55; font-size:15px; user-select:none;
         font-weight:900; letter-spacing:-1px; }
   .dl.on { opacity:1; color:#ffd54f; text-shadow:0 0 7px rgba(255,213,79,.85); }
+  /* average candle height button (11/12/2026) */
+  .cs { position:absolute; z-index:7; top:46px; right:74px; cursor:pointer; opacity:.55; font-size:14px;
+        user-select:none; font-weight:900; }
+  .cs:hover { opacity:1; }
+  .cs.on { opacity:1; color:#4fc3f7; text-shadow:0 0 7px rgba(79,195,247,.85); }
+  /* sits under the hard lock / pause band, so the heading is never covered */
+  #csPop { position:fixed; top:62px; left:50%; transform:translateX(-50%); z-index:122;
+           display:none; width:min(520px, calc(100% - 16px)); }
+  #csPop.open { display:block; }
+  #csPop .csBox { background:var(--panel); border:1px solid #244a5c; border-top:4px solid #4fc3f7;
+                  border-radius:10px; padding:12px 15px; box-shadow:0 14px 40px rgba(0,0,0,.65);
+                  max-height:80vh; overflow:auto; }
+  #csPop .csHead { font-size:16px; font-weight:800; color:#4fc3f7; }
+  #csPop .csSym { font-size:13px; font-weight:800; color:#e8ebf0; margin-top:2px; }
+  #csPop table { width:100%; border-collapse:collapse; margin-top:9px; }
+  #csPop th, #csPop td { border-bottom:1px solid var(--border); padding:4px 6px; text-align:right; font-size:12.5px; }
+  #csPop th:first-child, #csPop td:first-child { text-align:left; }
+  #csPop .csNote { color:var(--dim); font-size:11.5px; line-height:1.55; margin-top:9px; }
+  #csPop .csVerdict { font-size:13.5px; font-weight:800; margin-top:9px; }
+  #csPop .csFoot { margin-top:10px; }
   .nt:hover { opacity:1; }
   .chartbox.full .nt { display:none; }
   .depthOverlay { position:absolute; inset:0; z-index:3; pointer-events:none; }
@@ -1631,9 +1651,9 @@
 </div>
 
 <div class="charts">
-  <div class="chartbox"><h3 id="t0">SPOT</h3><div class="quick" id="qk0"></div><div class="tfbox" id="tfbox0"></div><div class="lp" id="lp0"></div><div class="rg" id="rg0"></div><div class="dl" id="dl0" onclick="armDraw(0)" title="draw a horizontal line: click this, then click the chart. Drag the line to move it, double-click it to remove it">─</div><div class="nt" onclick="openInTab(0)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(0)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c0"></div><div class="cm" id="cm0"></div><div class="ktbot"><a class="ktlink" id="kb0" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc0"></div></div>
-  <div class="chartbox"><h3 id="t1">CE</h3><div class="quick" id="qk1"></div><div class="tfbox" id="tfbox1"></div><div class="lp" id="lp1"></div><div class="ob" id="ob1"></div><div class="mq" id="mq1"></div><div class="sd" id="sd1"></div><div class="pb" id="pb1"></div><div class="vb" id="vb1"></div><div class="dl" id="dl1" onclick="armDraw(1)" title="draw a horizontal line: click this, then click the chart. Drag the line to move it, double-click it to remove it">─</div><div class="nt" onclick="openInTab(1)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(1)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c1"></div><div class="cm" id="cm1"></div><div class="ktbot"><a class="ktlink" id="kb1" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc1"></div></div>
-  <div class="chartbox"><h3 id="t2">PE</h3><div class="quick" id="qk2"></div><div class="tfbox" id="tfbox2"></div><div class="lp" id="lp2"></div><div class="ob" id="ob2"></div><div class="mq" id="mq2"></div><div class="sd" id="sd2"></div><div class="pb" id="pb2"></div><div class="vb" id="vb2"></div><div class="dl" id="dl2" onclick="armDraw(2)" title="draw a horizontal line: click this, then click the chart. Drag the line to move it, double-click it to remove it">─</div><div class="nt" onclick="openInTab(2)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(2)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c2"></div><div class="cm" id="cm2"></div><div class="ktbot"><a class="ktlink" id="kb2" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc2"></div></div>
+  <div class="chartbox"><h3 id="t0">SPOT</h3><div class="quick" id="qk0"></div><div class="tfbox" id="tfbox0"></div><div class="lp" id="lp0"></div><div class="rg" id="rg0"></div><div class="cs" id="cs0" onclick="candleSize(0)" title="average candle height on this chart: open to close, and low to high, as a % of price">%</div><div class="dl" id="dl0" onclick="armDraw(0)" title="draw a horizontal line: click this, then click the chart. Drag the line to move it, double-click it to remove it">─</div><div class="nt" onclick="openInTab(0)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(0)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c0"></div><div class="cm" id="cm0"></div><div class="ktbot"><a class="ktlink" id="kb0" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc0"></div></div>
+  <div class="chartbox"><h3 id="t1">CE</h3><div class="quick" id="qk1"></div><div class="tfbox" id="tfbox1"></div><div class="lp" id="lp1"></div><div class="ob" id="ob1"></div><div class="mq" id="mq1"></div><div class="sd" id="sd1"></div><div class="pb" id="pb1"></div><div class="vb" id="vb1"></div><div class="cs" id="cs1" onclick="candleSize(1)" title="average candle height on this chart: open to close, and low to high, as a % of price">%</div><div class="dl" id="dl1" onclick="armDraw(1)" title="draw a horizontal line: click this, then click the chart. Drag the line to move it, double-click it to remove it">─</div><div class="nt" onclick="openInTab(1)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(1)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c1"></div><div class="cm" id="cm1"></div><div class="ktbot"><a class="ktlink" id="kb1" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc1"></div></div>
+  <div class="chartbox"><h3 id="t2">PE</h3><div class="quick" id="qk2"></div><div class="tfbox" id="tfbox2"></div><div class="lp" id="lp2"></div><div class="ob" id="ob2"></div><div class="mq" id="mq2"></div><div class="sd" id="sd2"></div><div class="pb" id="pb2"></div><div class="vb" id="vb2"></div><div class="cs" id="cs2" onclick="candleSize(2)" title="average candle height on this chart: open to close, and low to high, as a % of price">%</div><div class="dl" id="dl2" onclick="armDraw(2)" title="draw a horizontal line: click this, then click the chart. Drag the line to move it, double-click it to remove it">─</div><div class="nt" onclick="openInTab(2)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(2)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c2"></div><div class="cm" id="cm2"></div><div class="ktbot"><a class="ktlink" id="kb2" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc2"></div></div>
 </div>
 
 <!-- THE LEFT TABS of chart screen. Empty on a normal page: the header,
@@ -1758,6 +1778,7 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
      holds it for as long as the compulsory break runs, so a tab opened
      AFTER the event gets the same warning off /api/lock. It blocks
      nothing. -->
+<div id="csPop"><div class="csBox" id="csBox"></div></div>
 <div id="alertPop" role="alert" aria-live="assertive">
   <div class="apBox">
     <div class="apHead" id="apHead">&#9888; WARNING</div>
@@ -10207,6 +10228,136 @@ function restoreMyLines(slot) {
   if (!sym) return;
   for (const p of (mylRead()[sym] || [])) addMyLine(slot, Number(p), true);
 }
+
+/*
+AVERAGE CANDLE HEIGHT (11/12/2026, asked for by the user).
+
+The % button on each chart answers one question: how big is a candle here,
+as a % of the price. Two heights are shown:
+
+  body   open to close, |close - open| / open
+  range  low to high, (high - low) / open
+
+Both are measured against the candle's OWN open, so the number means the
+same thing at a 7 rupee premium and at a 300 rupee one.
+
+Only COMPLETED candles are counted. The last candle in candleData is still
+forming on ticks, so counting it would make every number jump around.
+
+Why it matters: a stop has to sit outside one normal candle. On 11/12/2026
+the median 1-minute option candle had a 5% range, so a 3% stop was inside
+the noise and got taken out in the same minute it was placed. This button
+is how to see that number for the chart in front of me, live.
+*/
+function csStats(arr) {
+  if (!arr.length) return null;
+  const body = arr.map(c => Math.abs(c.close - c.open) / c.open * 100);
+  const rng  = arr.map(c => (c.high - c.low) / c.open * 100);
+  const pts  = arr.map(c => c.high - c.low);
+  const med = a => { const b = [...a].sort((x, y) => x - y); const m = b.length >> 1;
+                     return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+  const p90 = a => { const b = [...a].sort((x, y) => x - y);
+                     return b[Math.min(b.length - 1, Math.floor(b.length * 0.9))]; };
+  const avg = a => a.reduce((x, y) => x + y, 0) / a.length;
+  const greens = arr.filter(c => c.close > c.open), reds = arr.filter(c => c.close < c.open);
+  return {
+    n: arr.length, body: avg(body), rng: avg(rng), medRng: med(rng), p90Rng: p90(rng),
+    maxRng: Math.max(...rng), pts: avg(pts),
+    green: greens.length, red: reds.length,
+    greenBody: greens.length ? avg(greens.map(c => (c.close - c.open) / c.open * 100)) : null,
+    redBody: reds.length ? avg(reds.map(c => (c.open - c.close) / c.open * 100)) : null
+  };
+}
+
+function candleSize(slot) {
+  const pop = document.getElementById('csPop');
+  const btn = document.getElementById('cs' + slot);
+  // a second click on the same chart closes it
+  if (pop.classList.contains('open') && pop.dataset.slot == String(slot)) return csClose();
+  const all = (candleData[slot] || []).slice(0, -1);   // drop the forming candle
+  const st = csStats(all);
+  // the heading carries a "Kite" link too, so take just the symbol out of it
+  const h = document.getElementById('t' + slot);
+  const name = (h && h.querySelector('b') ? h.querySelector('b').textContent
+                : (h ? h.textContent.replace(/Kite.*$/, '') : '')).trim() || ('slot ' + slot);
+  const tf = TF[slot];
+  if (!st) {
+    document.getElementById('csBox').innerHTML =
+      `<div class="csHead">Average candle height</div><div class="csSym">${esc(name)} · ${esc(tf)}</div>`
+      + `<div class="csNote">No completed candles on this chart yet.</div>`
+      + `<div class="csFoot"><button onclick="csClose()">close</button></div>`;
+  } else {
+    const w30 = csStats(all.slice(-30)), w10 = csStats(all.slice(-10));
+    const row = (lab, f, d = 2, suf = '%') =>
+      `<tr><td>${lab}</td><td>${f(st).toFixed(d)}${suf}</td>`
+      + `<td>${w30 ? f(w30).toFixed(d) + suf : '—'}</td>`
+      + `<td>${w10 ? f(w10).toFixed(d) + suf : '—'}</td></tr>`;
+    /*
+    The bands are read off 11/12/2026's own option candles: a quarter of the
+    1-minute candles ran under 3.5%, half sat between 3.5 and 7%, and one in
+    ten went over 9.5%. They describe a 1-minute OPTION candle, so they are
+    only shown for the 1m timeframe -- a day candle is a different animal.
+    */
+    let verdict = '';
+    if (tf == '1m') {
+      const m = st.medRng;
+      const [txt, col] = m < 3.5 ? ['CRAWLING — a long option here only pays theta and spread', '#ef5350']
+        : m < 7 ? ['NORMAL for a 1m option candle', '#e8ebf0']
+        : m < 9.5 ? ['FAST — a stop needs to sit more than one candle away', '#ffd54f']
+        : ['VIOLENT — this is the steep and run-up area', '#ef5350'];
+      verdict = `<div class="csVerdict" style="color:${col}">${esc(txt)}</div>`;
+    }
+    const need = (st.medRng * 1.2).toFixed(1);
+    document.getElementById('csBox').innerHTML =
+      `<div class="csHead">Average candle height</div>`
+      + `<div class="csSym">${esc(name)} · ${esc(tf)} · ${st.n} completed candles</div>`
+      + `<table><tr><th></th><th>all</th><th>last 30</th><th>last 10</th></tr>`
+      + row('body, open to close', s => s.body)
+      + row('range, low to high', s => s.rng)
+      + row('median range', s => s.medRng)
+      + row('9 out of 10 under', s => s.p90Rng)
+      + row('biggest range', s => s.maxRng)
+      + row('range in rupees', s => s.pts, 2, '')
+      + `<tr><td>green / red candles</td><td>${st.green} / ${st.red}</td>`
+      + `<td>${w30 ? w30.green + ' / ' + w30.red : '—'}</td>`
+      + `<td>${w10 ? w10.green + ' / ' + w10.red : '—'}</td></tr>`
+      + `<tr><td>average green body</td><td>${st.greenBody == null ? '—' : st.greenBody.toFixed(2) + '%'}</td>`
+      + `<td>${w30 && w30.greenBody != null ? w30.greenBody.toFixed(2) + '%' : '—'}</td>`
+      + `<td>${w10 && w10.greenBody != null ? w10.greenBody.toFixed(2) + '%' : '—'}</td></tr>`
+      + `<tr><td>average red body</td><td>${st.redBody == null ? '—' : st.redBody.toFixed(2) + '%'}</td>`
+      + `<td>${w30 && w30.redBody != null ? w30.redBody.toFixed(2) + '%' : '—'}</td>`
+      + `<td>${w10 && w10.redBody != null ? w10.redBody.toFixed(2) + '%' : '—'}</td></tr>`
+      + `</table>`
+      + verdict
+      + `<div class="csNote">Both heights are a % of each candle's own open, so they read the same at any premium. `
+      + `The forming candle is left out. A stop closer than about ${need}% of price sits inside one normal candle here `
+      + `and gets taken out by noise, not by the trade going wrong.</div>`
+      + `<div class="csFoot"><button onclick="csClose()">close</button></div>`;
+  }
+  pop.dataset.slot = String(slot);
+  pop.classList.add('open');
+  for (const sl of [0, 1, 2]) {
+    const b = document.getElementById('cs' + sl);
+    if (b) b.classList.toggle('on', sl == slot);
+  }
+}
+
+function csClose() {
+  document.getElementById('csPop').classList.remove('open');
+  document.getElementById('csPop').dataset.slot = '';
+  for (const sl of [0, 1, 2]) {
+    const b = document.getElementById('cs' + sl);
+    if (b) b.classList.remove('on');
+  }
+}
+
+// the numbers go stale while it is open, so redraw it every 5 seconds
+setInterval(() => {
+  const pop = document.getElementById('csPop');
+  if (!pop || !pop.classList.contains('open')) return;
+  const sl = Number(pop.dataset.slot);
+  if (!isNaN(sl)) { pop.classList.remove('open'); candleSize(sl); }
+}, 5000);
 
 function armDraw(slot) {
   drawArmed = drawArmed == slot ? -1 : slot;
