@@ -1019,6 +1019,15 @@
   #analysis .symChart:hover { color:var(--text); border-bottom-color:var(--text); }
   #review h4, #analysis h4 { margin:16px 0 2px; }
   #review .rvClose, #analysis .rvClose { position:absolute; top:14px; right:16px; }
+  /* the compulsory break banner and the post-exit check (11/12/2026) */
+  #review .brk { background:#2a1f00; border:1px solid #6b5200; border-left:4px solid #ffb300; color:#ffd54f;
+                 border-radius:6px; padding:10px 12px; margin:12px 0; font-size:15px; font-weight:600; }
+  #review .brk.done { background:#06240f; border-color:#1b5e20; border-left-color:var(--green); color:#81c784; }
+  #review .rvClose:disabled { opacity:.5; cursor:not-allowed; }
+  #review tr.belowRow td { background:#13233a; }
+  #review .chip2 { display:inline-block; border:1px solid var(--border); border-radius:10px; padding:1px 8px; font-size:12px; margin-left:6px; }
+  #review .chip2.up { border-color:#1b5e20; color:var(--green); }
+  #review .chip2.down { border-color:#7f1d1d; color:var(--red); }
   /* ---- trade analysis, date wise ---- */
   #analysis .day { border:1px solid var(--border); border-radius:6px; margin:10px 0; background:var(--panel); }
   #analysis .dayHead { display:flex; gap:12px; align-items:baseline; flex-wrap:wrap;
@@ -6414,6 +6423,7 @@ function paintGate() {
     + (st.countFrom ? ` since ${st.countFrom} (${st.tradesAllDay} all day)` : '')
     + ` · day `
     + `<span class="${(st.pnl || 0) >= 0 ? 'pos' : 'neg'}">${money(st.pnl)}</span>`
+    + ` · SL ${st.slHits || 0} · TGT ${st.tgtHits || 0}`
     + ` · streak ${st.lossStreak || 0}L · ${gateState.openPositions} open · click for the rules</span>`;
 
   paintDanger();
@@ -7124,6 +7134,14 @@ after. Exits are never blocked.
 ========================================================================= */
 
 let lockUntilMs = 0, lockWhy = null, lockClearWhy = null;
+/*
+The compulsory break, as the page sees it. It rides in on every lockInfo()
+(/api/lock, the lock broadcast and the close broadcast), so a reload in the
+middle of a break picks it straight back up.
+*/
+let breakUntilMs = 0, breakWhyTxt = null;
+function breakLeft() { return Math.max(0, Math.ceil((breakUntilMs - Date.now()) / 1000)); }
+function breakOnNow() { return breakLeft() > 0; }
 let lastReviewData = null;
 
 function lockLeft() { return Math.max(0, Math.ceil((lockUntilMs - Date.now()) / 1000)); }
@@ -7179,11 +7197,38 @@ function paintLock() {
       } });
     } catch (e) { /* chart not built yet */ }
   }
+  paintBreak();
+}
+
+/*
+THE BREAK GATE. While the break runs the review window cannot be closed:
+the close button goes dead and says how long is left, and the banner at the
+top of the check counts down. When it runs out the banner turns green and
+the button comes back. Nothing here blocks an EXIT -- the lock and the
+break only ever hold new entries and this window.
+*/
+function paintBreak() {
+  const left = breakLeft();
+  const open = document.getElementById('review').classList.contains('open');
+  const btn = document.getElementById('rvClose');
+  if (btn && open) {
+    btn.disabled = left > 0;
+    btn.textContent = left > 0 ? `⏸ break ${mmss(left)} — cannot close` : '✕ close (Esc)';
+  }
+  const b = document.getElementById('brkTxt');
+  if (b) {
+    b.classList.toggle('done', left == 0);
+    b.textContent = left > 0
+      ? `⏸ COMPULSORY BREAK — ${mmss(left)} left. ${breakWhyTxt || 'after the exit'}. Read the check below, do not click anything.`
+      : `✅ break done — the structure above is what you are buying into. Check it once more before the next entry.`;
+  }
 }
 setInterval(paintLock, 1000);
 
 function applyLock(l) {
   if (!l) return;
+  breakUntilMs = l.breakOn && l.breakSecondsLeft ? Date.now() + l.breakSecondsLeft * 1000 : 0;
+  breakWhyTxt = l.breakWhy || null;
   lockUntilMs = l.locked && l.secondsLeft ? Date.now() + l.secondsLeft * 1000 : 0;
   lockWhy = l.why || null;
   // canClear/clearWhy arrive from lockInfo(): whether an early clear is
@@ -7234,7 +7279,62 @@ function reviewHtml(d) {
       <ul>${(t.points || []).map(x => `<li>${x}</li>`).join('')}</ul>
     </div>`;
 
-  h += `<h4>Today — ${d.today.length} trade${d.today.length == 1 ? '' : 's'}, ${d.wins || 0}W / ${d.losses || 0}L, total <span ${pc(d.todayTotal)}>${money(d.todayTotal)}</span></h4>`;
+  /*
+  THE POST-EXIT CHECK (11/12/2026, the user's instruction: "need a window
+  after a trade sl or target . check the chart structure , check the candle
+  below", with "compulsary break of 5 minute srequired after tarded").
+
+  The server sends it on the close as trade.after: the last 10 closed
+  1-minute candles of the strike that just died, the structure read off
+  them, and the nearest candle sitting under the price. The banner at the
+  top of it counts the compulsory break down and the close button stays
+  dead until it runs out -- that pause is the whole point of the window.
+  */
+  const a = t.after;
+  if (a) {
+    const st = a.structure || {};
+    const b = a.below;
+    const tc = st.trend == 'up' ? 'up' : (st.trend == 'down' ? 'down' : '');
+    h += `<div class="brk" id="brkTxt"></div>`;
+    h += `<div class="why">
+      <div class="v">Check before you click again — structure<span class="chip2 ${tc}">${st.trend || '—'}</span></div>
+      <ul>${(a.points || []).map(x => `<li>${x}</li>`).join('')}</ul>
+      <div class="grid">
+        <div class="cell"><span class="sub">price now</span><b>${a.ltp == null ? '—' : fmt(a.ltp)}</b></div>
+        <div class="cell"><span class="sub">avg candle (10)</span><b>${a.avgSize == null ? '—' : fmt(a.avgSize)}</b></div>
+        <div class="cell"><span class="sub">3-candle low</span><b>${st.low3 == null ? '—' : fmt(st.low3)}</b></div>
+        <div class="cell"><span class="sub">closed under it</span><b class="${st.broke3 ? 'r' : 'g'}">${st.broke3 == null ? '—' : (st.broke3 ? 'YES' : 'no')}</b></div>
+        <div class="cell"><span class="sub">candle below</span><b class="${b ? (b.green ? 'g' : 'r') : 'r'}">${b ? b.hhmm + ' ' + (b.green ? 'green' : 'red') : 'none'}</b></div>
+        <div class="cell"><span class="sub">how far below</span><b>${b ? fmt(b.high) + ' (' + b.gapPct.toFixed(1) + '%)' : '—'}</b></div>
+        <div class="cell"><span class="sub">SL hit today</span><b class="r">${(d.today || []).filter(x => ['sl_hit', 'guard_breach'].includes(x.reason)).length}</b></div>
+        <div class="cell"><span class="sub">target hit today</span><b class="g">${(d.today || []).filter(x => ['target_hit', 'book_target'].includes(x.reason)).length}</b></div>
+      </div>`;
+    if ((a.bars || []).length) {
+      h += `<table><thead><tr><th>Time</th><th>Open</th><th>High</th><th>Low</th><th>Close</th><th>Size</th></tr></thead><tbody>`;
+      for (const x of [...a.bars].reverse()) {
+        const isBelow = b && x.time == b.time;
+        h += `<tr class="${isBelow ? 'belowRow' : ''}"><td>${x.hhmm}${isBelow ? ' ← below' : ''}</td>`
+          + `<td>${fmt(x.open)}</td><td>${fmt(x.high)}</td><td>${fmt(x.low)}</td>`
+          + `<td class="${x.close >= x.open ? 'g' : 'r'}">${fmt(x.close)}</td><td>${fmt(x.high - x.low)}</td></tr>`;
+      }
+      h += `</tbody></table>`;
+    }
+    h += `</div>`;
+  }
+
+  /*
+  HOW THE DAY'S TRADES ENDED (11/12/2026, the user's instruction: "need
+  number of sl hit and number of tgt hit also have t be shown"). Counted off
+  the exit reason, not off the P&L: a stop that filled green is still an SL
+  hit, and a target that paid little is still a target hit. The same two
+  numbers sit in the top bar, so they agree wherever you look.
+  */
+  const SL_R = ['sl_hit', 'guard_breach'], TGT_R = ['target_hit', 'book_target'];
+  const slN = (d.today || []).filter(x => SL_R.includes(x.reason)).length;
+  const tgN = (d.today || []).filter(x => TGT_R.includes(x.reason)).length;
+  h += `<h4>Today — ${d.today.length} trade${d.today.length == 1 ? '' : 's'}, ${d.wins || 0}W / ${d.losses || 0}L, `
+    + `<span class="r">SL hit ${slN}</span> / <span class="g">target hit ${tgN}</span>, `
+    + `total <span ${pc(d.todayTotal)}>${money(d.todayTotal)}</span></h4>`;
   if (!d.today.length) h += `<div class="sub">nothing closed yet today</div>`;
   else {
     h += `<table><thead><tr><th>Time</th><th>Symbol</th><th>Why it ended</th><th>Qty</th><th>Buy</th><th>Sell</th><th>MFE</th><th>MAE</th><th>Held</th><th>P&L</th></tr></thead><tbody>`;
@@ -7252,6 +7352,12 @@ function reviewHtml(d) {
 }
 
 function closeReview() {
+  // the break is compulsory: the window itself is the break
+  if (breakOnNow()) {
+    msg(`⏸ compulsory break — ${mmss(breakLeft())} left. The window stays.`);
+    paintBreak();
+    return;
+  }
   document.getElementById('review').classList.remove('open');
   setTopTab('floor');
 }
@@ -7269,6 +7375,7 @@ async function openReview(trade) {
     setTopTab('review');
     document.getElementById('rvClose').onclick = closeReview;
     paintLock();
+    paintBreak();
     el.scrollTop = 0;
   } catch (e) { msg('❌ review load failed: ' + e); }
 }

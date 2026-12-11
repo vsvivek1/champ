@@ -2157,6 +2157,7 @@ const EXIT_REASON_TTL_MS = 5 * 60 * 1000;
 
 const EXIT_LABELS = {
     target_hit: 'target hit',
+    book_target: 'target booked by the app (over break-even)',
     sl_hit: 'SL order triggered',
     guard_breach: 'guard breach (candle low broken)',
     manual_exit: 'manual EXIT button',
@@ -2169,8 +2170,44 @@ const EXIT_LABELS = {
 };
 // the two that mean "you were stopped out" -> lockout
 const STOP_REASONS = ['sl_hit', 'guard_breach'];
+/*
+The two that mean "the target paid": the resting LIMIT target filling at the
+exchange, and the app firing the sell itself once the +% over break-even is
+touched. Counted together because to the day they are the same event --
+the trade ended where it was meant to end (11/12/2026, the user's
+instruction: "need number of sl hit and number of tgt hit also have t be
+shown").
+*/
+const TARGET_REASONS = ['target_hit', 'book_target'];
 
 let lockUntil = 0, lockWhy = null;
+
+/*
+THE COMPULSORY BREAK (11/12/2026, the user's instruction: "compulsary break
+of 5 minute srequired after tarded").
+
+The 5 minute lockout could always be opened early: an ultra positive exit
+cleared it, by hand from the dashboard or by the Claude review. The BREAK
+cannot be opened at all. Every exit -- SL, target, manual, green or red --
+stamps `breakUntil` five minutes ahead, and nothing in this file lifts it:
+unlockTrading() refuses, the dashboard clear button refuses, and the
+review's "no lock" answer is held off until it runs out.
+
+It is a floor under the lock, not a second lock. The lock can still be
+longer than the break; it can never end sooner.
+*/
+const BREAK_MIN = 5;
+let breakUntil = 0, breakWhy = null;
+
+function breakLeftMs() { return Math.max(0, breakUntil - Date.now()); }
+function breakIsOn() { return breakLeftMs() > 0; }
+
+function startBreak(why) {
+    breakUntil = Date.now() + BREAK_MIN * 60000;
+    breakWhy = why;
+    saveLock();
+    console.log(`⏸️ COMPULSORY BREAK ${BREAK_MIN} min — ${why}. Nothing clears this one.`);
+}
 
 /*
 When the last entry actually FILLED. Set in placeFirstOrder(), which every
@@ -2181,6 +2218,140 @@ let lastEntryAt = 0, lastEntrySym = null;
 
 // the review the page re-opens with its "last trade" button
 let lastClosedTrade = null;
+
+/* ================= THE POST-EXIT CHECK (the break window) =================
+11/12/2026, the user's instruction: "need a window after a trade sl or
+target . check the chart structure , check the candle below", with
+"compulsary break of 5 minute srequired after tarded".
+
+What it answers, on the strike that just closed, the moment it closes:
+
+  1. THE CHART STRUCTURE -- the last 10 closed 1-minute candles. Is it
+     making higher highs and higher lows, lower highs and lower lows, or
+     neither; and did the last candle close under the low of the three
+     before it (the same 3-candle low the stop rests on). That one line is
+     the difference between "the trend is still up, I was shaken out" and
+     "the trend turned, re-entry is a donation".
+
+  2. THE CANDLE BELOW -- the nearest closed candle that sits fully under
+     the price now. That is the first shelf price has to lean on: how far
+     under it is, in rupees and in average candles, whether it closed green
+     or red, and where its low is. No candle below means there is no shelf
+     at all in the last 10 minutes.
+
+Everything is read off our own 5-second buckets, so it needs no Kite call
+and cannot slow the SELL fill down. No opinion is faked: a field that is
+not known comes back null and the window says so.
+======================================================================== */
+function minBarsFromSec(tok, count) {
+    const arr = secCandles.get(Number(tok));
+    if (!arr || !arr.length) return [];
+    const cur = Math.floor(Date.now() / 60000) * 60;
+    const byMin = new Map();
+    for (const c of arr) {
+        const m = Math.floor(c.time / 60) * 60;
+        if (m >= cur) continue;                 // the forming minute is not a candle yet
+        const b = byMin.get(m);
+        if (!b) byMin.set(m, { time: m, open: c.open, high: c.high, low: c.low, close: c.close });
+        else {
+            b.high = Math.max(b.high, c.high);
+            b.low = Math.min(b.low, c.low);
+            b.close = c.close;
+        }
+    }
+    return [...byMin.values()].sort((a, b) => a.time - b.time).slice(-count);
+}
+
+function hhmmIst(sec) {
+    return dayjs.unix(sec).format('HH:mm');
+}
+
+function postExitRead(token, sym, exitPrice) {
+    const tok = Number(token);
+    const bars = minBarsFromSec(tok, 10);
+    const ltp = lastLtpByToken.get(tok) || exitPrice || null;
+    const out = {
+        tradingsymbol: sym || null,
+        ltp,
+        bars: bars.map(b => ({ time: b.time, hhmm: hhmmIst(b.time), open: b.open, high: b.high, low: b.low, close: b.close })),
+        avgSize: null,
+        structure: { trend: 'unknown', text: 'not enough candles to read the structure yet', broke3: null },
+        below: null,
+        points: []
+    };
+    if (bars.length < 3 || !(ltp > 0)) return out;
+
+    const sizes = bars.map(b => b.high - b.low).filter(v => v > 0);
+    const avg = sizes.length ? sizes.reduce((a, v) => a + v, 0) / sizes.length : 0;
+    out.avgSize = avg || null;
+    const inCandles = d => (avg > 0 ? d / avg : null);
+
+    // ---- 1. the structure, off the last three closed candles ----
+    const l3 = bars.slice(-3);
+    const upH = l3[2].high > l3[1].high && l3[1].high > l3[0].high;
+    const upL = l3[2].low > l3[1].low && l3[1].low > l3[0].low;
+    const dnH = l3[2].high < l3[1].high && l3[1].high < l3[0].high;
+    const dnL = l3[2].low < l3[1].low && l3[1].low < l3[0].low;
+    let trend = 'sideways', text = '';
+    if (upH && upL) { trend = 'up'; text = 'higher highs and higher lows — the structure is still UP, the stop took you out inside an uptrend'; }
+    else if (dnH && dnL) { trend = 'down'; text = 'lower highs and lower lows — the structure has TURNED DOWN, a fresh long here is against it'; }
+    else if (upH || upL) { trend = 'sideways'; text = 'part higher, part not — the structure is unclear, no trend to lean on'; }
+    else if (dnH || dnL) { trend = 'sideways'; text = 'part lower, part not — the structure is unclear and leaning down'; }
+    else text = 'flat highs and lows — chop, the worst place to pay the spread again';
+
+    // the same 3-candle low the stop rests on: did the last candle close under it
+    let broke3 = null;
+    if (bars.length >= 4) {
+        const prior = bars.slice(-4, -1);
+        const low3 = Math.min(...prior.map(b => b.low));
+        broke3 = bars[bars.length - 1].close < low3;
+        out.structure.low3 = low3;
+    }
+    out.structure = { trend, text, broke3, low3: out.structure.low3 };
+
+    // ---- 2. the candle below: the nearest closed candle fully under the price ----
+    const lastBar = bars[bars.length - 1];
+    out.insideLast = ltp <= lastBar.high && ltp >= lastBar.low;
+    for (let i = bars.length - 1; i >= 0; i--) {
+        const b = bars[i];
+        if (b.high < ltp) {
+            const gap = ltp - b.high;
+            out.below = {
+                hhmm: hhmmIst(b.time), time: b.time,
+                open: b.open, high: b.high, low: b.low, close: b.close,
+                green: b.close >= b.open,
+                gap, gapPct: (gap / ltp) * 100,
+                candles: inCandles(gap),
+                toLow: ltp - b.low,
+                toLowPct: ((ltp - b.low) / ltp) * 100,
+                bars_back: bars.length - 1 - i
+            };
+            break;
+        }
+    }
+
+    // ---- what it all means, in the words the window prints ----
+    out.points.push(`structure: ${text}.`);
+    if (broke3 === true) out.points.push(`the last candle CLOSED under the 3-candle low (${fmtRs(out.structure.low3)}) — that is the stop basis itself breaking, not a wick.`);
+    else if (broke3 === false) out.points.push(`the last candle held above the 3-candle low (${fmtRs(out.structure.low3)}) — the structure is not broken on a closing basis.`);
+    if (out.below) {
+        const b = out.below;
+        const cs = b.candles == null ? '' : ` (${b.candles.toFixed(1)} candles)`;
+        out.points.push(`the candle below is ${b.hhmm}, ${b.green ? 'GREEN' : 'RED'}: its high ${fmtRs(b.high)} is ${b.gapPct.toFixed(1)}% under the price${cs}, its low ${fmtRs(b.low)} is ${b.toLowPct.toFixed(1)}% under.`);
+        out.points.push(b.green
+            ? `a green candle below is the first shelf price can stand on — a re-entry has something to put the stop under.`
+            : `a red candle below is not support, it is the last leg of the fall — the stop under it is wide and it has already failed once.`);
+    } else {
+        out.points.push(`there is NO candle below in the last ${bars.length} minutes — the price is under the whole lot, so there is nothing to put a stop under.`);
+    }
+    if (out.insideLast) out.points.push(`the price is sitting inside the last candle's range — that is the middle of the move, the worst entry in it.`);
+    out.points.push(`break: ${BREAK_MIN} minutes, compulsory. Watch the next candles close before you touch anything.`);
+    return out;
+}
+
+function fmtRs(v) {
+    return v == null ? '—' : '₹' + Number(v).toFixed(2);
+}
 
 function lockInfo() {
     const left = Math.max(0, lockUntil - Date.now());
@@ -2208,11 +2379,20 @@ function lockInfo() {
     } else {
         info.canClear = false;
     }
+    // the compulsory break: reported on its own, and it wins over canClear
+    info.breakOn = breakIsOn();
+    info.breakMinutes = BREAK_MIN;
+    info.breakSecondsLeft = Math.ceil(breakLeftMs() / 1000);
+    info.breakWhy = info.breakOn ? breakWhy : null;
+    if (info.breakOn) {
+        info.canClear = false;
+        info.clearWhy = `compulsory ${BREAK_MIN} min break — ${info.breakSecondsLeft}s left, nothing opens it`;
+    }
     return info;
 }
 
 function saveLock() {
-    try { fs.writeFileSync(LOCK_FILE, JSON.stringify({ until: lockUntil, why: lockWhy }, null, 2)); }
+    try { fs.writeFileSync(LOCK_FILE, JSON.stringify({ until: lockUntil, why: lockWhy, breakUntil, breakWhy }, null, 2)); }
     catch (e) { console.log('⚠️ lock save failed', e.message || e); }
 }
 
@@ -2222,13 +2402,23 @@ function loadLock() {
         const d = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
         if (d.until > Date.now()) {
             lockUntil = d.until; lockWhy = d.why;
-            console.log(`🔒 trading still locked for ${lockInfo().secondsLeft}s (${lockWhy})`);
+            console.log(`\u{1F512} trading still locked for ${lockInfo().secondsLeft}s (${lockWhy})`);
+        }
+        // a restart in the middle of the break does not hand the break back
+        if (d.breakUntil > Date.now()) {
+            breakUntil = d.breakUntil; breakWhy = d.breakWhy;
+            console.log(`⏸️ compulsory break still running for ${Math.ceil(breakLeftMs() / 1000)}s (${breakWhy})`);
         }
     } catch (e) { /* no lock file */ }
 }
 
 function lockTrading(minutes, why) {
     lockUntil = Date.now() + minutes * 60000;
+    // the break is a floor: a shorter lock is lifted to it, never under it
+    if (breakIsOn() && lockUntil < breakUntil) {
+        lockUntil = breakUntil;
+        why = `${why} (held to the ${BREAK_MIN} min break)`;
+    }
     lockWhy = why;
     saveLock();
     console.log(`🔒 NEW ENTRIES LOCKED for ${minutes} min — ${why}`);
@@ -2236,6 +2426,10 @@ function lockTrading(minutes, why) {
 }
 
 function unlockTrading(by) {
+    if (breakIsOn()) {
+        console.log(`⏸️ clear refused — compulsory break, ${Math.ceil(breakLeftMs() / 1000)}s left (${breakWhy})`);
+        return false;
+    }
     if (!lockInfo().locked) return false;
     lockUntil = 0; lockWhy = null;
     saveLock();
@@ -3368,7 +3562,10 @@ function todayStats() {
         wins: rows.filter(t => money(t) > 0).length,
         losses: rows.filter(t => money(t) < 0).length,
         grossPnl: +rows.reduce((s, t) => s + (t.pnl || 0), 0).toFixed(2),
-        charges: +rows.reduce((s, t) => s + (t.charges || 0), 0).toFixed(2)
+        charges: +rows.reduce((s, t) => s + (t.charges || 0), 0).toFixed(2),
+        // how the day's trades ENDED, not whether they paid
+        slHits: rows.filter(t => STOP_REASONS.includes(t.reason)).length,
+        tgtHits: rows.filter(t => TARGET_REASONS.includes(t.reason)).length
     };
 }
 
@@ -8404,6 +8601,17 @@ async function guardOnOrderUpdate(u) {
             only decides the words. The way out early is the trade being
             ultra positive -- see ultraPositive().
             */
+            /*
+            THE BREAK AND THE CHECK (11/12/2026). The break is armed before
+            anything else that can fail, so no error path can skip it, and
+            the structure read is taken here while the strike is still
+            subscribed and its candles are still in memory.
+            */
+            startBreak(`${EXIT_LABELS[reason] || 'exit'} on ${tradingsymbol}`);
+            let after = null;
+            try { after = postExitRead(token, tradingsymbol, u.average_price); }
+            catch (e) { console.log('⏸️ post-exit check failed —', e.message || e); }
+
             const lockAll = readNoTrade().lockAllExits;
             if (lockAll || STOP_REASONS.includes(reason)) {
                 lockTrading(LOCKOUT_MIN, `${EXIT_LABELS[reason] || 'exit'} on ${tradingsymbol}`);
@@ -8414,8 +8622,9 @@ async function guardOnOrderUpdate(u) {
                     .catch(e => console.log('🔒 lockout review failed —', e.message || e));
             }
             if (rec) {
+                rec.after = after;              // the window reads this, the log file does not carry it
                 lastClosedTrade = rec;
-                broadcast({ type: 'trade_closed', trade: rec, lock: lockInfo() });
+                broadcast({ type: 'trade_closed', trade: rec, lock: lockInfo(), after });
             }
 
             tradeCtxByToken.delete(token);
@@ -10320,6 +10529,11 @@ async function main() {
         */
         if (action == 'clear') {
             if (!lockInfo().locked) return res.json(lockInfo());
+            if (breakIsOn()) {
+                const why = `compulsory ${BREAK_MIN} min break — ${Math.ceil(breakLeftMs() / 1000)}s left`;
+                console.log(`⏸️ dashboard tried to clear the lock — refused, ${why}`);
+                return res.status(423).json({ ...lockInfo(), error: why });
+            }
             const ultra = ultraPositive(lastClosedTrade);
             if (!ultra.ultra) {
                 console.log(`🔒 dashboard tried to clear the lock — refused, ${ultra.why}`);
