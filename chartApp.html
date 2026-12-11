@@ -218,6 +218,25 @@
   .depthOverlay { position:absolute; inset:0; z-index:3; pointer-events:none; }
   .orOverlay { position:absolute; inset:0; z-index:2; pointer-events:none; }
   .pctOverlay { position:absolute; inset:0; z-index:4; pointer-events:none; }
+  /* THREE OR MORE SELL WARNINGS AT ONCE: the whole screen flashes red */
+  #dangerFlash { position:fixed; inset:0; z-index:400; display:none; pointer-events:none; }
+  #dangerFlash.on { display:block; }
+  #dangerFlash .dfTint { position:absolute; inset:0; background:rgba(229,20,40,.22);
+                         box-shadow:inset 0 0 0 10px rgba(229,20,40,.95); animation:dfBlink 1s steps(1) infinite; }
+  @keyframes dfBlink { 0%,49% { opacity:1; } 50%,100% { opacity:.25; } }
+  #dangerFlash .dfBox { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+                        width:min(560px, calc(100% - 24px)); background:#150a0d; border:2px solid #e51428;
+                        border-radius:10px; padding:16px 18px; pointer-events:auto;
+                        box-shadow:0 18px 60px rgba(0,0,0,.75); }
+  #dangerFlash .dfHead { font-size:20px; font-weight:900; color:#ff6b78; letter-spacing:.4px; }
+  #dangerFlash .dfSym { margin-top:2px; font-size:13px; color:#e8ecf4; font-weight:700; }
+  #dangerFlash ul { margin:10px 0 0; padding-left:18px; }
+  #dangerFlash li { font-size:13px; color:#ffd7db; margin:3px 0; }
+  #dangerFlash .dfFoot { margin-top:14px; display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  #dangerFlash button { font-size:13px; font-weight:800; padding:7px 14px; border:none; border-radius:5px; cursor:pointer; }
+  #dangerFlash .dfSell { background:#e51428; color:#fff; }
+  #dangerFlash .dfSnooze { background:#2a2f3e; color:#dde3ef; }
+  #dangerFlash .dfNote { font-size:11px; color:#b9a0a4; margin-top:8px; }
   .chartbox .tfbox { position:absolute; z-index:6; top:24px; left:8px; font-size:11px; color:var(--dim); }
   /* per-candle % readout: how big THAT candle is, as a % of its own open */
   .chartbox .cp { position:absolute; z-index:6; top:44px; left:8px; font-size:11px; font-weight:700;
@@ -1789,6 +1808,21 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
      AFTER the event gets the same warning off /api/lock. It blocks
      nothing. -->
 <div id="csPop"><div class="csBox" id="csBox"></div></div>
+<!-- three or more sell warnings on one position at the same time -->
+<div id="dangerFlash" role="alert" aria-live="assertive">
+  <div class="dfTint"></div>
+  <div class="dfBox">
+    <div class="dfHead">⚠ GET OUT — <span id="dfCount">3</span> WARNINGS AT ONCE</div>
+    <div class="dfSym" id="dfSym">—</div>
+    <ul id="dfList"></ul>
+    <div class="dfFoot">
+      <button class="dfSell" id="dfSell">EXIT THIS POSITION</button>
+      <button class="dfSnooze" onclick="dfSnooze()">keep it — quiet for 2 min</button>
+    </div>
+    <div class="dfNote">Nothing was sold. This only counts the warnings and shows them together.</div>
+  </div>
+</div>
+
 <div id="alertPop" role="alert" aria-live="assertive">
   <div class="apBox">
     <div class="apHead" id="apHead">&#9888; WARNING</div>
@@ -2058,6 +2092,15 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
   <b>Lines:</b> while a level still sits on the yday price, no extra line is drawn — the yday line is that
   level, and its title says <b>yday H = BRK ↑</b> / <b>yday L = BRK ↓</b>. Move a level off yday and only then
   does its own dashed BRK line appear.</div>
+
+  <h4>Red flashing screen — 3 or more sell warnings at once</h4>
+  <div>While a position is open the page keeps counting ten readings on that leg: the stop less than one
+  candle away, half the best move given back, back under break-even, no new high in 3 candles, 3 lower highs,
+  red bodies bigger than green, one big red candle, closed under VWAP, closed under the 3-candle low, and
+  volume gone. <b>One of them is noise. Three at the same time on the same position makes the whole screen
+  flash red</b> with the list of what is wrong. <b>Nothing is sold</b> — the box has the ordinary EXIT button
+  and a "keep it" button that stays quiet for 2 minutes. The full menu of warnings is in
+  sell-warnings-possible.md.</div>
 
   <h4>% readout on each chart</h4>
   <div><b>% in candle</b> (header tick, on by default): the body % is written sideways inside every candle —
@@ -10476,6 +10519,152 @@ function cpShow(slot, param) {
   if (!c) c = arr.length ? arr[arr.length - 1] : null;
   box.innerHTML = cpOne(c);
 }
+
+/* ---------------------------------------------------------------------
+THREE OR MORE SELL WARNINGS AT ONCE (11/12/2026, the user's words: "when a
+combination of three or more come make red flashing as warning all the
+screen").
+
+Each warning on its own is noise -- one red candle means nothing when the
+median 1-minute option candle moves 5%. Three of them on the SAME position
+at the SAME moment is not noise any more, and that is what makes the whole
+screen flash red.
+
+Read off the page's own numbers: your fill, the break-even from the server,
+the resting SL (or the guard line), and the candles of that leg's chart. It
+is a READING -- nothing here sells, nothing here moves a stop. The EXIT
+button in the box is the ordinary exit path, and it still asks.
+
+Warnings counted (see sell-warnings-possible.md):
+  stop is one candle away · given back half the best · back under break-even
+  no new high · lower highs · sellers bigger than buyers · impulse down
+  lost the mean (VWAP) · structure broken · volume gone
+--------------------------------------------------------------------- */
+const dfPeak = {};          // best LTP seen since this position showed up
+const dfSeenBe = {};        // was it ever over its break-even
+let dfSnoozeUntil = {};     // token -> ms, the "keep it" button
+let dfOnToken = null;       // the token the box is showing now
+
+function dfMed(a) {
+  if (!a.length) return null;
+  const b = [...a].sort((x, y) => x - y), m = b.length >> 1;
+  return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2;
+}
+
+// every warning that is true for this position right now
+function dfWarnings(p) {
+  const out = [];
+  const ltp = liveLtp(p);
+  const tok = Number(p.token);
+  if (!(ltp > 0) || !(p.entry > 0)) return out;
+
+  // --- against your own numbers ---
+  const gain = (ltp - p.entry) / p.entry * 100;
+  const peak = dfPeak[tok] = Math.max(dfPeak[tok] || 0, ltp);
+  const peakGain = (peak - p.entry) / p.entry * 100;
+
+  const slO = (p.resting || []).find(o => o.order_type == 'SL');
+  const b = breachLevels[tok];
+  const stop = slO ? slO.trigger_price : (b && b.level > 0 ? b.level : null);
+
+  const slot = slotForSymbol(p.tradingsymbol);
+  const arr = slot ? (candleData[slot] || []) : [];
+  const done = arr.slice(0, -1);                       // completed candles only
+  const last = done[done.length - 1] || null;
+  const rngs = done.slice(-20).map(c => (c.high - c.low) / c.open * 100);
+  const medRng = dfMed(rngs);
+
+  if (stop > 0) {
+    // one normal candle of this leg, in rupees -- 3% of price when no candles yet
+    const oneCandle = stop * ((medRng != null ? medRng : 3) / 100);
+    if (ltp <= stop + oneCandle)
+      out.push(`the stop ${fmt(stop)} is less than one candle away (LTP ${fmt(ltp)})`);
+  }
+  if (peakGain >= 10 && gain <= peakGain / 2)
+    out.push(`given back half the move: best was +${peakGain.toFixed(1)}%, now ${gain >= 0 ? '+' : ''}${gain.toFixed(1)}%`);
+  if (p.breakEven > 0) {
+    if (ltp >= p.breakEven) dfSeenBe[tok] = true;
+    else if (dfSeenBe[tok]) out.push(`back under the break-even ${fmt(p.breakEven)} — a winner turning into a loser`);
+  }
+
+  // --- the candles of that leg ---
+  if (done.length >= 7) {
+    const hi = a => Math.max(...a.map(c => c.high));
+    if (hi(done.slice(-3)) <= hi(done.slice(-6, -3)))
+      out.push('no new high in the last 3 candles');
+    const h = done.slice(-4).map(c => c.high);
+    if (h.length == 4 && h[1] < h[0] && h[2] < h[1] && h[3] < h[2])
+      out.push('3 lower highs in a row');
+  }
+  if (done.length >= 10) {
+    const l10 = done.slice(-10);
+    const g = l10.filter(c => c.close > c.open).map(c => (c.close - c.open) / c.open * 100);
+    const r = l10.filter(c => c.close < c.open).map(c => (c.open - c.close) / c.open * 100);
+    const avg = x => x.reduce((m, n) => m + n, 0) / x.length;
+    if (g.length && r.length && avg(r) > avg(g))
+      out.push(`sellers are bigger: red bodies ${avg(r).toFixed(1)}% vs green ${avg(g).toFixed(1)}%`);
+  }
+  if (last && medRng != null && last.close < last.open
+      && (last.high - last.low) / last.open * 100 > medRng * 1.5)
+    out.push('one big red candle, over 1.5x the normal candle here');
+  if (done.length >= 4 && last) {
+    const low3 = Math.min(...done.slice(-4, -1).map(c => c.low));
+    if (last.close < low3) out.push(`the last candle closed under the 3-candle low ${fmt(low3)} — the structure is broken`);
+  }
+  if (slot && last) {
+    // VWAP of that leg, from the same candles the chart draws
+    let pv = 0, vv = 0;
+    for (const c of arr) { const tp = (c.high + c.low + c.close) / 3; pv += tp * (c.volume || 0); vv += (c.volume || 0); }
+    const vwap = vv > 0 ? pv / vv : null;
+    if (vwap && last.close < vwap && peakGain >= 5)
+      out.push(`closed under VWAP ${fmt(vwap)} — the average holder is in front of you`);
+  }
+  if (done.length >= 20 && last) {
+    const mv = dfMed(done.slice(-21, -1).map(c => c.volume || 0));
+    if (mv > 0 && (last.volume || 0) < mv * 0.5)
+      out.push('volume has gone — half the normal bar, so the exit itself will be worse');
+  }
+  return out;
+}
+
+function dfSnooze() {
+  if (dfOnToken != null) dfSnoozeUntil[dfOnToken] = Date.now() + 120000;
+  document.getElementById('dangerFlash').classList.remove('on');
+  dfOnToken = null;
+}
+
+function dfScan() {
+  const box = document.getElementById('dangerFlash');
+  let worst = null;
+  for (const p of (livePositions || [])) {
+    if (!(p.quantity > 0)) continue;
+    if ((dfSnoozeUntil[Number(p.token)] || 0) > Date.now()) continue;
+    const w = dfWarnings(p);
+    if (w.length >= 3 && (!worst || w.length > worst.w.length)) worst = { p, w };
+  }
+  if (!worst) {
+    if (box.classList.contains('on')) { box.classList.remove('on'); dfOnToken = null; }
+    return;
+  }
+  const tok = Number(worst.p.token);
+  const first = dfOnToken != tok;
+  dfOnToken = tok;
+  document.getElementById('dfCount').textContent = worst.w.length;
+  document.getElementById('dfSym').textContent =
+    `${worst.p.tradingsymbol} · ${worst.p.quantity} qty · entry ${fmt(worst.p.entry)} · LTP ${fmt(liveLtp(worst.p))}`;
+  document.getElementById('dfList').innerHTML = worst.w.map(x => `<li>${esc(x)}</li>`).join('');
+  document.getElementById('dfSell').onclick = () => {
+    box.classList.remove('on');
+    dfSnoozeUntil[tok] = Date.now() + 120000;   // the exit path takes it from here
+    doExit(worst.p.tradingsymbol);
+  };
+  box.classList.add('on');
+  if (first) {
+    beep(520, 4, 'three or more sell warnings on one position');
+    phone(`⚠ ${worst.w.length} WARNINGS · ${worst.p.tradingsymbol}`, worst.w.slice(0, 3).join(' · '), 'df:' + tok);
+  }
+}
+setInterval(dfScan, 1000);
 
 function cpRefresh() { for (let i = 0; i < 3; i++) { cpShow(i, null); drawPct(i); } }
 document.getElementById('iPct').onchange = drawPctAll;
