@@ -189,6 +189,10 @@
   .fx:hover { opacity:1; }
   /* 02/12/2026: open this one chart in its own tab, already in full view */
   .nt { position:absolute; z-index:7; top:46px; right:30px; cursor:pointer; opacity:.55; font-size:15px; user-select:none; }
+  /* draw a free horizontal line (11/12/2026) */
+  .dl { position:absolute; z-index:7; top:46px; right:52px; cursor:pointer; opacity:.55; font-size:15px; user-select:none;
+        font-weight:900; letter-spacing:-1px; }
+  .dl.on { opacity:1; color:#ffd54f; text-shadow:0 0 7px rgba(255,213,79,.85); }
   .nt:hover { opacity:1; }
   .chartbox.full .nt { display:none; }
   .depthOverlay { position:absolute; inset:0; z-index:3; pointer-events:none; }
@@ -1582,9 +1586,9 @@
 </div>
 
 <div class="charts">
-  <div class="chartbox"><h3 id="t0">SPOT</h3><div class="quick" id="qk0"></div><div class="tfbox" id="tfbox0"></div><div class="lp" id="lp0"></div><div class="rg" id="rg0"></div><div class="nt" onclick="openInTab(0)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(0)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c0"></div><div class="cm" id="cm0"></div><div class="ktbot"><a class="ktlink" id="kb0" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc0"></div></div>
-  <div class="chartbox"><h3 id="t1">CE</h3><div class="quick" id="qk1"></div><div class="tfbox" id="tfbox1"></div><div class="lp" id="lp1"></div><div class="ob" id="ob1"></div><div class="mq" id="mq1"></div><div class="sd" id="sd1"></div><div class="pb" id="pb1"></div><div class="vb" id="vb1"></div><div class="nt" onclick="openInTab(1)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(1)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c1"></div><div class="cm" id="cm1"></div><div class="ktbot"><a class="ktlink" id="kb1" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc1"></div></div>
-  <div class="chartbox"><h3 id="t2">PE</h3><div class="quick" id="qk2"></div><div class="tfbox" id="tfbox2"></div><div class="lp" id="lp2"></div><div class="ob" id="ob2"></div><div class="mq" id="mq2"></div><div class="sd" id="sd2"></div><div class="pb" id="pb2"></div><div class="vb" id="vb2"></div><div class="nt" onclick="openInTab(2)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(2)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c2"></div><div class="cm" id="cm2"></div><div class="ktbot"><a class="ktlink" id="kb2" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc2"></div></div>
+  <div class="chartbox"><h3 id="t0">SPOT</h3><div class="quick" id="qk0"></div><div class="tfbox" id="tfbox0"></div><div class="lp" id="lp0"></div><div class="rg" id="rg0"></div><div class="dl" id="dl0" onclick="armDraw(0)" title="draw a horizontal line: click this, then click the chart. Drag the line to move it, double-click it to remove it">─</div><div class="nt" onclick="openInTab(0)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(0)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c0"></div><div class="cm" id="cm0"></div><div class="ktbot"><a class="ktlink" id="kb0" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc0"></div></div>
+  <div class="chartbox"><h3 id="t1">CE</h3><div class="quick" id="qk1"></div><div class="tfbox" id="tfbox1"></div><div class="lp" id="lp1"></div><div class="ob" id="ob1"></div><div class="mq" id="mq1"></div><div class="sd" id="sd1"></div><div class="pb" id="pb1"></div><div class="vb" id="vb1"></div><div class="dl" id="dl1" onclick="armDraw(1)" title="draw a horizontal line: click this, then click the chart. Drag the line to move it, double-click it to remove it">─</div><div class="nt" onclick="openInTab(1)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(1)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c1"></div><div class="cm" id="cm1"></div><div class="ktbot"><a class="ktlink" id="kb1" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc1"></div></div>
+  <div class="chartbox"><h3 id="t2">PE</h3><div class="quick" id="qk2"></div><div class="tfbox" id="tfbox2"></div><div class="lp" id="lp2"></div><div class="ob" id="ob2"></div><div class="mq" id="mq2"></div><div class="sd" id="sd2"></div><div class="pb" id="pb2"></div><div class="vb" id="vb2"></div><div class="dl" id="dl2" onclick="armDraw(2)" title="draw a horizontal line: click this, then click the chart. Drag the line to move it, double-click it to remove it">─</div><div class="nt" onclick="openInTab(2)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(2)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c2"></div><div class="cm" id="cm2"></div><div class="ktbot"><a class="ktlink" id="kb2" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc2"></div></div>
 </div>
 
 <!-- THE LEFT TABS of chart screen. Empty on a normal page: the header,
@@ -3001,6 +3005,7 @@ async function loadSlot(slot) {
   applySignalMarkers(slot);      // B/S marks re-bucket to this chart's tf
   charts[slot].timeScale().fitContent();
   drawOr(slot);
+  restoreMyLines(slot);           // the series is new, my lines are drawn again
   renderCommentary();
   applyChartFilter();
 }
@@ -9885,6 +9890,122 @@ function resolveQty(o, price) {
   return lots * o.lot_size;
 }
 
+/* =============== MY LINES: free horizontal lines on any chart ===============
+11/12/2026, the user's instruction: "give fecility for drawing horizontal
+lines dragable and changable".
+
+Click the ─ button on a chart, then click the chart: a line drops at that
+price. Grab it anywhere and drag to move it. Double-click it to remove it.
+The label carries the price and how far it is from the LTP, in % and in
+candles of the last 10, so the line says what it means without measuring.
+
+They are YOURS and they are dumb on purpose: no order, no alert, no guard
+reads them. Nothing here can place, move or cancel anything -- the trading
+lines (blue pending order, target, stop, trigger) are grabbed first by the
+same mousedown, so a drawn line can never be mistaken for one of them.
+
+Kept per symbol in this browser (localStorage), so a reload, a timeframe
+change or a strike that comes back later finds its lines where they were.
+========================================================================= */
+const MYL_KEY = 'chartApp.myLines';
+const MYL_COLOR = '#ffd54f';
+let myLines = { 0: [], 1: [], 2: [] };   // slot -> [{ price, line }]
+let drawArmed = -1;                      // the slot waiting for a click, -1 = none
+let mylDrag = null;
+
+function mylSym(slot) {
+  if (!cfg) return null;
+  if (slot == 0) return String(cfg.index || 'INDEX');
+  const o = slot == 1 ? cfg.ce : cfg.pe;
+  return o ? o.tradingsymbol : null;
+}
+
+function mylRead() {
+  try { return JSON.parse(localStorage.getItem(MYL_KEY) || '{}'); } catch (e) { return {}; }
+}
+function mylSave() {
+  const all = mylRead();
+  for (const slot of [0, 1, 2]) {
+    const sym = mylSym(slot);
+    if (!sym) continue;
+    const list = myLines[slot].map(l => l.price);
+    if (list.length) all[sym] = list; else delete all[sym];
+  }
+  try { localStorage.setItem(MYL_KEY, JSON.stringify(all)); } catch (e) { }
+}
+
+function mylTitle(slot, price) {
+  const ltp = lastLtp[slot];
+  let t = 'L ' + price.toFixed(2);
+  if (ltp > 0) {
+    const d = ((price - ltp) / ltp) * 100;
+    t += ` (${d >= 0 ? '+' : ''}${d.toFixed(1)}%`;
+    const n = candlesAway(slot, price);
+    t += n ? ', ' + n + ')' : ')';
+  }
+  return t;
+}
+
+function addMyLine(slot, price, quiet) {
+  if (!(price > 0) || !series[slot]) return null;
+  const l = { slot, price, line: null };
+  l.line = series[slot].createPriceLine({
+    price, color: MYL_COLOR, lineStyle: 0, lineWidth: 1,
+    axisLabelVisible: true, title: mylTitle(slot, price)
+  });
+  myLines[slot].push(l);
+  mylSave();
+  if (!quiet) msg(`─ line at ${price.toFixed(2)} — drag to move, double-click to remove`);
+  return l;
+}
+
+function removeMyLine(l) {
+  if (!l) return;
+  try { series[l.slot].removePriceLine(l.line); } catch (e) { }
+  myLines[l.slot] = myLines[l.slot].filter(x => x !== l);
+  mylSave();
+  msg(`─ line ${l.price.toFixed(2)} removed`);
+}
+
+function nearestMyLine(slot, y) {
+  let best = null, bd = 1e9;
+  for (const l of myLines[slot]) {
+    const ly = series[slot].priceToCoordinate(l.price);
+    if (ly == null) continue;
+    const d = Math.abs(y - ly);
+    if (d <= GRAB_PX && d < bd) { best = l; bd = d; }
+  }
+  return best;
+}
+
+// the series is rebuilt on every timeframe change and every strike change,
+// so the lines are drawn again from what was saved for that symbol
+function restoreMyLines(slot) {
+  for (const l of myLines[slot]) { try { series[slot].removePriceLine(l.line); } catch (e) { } }
+  myLines[slot] = [];
+  const sym = mylSym(slot);
+  if (!sym) return;
+  for (const p of (mylRead()[sym] || [])) addMyLine(slot, Number(p), true);
+}
+
+function armDraw(slot) {
+  drawArmed = drawArmed == slot ? -1 : slot;
+  for (const s of [0, 1, 2]) {
+    const b = document.getElementById('dl' + s);
+    if (b) b.classList.toggle('on', drawArmed == s);
+  }
+  msg(drawArmed == slot
+    ? '─ click the chart where the line goes (click the button again to stop)'
+    : '─ line drawing off');
+}
+
+// the price scale moves under the lines, so the labels are kept honest
+setInterval(() => {
+  for (const slot of [0, 1, 2])
+    for (const l of myLines[slot])
+      try { l.line.applyOptions({ title: mylTitle(slot, l.price) }); } catch (e) { }
+}, 1000);
+
 // ---- click-to-trade on option charts (line is draggable) ----
 const menu = document.getElementById('ctxMenu');
 let clickCtx = null;            // { slot, price, o, qty } current order line
@@ -9983,6 +10104,8 @@ for (const slot of [0, 1, 2]) {
     if (param.time != null) showHistCommentary(slot, param.time);
     const raw = series[slot].coordinateToPrice(param.point.y);
     if (raw == null || raw <= 0) return;
+    // drawing is armed on this chart: the click is a line, not an order
+    if (drawArmed == slot) { addMyLine(slot, roundTick(raw)); armDraw(slot); return; }
     showMenu(slot, roundTick(raw), param.point);
   });
 
@@ -10010,11 +10133,41 @@ for (const slot of [0, 1, 2]) {
       charts[slot].applyOptions({ handleScroll: false, handleScale: false });
       e.preventDefault();
       e.stopPropagation();
+      return;
     }
+    // last: one of my own drawn lines. Checked after every trading line, so
+    // a drawn line can never be grabbed in place of a real order
+    const ml = nearestMyLine(slot, y);
+    if (ml) {
+      mylDrag = ml;
+      charts[slot].applyOptions({ handleScroll: false, handleScale: false });
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+
+  // double-click a drawn line to remove it
+  el.addEventListener('dblclick', e => {
+    const y = e.clientY - el.getBoundingClientRect().top;
+    const ml = nearestMyLine(slot, y);
+    if (!ml) return;
+    e.preventDefault();
+    e.stopPropagation();
+    removeMyLine(ml);
   }, true);
 
   el.addEventListener('mousemove', e => {
     const y = e.clientY - el.getBoundingClientRect().top;
+    if (mylDrag && mylDrag.slot == slot) {
+      const p = series[slot].coordinateToPrice(y);
+      if (p != null && p > 0) {
+        mylDrag.price = roundTick(p);
+        mylDrag.line.applyOptions({ price: mylDrag.price, title: mylTitle(slot, mylDrag.price) });
+        msg(`─ line ${mylDrag.price.toFixed(2)} (release to keep it)`);
+      }
+      justDragged = true;
+      return;
+    }
     if (ordDrag && ordDrag.slot == slot) {
       const p = series[slot].coordinateToPrice(y);
       if (p != null && p > 0) {
@@ -10047,11 +10200,18 @@ for (const slot of [0, 1, 2]) {
       const lineY = series[slot].priceToCoordinate(clickCtx.price);
       if (lineY != null && Math.abs(y - lineY) <= GRAB_PX) { el.style.cursor = 'ns-resize'; return; }
     }
-    el.style.cursor = nearestOrderLine(slot, y) ? 'ns-resize' : '';
+    el.style.cursor = (nearestOrderLine(slot, y) || nearestMyLine(slot, y)) ? 'ns-resize' : '';
   });
 }
 
 window.addEventListener('mouseup', async () => {
+  if (mylDrag) {
+    const ml = mylDrag;
+    mylDrag = null;
+    charts[ml.slot].applyOptions({ handleScroll: true, handleScale: true });
+    mylSave();
+    msg(`─ line kept at ${ml.price.toFixed(2)}`);
+  }
   if (dragging) {
     dragging = false;
     if (clickCtx) charts[clickCtx.slot].applyOptions({ handleScroll: true, handleScale: true });
