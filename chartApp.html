@@ -1013,6 +1013,20 @@
   #breakPop .bpFoot { display:flex; align-items:center; gap:8px; margin-top:12px; flex-wrap:wrap; }
   #breakPop .bpFoot button { font-size:13px; padding:7px 13px; font-weight:800; }
   #breakPop .bpHint { color:var(--dim); font-size:11px; line-height:1.5; margin-top:7px; }
+
+  /* THE HARD BANNER (11/12/2026: "lock in the open new tab window also",
+     "pause between trades in open new winow also", "in the windows and
+     open in new tab fecility add these"). Fixed to the top of the WINDOW,
+     not of a panel, so it is on screen in every view this page has -- the
+     full page, full view, and the chart-only tab opened with the new-tab
+     button. pointer-events:none so it never swallows a click meant for an
+     exit. */
+  #hardBan { display:none; position:fixed; top:0; left:0; right:0; z-index:200;
+             padding:7px 12px; text-align:center; font-weight:800; font-size:15px;
+             letter-spacing:.3px; line-height:1.5; pointer-events:none; }
+  #hardBan.on { display:block; }
+  #hardBan.lock { background:#4a0d16; color:#ffd4da; border-bottom:3px solid var(--red); }
+  #hardBan.brk { background:#2a1f00; color:#ffd54f; border-bottom:3px solid #ffb300; }
   #review .rvCount { font:800 16px/1.2 system-ui,sans-serif; color:var(--amber,#ffc857); margin:8px 0 2px;
                      background:rgba(255,200,87,.08); border:1px solid #6b4a22; border-radius:6px;
                      padding:6px 10px; display:inline-block; }
@@ -1761,6 +1775,12 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
   </div>
 </div>
 
+<!-- THE HARD BANNER. Two facts, the two that must never be missed in any
+     window: the 10-trade hard lock, and the compulsory pause between
+     trades. Both come from /api/lock, which every tab polls and every lock
+     push carries, so a tab opened later shows the same thing. -->
+<div id="hardBan"><div id="hardBanTxt"></div></div>
+
 <div id="review"></div>
 <div id="analysis"></div>
 <div id="pnlView"></div>
@@ -2121,8 +2141,8 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
   burst): the rows stay put, they are just not live, and it retries every 1.2s until it gets through.</div>
 
   <h4>B1 / B100 / B50 / S50 / S100 (top of each option chart)</h4>
-  <div>Emergency buttons. <b class="g">B1</b> = BUY exactly ONE LOT at a marketable limit (LTP+2%) — the test size, for checking the whole path (order, fill, guard, resting SELL) with the least money on the line. <b class="g">B100/B50</b> = BUY using 100%/50% of available margin at the same marketable limit. <b class="r">S100</b> = dump the whole position now (resting order modified to LTP−3%, never a second order). <b class="r">S50</b> = sell half: the resting SELL's quantity is cut to half and made marketable; the guard re-covers the remaining half within 15s. First click arms (SURE?), second click within 3s fires — regardless of existing orders.</div>
-  <div>B1 is sized by lot count, the others by percent of margin. B1 is also the one button the tape cannot argue with: chop, wrong-way, steep, red candle, slow mover, dead tape, lunch, late, impulse and the vol/OI caution all stand aside for it, and it never greys out. The money rules do NOT stand aside — day loss cap, loss streak, exit lockout, the open-position limit, already holding the symbol and the premium ceiling all still stop the press and ask you to confirm at 1/4 quantity (01/12/2026). The <b>trade cap (10 a day) and the clock lock refuse it outright</b> (02/12/2026): no overlay, no 1/4, nothing takes a click past those two, and a wide stop or a 3-green run-up still asks its second click. An unguarded open position and the price floor refuse it outright, with no button at all. So B1 always lets you test the path; it does not let you skip the rules that stop one bad afternoon becoming a bad month — it only lets you take them small.</div>
+  <div>Emergency buttons. <b class="g">B1</b> = BUY exactly ONE LOT at a marketable limit (LTP+2%) — the test size, for checking the whole path (order, fill, guard, resting SELL) with the least money on the line. <b class="g">B100/B50</b> = BUY using 100%/50% of available margin, priced at <b>99% of the LTP</b> &mdash; a bid a rupee under the last trade, so the fill is better and <b>not certain</b>: it can rest unfilled and in a fast move it can miss the entry. The percent is settable (<b>quickBuyPct</b> in noTrade.json; 102 brings back the old always-filling marketable limit). <b class="r">S100</b> = dump the whole position now (resting order modified to LTP−3%, never a second order). <b class="r">S50</b> = sell half: the resting SELL's quantity is cut to half and made marketable; the guard re-covers the remaining half within 15s. First click arms (SURE?), second click within 3s fires — regardless of existing orders.</div>
+  <div>B1 is sized by lot count, the others by percent of margin. B1 is also the one button the tape cannot argue with: chop, wrong-way, steep, red candle, slow mover, dead tape, lunch, late, impulse and the vol/OI caution all stand aside for it, and it never greys out. The money rules do NOT stand aside — day loss cap, loss streak, exit lockout, the open-position limit, already holding the symbol and the premium ceiling all still stop the press and ask you to confirm at 1/4 quantity (01/12/2026). The <b>trade cap (10 a day) and the clock lock refuse it outright</b> (02/12/2026; the cap re-hardened 11/12/2026 as the <b>10-trade hard lock</b> &mdash; it is checked above everything, it counts the WHOLE day, and the mid-day count reset no longer lifts it): no overlay, no 1/4, nothing takes a click past those two, and a wide stop or a 3-green run-up still asks its second click. An unguarded open position and the price floor refuse it outright, with no button at all. So B1 always lets you test the path; it does not let you skip the rules that stop one bad afternoon becoming a bad month — it only lets you take them small.</div>
 
   <h4>Warnings, not blocks (01/12/2026)</h4>
   <div>A rule that refuses an entry does not stop the trade — it moves the trade to Kite, where there is no stop,
@@ -6361,12 +6381,17 @@ function greyBuys() {
     const rc = (slot && !sc) ? redCandleCheck(slot) : { ok: true };
     // B1 is the one-lot test press: it waives the tape rules server-side,
     // so greying it here would hide a button that in fact still works
-    const stop = b.dataset.lots ? false : (off || !rc.ok);
+    // the 10-trade hard lock is the one rule that kills B1 too: the server
+    // refuses it at the top of the gate, with no overlay and no 1/4
+    const stop = capLocked ? true : (b.dataset.lots ? false : (off || !rc.ok));
     // the server will still offer 1/4 on these, so the button is not dead
-    const quartered = stop && serverMayOfferQuarter();
+    const quartered = capLocked ? false : (stop && serverMayOfferQuarter());
     b.classList.toggle('locked', stop && !quartered);
     b.classList.toggle('warnq', !!quartered);
-    b.title = quartered
+    b.title = capLocked
+      ? (`NO TRADE: ${capCountTxt} — the day's trades are done. `
+         + `Nothing takes an entry past this. Exits still work.`)
+      : quartered
       ? ('WARNING — click and the overlay offers 1/4, 1/2, full or exit: '
          + [why, rc.ok ? '' : rc.detail].filter(Boolean).join(' | '))
       : stop
@@ -7217,6 +7242,26 @@ The compulsory break, as the page sees it. It rides in on every lockInfo()
 middle of a break picks it straight back up.
 */
 let breakUntilMs = 0, breakWhyTxt = null;
+// the 10-trade hard lock, straight off the server with every lock read
+let capLocked = false, capCountTxt = 'TRADE CAP';
+/*
+THE BANNER EVERY WINDOW SHOWS. Painted every second from paintLock(), off
+state that /api/lock keeps fresh, so the chart-only tab opened with the
+new-tab button carries the hard lock and the pause exactly like the main
+page. It says what is on, not what to do: exits are never held.
+*/
+function paintHardBan() {
+  const el = document.getElementById('hardBan');
+  if (!el) return;
+  const left = breakLeft();
+  const lines = [];
+  if (capLocked) lines.push(`\u{1F512} ${capCountTxt} \u2014 TRADES DONE FOR TODAY. `
+    + `No entry gets past this: hand, trigger or autopilot. Exits still work.`);
+  if (left > 0) lines.push(`\u23F8 PAUSE BETWEEN TRADES \u2014 ${mmss(left)} left`
+    + (breakWhyTxt ? ` \u00b7 ${breakWhyTxt}` : '') + '. Hands off the keyboard.');
+  el.className = lines.length ? ('on ' + (capLocked ? 'lock' : 'brk')) : '';
+  document.getElementById('hardBanTxt').innerHTML = lines.map(esc).join('<br>');
+}
 function breakLeft() { return Math.max(0, Math.ceil((breakUntilMs - Date.now()) / 1000)); }
 function breakOnNow() { return breakLeft() > 0; }
 let lastReviewData = null;
@@ -7276,6 +7321,7 @@ function paintLock() {
   }
   paintBreak();
   paintAlertPop();      // the box counts the same break down
+  paintHardBan();       // and so does the banner, in every window
 }
 
 /*
@@ -7359,6 +7405,8 @@ function hideAlertPop() {
 document.getElementById('apOk').onclick = hideAlertPop;
 
 setInterval(paintLock, 1000);
+// a window that missed a push must not sit there looking open
+setInterval(refreshLock, 10000);
 
 function applyLock(l) {
   if (!l) return;
@@ -7368,6 +7416,17 @@ function applyLock(l) {
   breakWhyTxt = l.breakWhy || null;
   lockUntilMs = l.locked && l.secondsLeft ? Date.now() + l.secondsLeft * 1000 : 0;
   lockWhy = l.why || null;
+  /*
+  The hard lock rides on lockInfo() now (11/12/2026), so a window that only
+  has the charts still knows the day is shut. allDay is the number the hard
+  lock counts: the mid-day count reset moves the box, not the lock.
+  */
+  if ('capLocked' in l) {
+    capLocked = !!l.capLocked;
+    const c = l.count || {};
+    const done = c.allDay != null ? c.allDay : c.trades;
+    capCountTxt = c.cap ? `${done} OF ${c.cap} TRADES` : 'TRADE CAP';
+  }
   // canClear/clearWhy arrive from lockInfo(): whether an early clear is
   // even possible, and the net % that decided it
   lockClearWhy = l.locked
@@ -8333,6 +8392,22 @@ async function quickRisk(o, px, qty, label) {
   } catch (e) { /* the pending line stays on screen */ }
 }
 
+/*
+What a quick BUY will be priced at. B1 is a marketable limit (LTP + 2%)
+because it is the press that tests the path and has to fill; B100 / B50 use
+quickBuyPct from noTrade.json --- 99% of the LTP by default, a bid under
+the market, so it may rest unfilled. The server holds the same rule.
+*/
+function quickPx(slot, lots) {
+  const ltp = lastLtp[slot];
+  if (!(ltp > 0)) return ltp;
+  if (lots) return ltp * 1.02;
+  let pct = Number(gateState && gateState.settings && gateState.settings.quickBuyPct);
+  if (!(pct > 0)) pct = 99;
+  pct = Math.min(200, Math.max(50, pct));
+  return ltp * pct / 100;
+}
+
 let quickArmed = null, quickTimer = null;
 function disarmQuick() {
   if (quickArmed) { quickArmed.btn.classList.remove('armed'); quickArmed.btn.textContent = quickArmed.label; }
@@ -8357,7 +8432,14 @@ async function quickAction(btn, slot, side, pct, lots) {
     btn.classList.add('armed');
     btn.textContent = 'SURE?';
     if (side == 'buy') {
-      const px = lastLtp[slot];
+      /*
+      The armed line has to say the price that will actually be SENT
+      (11/12/2026: "when we clik b100 .99% of ltp must be shot"). B100 /
+      B50 go in at quickBuyPct percent of the LTP (99 by default), B1
+      stays marketable, and the server does the same arithmetic --- so
+      the number on the button, the rupee risk and the order agree.
+      */
+      const px = quickPx(slot, lots);
       const q = lots ? lots * o.lot_size : resolveQty(o, px);
       msg(`${tag} ${o.tradingsymbol} @ ~${px ? px.toFixed(2) : '?'} ×${q}${riskText(px, q, null)}`
         + ` — ${preciousShort()} — click again to send`);

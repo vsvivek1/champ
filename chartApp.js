@@ -2239,6 +2239,18 @@ of 10 trades how much i traded"). It goes in the box and in the review
 window, because the count is the one number that decides whether the day
 is over.
 */
+/*
+What a B100 / B50 press pays, as a percent of the LTP (11/12/2026). Kept
+in noTrade.json so it is one number in one file, like every other entry
+setting. Clamped to a sane band: a price under half the LTP or over twice
+it is a typo, not a decision.
+*/
+function quickBuyPct() {
+    const v = Number(readNoTrade().quickBuyPct);
+    if (!(v > 0)) return 99;
+    return Math.min(200, Math.max(50, v));
+}
+
 function tradeCount() {
     try {
         const st = todayStats(), cap = readNoTrade().maxTradesPerDay || 0;
@@ -2501,6 +2513,21 @@ function lockInfo() {
     info.breakWhy = info.breakOn ? breakWhy : null;
     // the warning box, held here so a tab opened after the event gets it
     info.alert = alertInfo();
+    /*
+    THE COUNT AND THE HARD LOCK RIDE ALONG (11/12/2026: "lock in the open
+    new tab window also", "pause between trades in open new winow also").
+    Every tab polls /api/lock and gets every lock push, so a chart-only tab
+    opened with the new-tab button holds the same two facts as the main
+    page: how many of the day's trades are gone, and whether the day is
+    shut.
+    */
+    try {
+        const nt = readNoTrade();
+        info.count = tradeCount();
+        info.capHard = nt.capHard !== false;
+        info.capLocked = info.capHard && info.count.cap > 0
+            && (info.count.allDay != null ? info.count.allDay : info.count.trades) >= info.count.cap;
+    } catch (e) { info.capLocked = false; }
     if (info.breakOn) {
         info.canClear = false;
         info.clearWhy = `compulsory ${BREAK_MIN} min break — ${info.breakSecondsLeft}s left, nothing opens it`;
@@ -3292,6 +3319,14 @@ const NO_TRADE_DEFAULTS = {
     maxLossStreak: 3,         // consecutive losing trades today
     maxTradesPerDay: 10,      // closed trades today
     /*
+    The price a B100 / B50 press sends, as a percent of the LTP
+    (11/12/2026: "when we clik b100 .99% of ltp must be shot"). 99 = a
+    rupee under the last trade, so the fill is better and not certain;
+    102 = the old marketable limit, which always fills. B1 ignores this
+    and stays marketable, because it is the press that tests the path.
+    */
+    quickBuyPct: 99,
+    /*
     THE CAP IS ENFORCED (02/12/2026, user's instruction: "enforce trade
     limits 10 trades"). Like the clock lock, this one is a flat refusal:
     noVeto cannot warn past it and there is no 1/4 button. Set capHard
@@ -3914,8 +3949,17 @@ const LEVEL_HARD = ['guarded', 'minprice'];
 // rows say. The naked-SELL guard in placeOrderInFreezeChunks is untouched --
 // that one stops a short, it does not stop a trade.
 function levelHardBlockers(g) {
-    if (g && g.settings && g.settings.noRefuse !== false) return [];
-    return (g && g.blocked ? g.blockers : []).filter(b => LEVEL_HARD.includes(b.code));
+    const blk = (g && g.blocked ? g.blockers : []);
+    /*
+    The one exception to noRefuse (11/12/2026: "10 trades only hrd lock").
+    The trade cap stops a level trigger from arming and from firing, the
+    same as it stops a quick button, because a trigger armed before the
+    10th trade would otherwise fire as the 11th.
+    */
+    const cap = (g && g.settings && g.settings.capHard !== false)
+        ? blk.filter(b => b.code == 'cap') : [];
+    if (g && g.settings && g.settings.noRefuse !== false) return cap;
+    return [...cap, ...blk.filter(b => LEVEL_HARD.includes(b.code))];
 }
 
 // money brakes on a level buy: not a refusal, a warning at 1/4 quantity
@@ -4262,11 +4306,25 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
         st.lossStreak >= s.maxLossStreak,
         `current streak ${st.lossStreak}`);
 
-    add('cap', `Max ${s.maxTradesPerDay} trades a day`,
-        st.trades >= s.maxTradesPerDay,
-        st.countFrom
-            ? `${st.trades} closed since ${st.countFrom} (${st.tradesAllDay} all day)`
-            : `${st.trades} closed today`);
+    /*
+    THE 10-TRADE HARD LOCK (11/12/2026, the user's words: "10 trades only
+    hrd lock").
+
+    While capHard is on the cap is counted over the WHOLE day, not from a
+    countFrom reset. A lock that a button on the page can restart is not a
+    lock, so the reset still moves the number in the count box and the
+    review window, and it no longer moves this row. Set capHard false in
+    noTrade.json to go back to a warning that the reset can lift.
+    */
+    const capHardOn = s.capHard !== false;
+    const capUsed = capHardOn ? (st.tradesAllDay != null ? st.tradesAllDay : st.trades) : st.trades;
+    add('cap', `Max ${s.maxTradesPerDay} trades a day${capHardOn ? ' \u2014 HARD LOCK' : ''}`,
+        capUsed >= s.maxTradesPerDay,
+        (capHardOn
+            ? `${capUsed} closed today (hard lock: the whole day is counted)`
+            : (st.countFrom
+                ? `${st.trades} closed since ${st.countFrom} (${st.tradesAllDay} all day)`
+                : `${st.trades} closed today`)));
 
     /*
     Regime. Reported even when switched off (as a passing soft row) so the
@@ -4923,6 +4981,39 @@ function entryBlocked(res, opts) {
     const s = g.settings;
 
     /*
+    THE 10-TRADE HARD LOCK -- ABOVE EVERY OTHER RULE (11/12/2026, the
+    user's words: "10 trades only hrd lock").
+
+    This sits at the very top of the gate, above noRefuse and above the
+    hand-placed LIMIT order, because those two are what made the cap a
+    note in the log instead of a wall. Once the day's trades are done
+    NOTHING sends a buy: not a quick button, not a chart LIMIT order, not
+    an armed trigger, not the OI auto-buy, not the autopilot. There is no
+    ticket, no overlay, no 1/4 button and no second click that gets past
+    it.
+
+    EXITS ARE UNTOUCHED. This is an entry gate only -- a position already
+    open is still stopped, still targeted, still sold by hand.
+
+    Set capHard false in noTrade.json to put the cap back to a warning.
+    */
+    const capRow = (g.blockers || []).find(b => b.code == 'cap');
+    if (capRow && s.capHard !== false) {
+        const ar = autoRunState();
+        console.log(`\u{1F512} 10-TRADE HARD LOCK \u2014 entry refused, nothing gets past it: `
+            + `${capRow.label} \u2014 ${capRow.detail}`
+            + ` \u2014 ${o.tradingsymbol || 'entry'}${o.premium > 0 ? ` @ \u20B9${o.premium}` : ''}`
+            + ` \u2014 ${ar.text}`);
+        res.status(423).json({
+            error: `\u{1F512} ${capRow.label} \u2014 ${capRow.detail}. The day is over `
+                + `\u2014 no entry from the hand, a trigger or the autopilot. Exits still work.`,
+            blockers: g.blockers, lock: g.lock, confirm: null, autoRun: ar,
+            capLock: true, hardLock: true,
+        });
+        return true;
+    }
+
+    /*
     NOTHING IS REFUSED, EVERYTHING IS WARNED (10/12/2026, the user's words:
     "dont refuse anything just warn me").
 
@@ -5000,8 +5091,9 @@ function entryBlocked(res, opts) {
     trade at the size the user picks. The machines (armed trigger, OI
     auto-buy, autopilot) still read noTradeChecks() and still obey it.
     */
+    // the trade cap is refused at the TOP of this function now (the
+    // 10-trade hard lock), so it is not listed here any more
     const hardCodes = [];
-    if (s.capHard === true) hardCodes.push('cap');
     const winBlock = (g.blockers || []).find(b => hardCodes.includes(b.code));
     if (winBlock) {
         const ar = autoRunState();
@@ -8365,6 +8457,11 @@ async function hardEnforceCheck(netLong) {
     const st = todayStats();
     const dayLossHit = st.pnl <= -Math.abs(s.maxDayLoss);
     const locked = Date.now() < lockUntil;
+    // the 10-trade hard lock counts here too: a buy from the Kite app past
+    // the day's cap is the one entry this process cannot refuse, so it is
+    // sold instead (only while hardEnforce is on)
+    const capHit = s.capHard !== false && s.maxTradesPerDay > 0
+        && (st.tradesAllDay != null ? st.tradesAllDay : st.trades) >= s.maxTradesPerDay;
 
     const seen = new Set();
     for (const p of netLong) {
@@ -8375,7 +8472,7 @@ async function hardEnforceCheck(netLong) {
         enforceQtyByToken.set(token, p.quantity);
 
         if (!grew || s.hardEnforce === false) continue;
-        if (!dayLossHit && !locked) continue;
+        if (!dayLossHit && !locked && !capHit) continue;
 
         // one dump per position; the exit takes a few passes to fill
         const last = enforceFiredByToken.get(token) || 0;
@@ -8384,6 +8481,8 @@ async function hardEnforceCheck(netLong) {
 
         const why = dayLossHit
             ? `day loss is past ₹${Math.abs(s.maxDayLoss)} (net ${st.pnl.toFixed(0)})`
+            : capHit
+            ? `the ${s.maxTradesPerDay}-trade hard lock is on (${st.tradesAllDay} closed today)`
             : `an entry lock is running (${lockWhy || 'lockout'})`;
         console.log(`⛔ HARD ENFORCE: new ${p.tradingsymbol} quantity while ${why} -- squaring off`);
 
@@ -9669,7 +9768,31 @@ async function main() {
                 const m = await kite.getMargins();
                 const cash = (m.equity && m.equity.available && m.equity.available.live_balance != null)
                     ? m.equity.available.live_balance : (m.equity ? m.equity.net : 0);
-                const price = roundToTick(ltp * 1.02);
+                /*
+                THE QUICK BUY PRICE IS A SETTING NOW (11/12/2026, the
+                user's words: "btw when we clik b100 .99% of ltp must be
+                shot . this is settble").
+
+                B100 / B50 go in at quickBuyPct percent of the LTP --- 99
+                by default, so the order is a rupee under the last trade
+                instead of 2% over it. Change quickBuyPct in noTrade.json:
+                102 is the old marketable limit, 100 is at the LTP.
+
+                MY CONCERN, SAID ONCE: under 100 the order is a BID, not a
+                marketable limit. It can sit unfilled, and in a fast move
+                it can miss the entry altogether. That is the trade-off the
+                number buys --- a better price, not a sure fill. The order
+                book shows it resting, and nothing in the guard chases it.
+
+                B1 is untouched: it is the press that tests the whole path
+                (order, fill, guard, resting SELL), so it stays marketable
+                at LTP + 2%, where it fills.
+                */
+                const qbPct = byLots ? 102 : quickBuyPct();
+                const price = roundToTick(ltp * qbPct / 100);
+                console.log(`\u{1F4B0} QUICK ${sizeLabel} ${tradingsymbol}: LIMIT ${price} `
+                    + `= ${qbPct}% of LTP ${ltp}`
+                    + (qbPct < 100 ? ` \u2014 a BID under the market, it may not fill` : ''));
                 let qty;
                 if (byLots) {
                     // an exact lot count: no margin maths, just check it fits
