@@ -218,6 +218,13 @@
   .depthOverlay { position:absolute; inset:0; z-index:3; pointer-events:none; }
   .orOverlay { position:absolute; inset:0; z-index:2; pointer-events:none; }
   .chartbox .tfbox { position:absolute; z-index:6; top:24px; left:8px; font-size:11px; color:var(--dim); }
+  /* per-candle % readout: how big THAT candle is, as a % of its own open */
+  .chartbox .cp { position:absolute; z-index:6; top:44px; left:8px; font-size:11px; font-weight:700;
+                  padding:1px 5px; border-radius:3px; background:rgba(14,19,32,.8); border:1px solid #242e45;
+                  color:#dde3ef; pointer-events:none; white-space:nowrap; }
+  .chartbox .cp .g { color:var(--green); }
+  .chartbox .cp .r { color:var(--red); }
+  .chartbox .cp .d { color:var(--dim); font-weight:600; }
   .chartbox .tfbox select { background:#1e222d; color:var(--text); border:1px solid #2a2e39; border-radius:3px; font-size:11px; padding:1px 3px; cursor:pointer; }
   .chartbox.full { position:fixed; inset:0; z-index:40; padding:6px 10px; overflow:auto; display:flex; flex-direction:column; }
   .chartbox.full .chart { flex:1 1 auto; height:auto !important; width:100% !important; max-width:none; min-height:220px; resize:none; }
@@ -1651,9 +1658,9 @@
 </div>
 
 <div class="charts">
-  <div class="chartbox"><h3 id="t0">SPOT</h3><div class="quick" id="qk0"></div><div class="tfbox" id="tfbox0"></div><div class="lp" id="lp0"></div><div class="rg" id="rg0"></div><div class="cs" id="cs0" onclick="candleSize(0)" title="average candle height on this chart: open to close, and low to high, as a % of price">%</div><div class="dl" id="dl0" onclick="armDraw(0)" title="draw a horizontal line: click this, then click the chart. Drag the line to move it, double-click it to remove it">─</div><div class="nt" onclick="openInTab(0)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(0)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c0"></div><div class="cm" id="cm0"></div><div class="ktbot"><a class="ktlink" id="kb0" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc0"></div></div>
-  <div class="chartbox"><h3 id="t1">CE</h3><div class="quick" id="qk1"></div><div class="tfbox" id="tfbox1"></div><div class="lp" id="lp1"></div><div class="ob" id="ob1"></div><div class="mq" id="mq1"></div><div class="sd" id="sd1"></div><div class="pb" id="pb1"></div><div class="vb" id="vb1"></div><div class="cs" id="cs1" onclick="candleSize(1)" title="average candle height on this chart: open to close, and low to high, as a % of price">%</div><div class="dl" id="dl1" onclick="armDraw(1)" title="draw a horizontal line: click this, then click the chart. Drag the line to move it, double-click it to remove it">─</div><div class="nt" onclick="openInTab(1)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(1)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c1"></div><div class="cm" id="cm1"></div><div class="ktbot"><a class="ktlink" id="kb1" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc1"></div></div>
-  <div class="chartbox"><h3 id="t2">PE</h3><div class="quick" id="qk2"></div><div class="tfbox" id="tfbox2"></div><div class="lp" id="lp2"></div><div class="ob" id="ob2"></div><div class="mq" id="mq2"></div><div class="sd" id="sd2"></div><div class="pb" id="pb2"></div><div class="vb" id="vb2"></div><div class="cs" id="cs2" onclick="candleSize(2)" title="average candle height on this chart: open to close, and low to high, as a % of price">%</div><div class="dl" id="dl2" onclick="armDraw(2)" title="draw a horizontal line: click this, then click the chart. Drag the line to move it, double-click it to remove it">─</div><div class="nt" onclick="openInTab(2)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(2)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c2"></div><div class="cm" id="cm2"></div><div class="ktbot"><a class="ktlink" id="kb2" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc2"></div></div>
+  <div class="chartbox"><h3 id="t0">SPOT</h3><div class="quick" id="qk0"></div><div class="tfbox" id="tfbox0"></div><div class="cp" id="cp0" title="size of the candle under the pointer: open to close, and low to high, as a % of its open. No pointer = the last candle">—</div><div class="lp" id="lp0"></div><div class="rg" id="rg0"></div><div class="cs" id="cs0" onclick="candleSize(0)" title="average candle height on this chart: open to close, and low to high, as a % of price">%</div><div class="dl" id="dl0" onclick="armDraw(0)" title="draw a horizontal line: click this, then click the chart. Drag the line to move it, double-click it to remove it">─</div><div class="nt" onclick="openInTab(0)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(0)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c0"></div><div class="cm" id="cm0"></div><div class="ktbot"><a class="ktlink" id="kb0" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc0"></div></div>
+  <div class="chartbox"><h3 id="t1">CE</h3><div class="quick" id="qk1"></div><div class="tfbox" id="tfbox1"></div><div class="cp" id="cp1" title="size of the candle under the pointer: open to close, and low to high, as a % of its open. No pointer = the last candle">—</div><div class="lp" id="lp1"></div><div class="ob" id="ob1"></div><div class="mq" id="mq1"></div><div class="sd" id="sd1"></div><div class="pb" id="pb1"></div><div class="vb" id="vb1"></div><div class="cs" id="cs1" onclick="candleSize(1)" title="average candle height on this chart: open to close, and low to high, as a % of price">%</div><div class="dl" id="dl1" onclick="armDraw(1)" title="draw a horizontal line: click this, then click the chart. Drag the line to move it, double-click it to remove it">─</div><div class="nt" onclick="openInTab(1)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(1)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c1"></div><div class="cm" id="cm1"></div><div class="ktbot"><a class="ktlink" id="kb1" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc1"></div></div>
+  <div class="chartbox"><h3 id="t2">PE</h3><div class="quick" id="qk2"></div><div class="tfbox" id="tfbox2"></div><div class="cp" id="cp2" title="size of the candle under the pointer: open to close, and low to high, as a % of its open. No pointer = the last candle">—</div><div class="lp" id="lp2"></div><div class="ob" id="ob2"></div><div class="mq" id="mq2"></div><div class="sd" id="sd2"></div><div class="pb" id="pb2"></div><div class="vb" id="vb2"></div><div class="cs" id="cs2" onclick="candleSize(2)" title="average candle height on this chart: open to close, and low to high, as a % of price">%</div><div class="dl" id="dl2" onclick="armDraw(2)" title="draw a horizontal line: click this, then click the chart. Drag the line to move it, double-click it to remove it">─</div><div class="nt" onclick="openInTab(2)" title="open this chart in a new tab, full view">⧉</div><div class="fx" onclick="toggleFull(2)" title="full view (Esc to exit)">⛶</div><div class="chart" id="c2"></div><div class="cm" id="cm2"></div><div class="ktbot"><a class="ktlink" id="kb2" target="_blank" rel="noopener" title="open this chart in Kite">Kite ↗</a></div><div class="cfc" id="cfc2"></div></div>
 </div>
 
 <!-- THE LEFT TABS of chart screen. Empty on a normal page: the header,
@@ -2042,9 +2049,17 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
 
   <h4>brk↑ / brk↓ (breakout & breakdown alerts)</h4>
   <div>Two spot levels, defaulted to yesterday's high and low on Load (edit them freely — your value survives
-  reloads). Drawn as dashed green/red lines on the spot chart. When spot crosses: high triple-beep + BREAKOUT
-  message (up), low triple-beep + BREAKDOWN (down). Re-arms after spot pulls back ~0.05% inside. Alert only —
-  it places no orders; use a chart-click trigger if you want an automatic order at the level.</div>
+  reloads). When spot crosses: high triple-beep + BREAKOUT message (up), low triple-beep + BREAKDOWN (down).
+  Re-arms after spot pulls back ~0.05% inside. Alert only — it places no orders; use a chart-click trigger if
+  you want an automatic order at the level.<br>
+  <b>Lines:</b> while a level still sits on the yday price, no extra line is drawn — the yday line is that
+  level, and its title says <b>yday H = BRK ↑</b> / <b>yday L = BRK ↓</b>. Move a level off yday and only then
+  does its own dashed BRK line appear.</div>
+
+  <h4>% readout on each chart</h4>
+  <div>Top-left badge: the size of the candle under the pointer — <b>body</b> (open to close, green up / red
+  down) and <b>range</b> (low to high), both as a % of that candle's open. No pointer = the last candle. The
+  <b>%</b> button at the top-right gives the average for the whole chart.</div>
 
   <h4>tf (timeframe) + full view</h4>
   <div><b>Each chart has its own tf picker</b> (top-left, under the title) — so you can run a 5s CE next to a 15m
@@ -2515,6 +2530,9 @@ for (let i = 0; i < 3; i++) {
     ch.applyOptions({ width: el.clientWidth, height: el.clientHeight });
     drawDepth(i); drawOr(i);
   }).observe(el);
+  // the % of the candle under the pointer (see cpShow)
+  ch.subscribeCrosshairMove(param => cpShow(i, param));
+  el.addEventListener('mouseleave', () => cpShow(i, null));
 }
 
 /* ---------------------------------------------------------------------
@@ -3729,14 +3747,7 @@ async function load() {
   hideMenu();
   fetchMargin();
 
-  // yesterday's range lines on the spot chart
-  for (const l of ydayLines) { try { series[0].removePriceLine(l); } catch (e) {} }
-  ydayLines = [];
-  if (cfg.spot.yday) {
-    ydayLines.push(series[0].createPriceLine({ price: cfg.spot.yday.high, color: '#ef5350', lineStyle: 2, title: 'yday H' }));
-    ydayLines.push(series[0].createPriceLine({ price: cfg.spot.yday.low, color: '#26a69a', lineStyle: 2, title: 'yday L' }));
-  }
-
+  // yesterday's range lines on the spot chart (renderBrkLines draws them)
   renderBrkLines();
   updateSpot(cfg.spot.ltp);
   refreshPosition();
@@ -3752,13 +3763,48 @@ async function load() {
 let brkLines = { up: null, dn: null };
 let brkFired = { up: false, dn: false };
 let brkDefault = { up: null, dn: null };
+/*
+11/12/2026, the user's own point: the brk levels start at yesterday's high
+and low, and those two lines are already drawn as yday H and yday L. Two
+dashed lines on the same price is just noise -- the level is evident from
+the yday line.
+
+So a BRK line is drawn ONLY when the level has been moved off yday by hand.
+At the default the yday line carries the job and says so in its own title.
+The alert itself is untouched: checkBreakLevels() reads the input boxes, not
+the lines, so the beep and the BREAKOUT message still fire either way.
+*/
+/* yesterday's high and low on the spot chart. When a brk level still sits
+   on the yday price, the title says so, so one line does both jobs. */
+function renderYdayLines() {
+  if (!series[0]) return;
+  for (const l of ydayLines) { try { series[0].removePriceLine(l); } catch (e) {} }
+  ydayLines = [];
+  if (!cfg || !cfg.spot || !cfg.spot.yday) return;
+  const same = brkAtYday();
+  ydayLines.push(series[0].createPriceLine({ price: cfg.spot.yday.high, color: '#ef5350', lineStyle: 2,
+    title: same.up ? 'yday H = BRK ↑' : 'yday H' }));
+  ydayLines.push(series[0].createPriceLine({ price: cfg.spot.yday.low, color: '#26a69a', lineStyle: 2,
+    title: same.dn ? 'yday L = BRK ↓' : 'yday L' }));
+}
+function brkAtYday() {
+  const y = cfg && cfg.spot && cfg.spot.yday;
+  if (!y) return { up: false, dn: false };
+  const near = (a, b) => a > 0 && b > 0 && Math.abs(a - b) < 0.051;
+  return {
+    up: near(parseFloat(document.getElementById('brkUp').value), y.high),
+    dn: near(parseFloat(document.getElementById('brkDn').value), y.low)
+  };
+}
 function renderBrkLines() {
   if (brkLines.up) { series[0].removePriceLine(brkLines.up); brkLines.up = null; }
   if (brkLines.dn) { series[0].removePriceLine(brkLines.dn); brkLines.dn = null; }
   const up = parseFloat(document.getElementById('brkUp').value);
   const dn = parseFloat(document.getElementById('brkDn').value);
-  if (up > 0) brkLines.up = series[0].createPriceLine({ price: up, color: '#26a69a', lineStyle: 2, lineWidth: 1, title: 'BRK ↑' });
-  if (dn > 0) brkLines.dn = series[0].createPriceLine({ price: dn, color: '#ef5350', lineStyle: 2, lineWidth: 1, title: 'BRK ↓' });
+  const same = brkAtYday();
+  if (up > 0 && !same.up) brkLines.up = series[0].createPriceLine({ price: up, color: '#26a69a', lineStyle: 2, lineWidth: 1, title: 'BRK ↑' });
+  if (dn > 0 && !same.dn) brkLines.dn = series[0].createPriceLine({ price: dn, color: '#ef5350', lineStyle: 2, lineWidth: 1, title: 'BRK ↓' });
+  renderYdayLines();
 }
 document.getElementById('brkUp').onchange = () => { brkFired.up = false; renderBrkLines(); };
 document.getElementById('brkDn').onchange = () => { brkFired.dn = false; renderBrkLines(); };
@@ -10268,6 +10314,46 @@ function csStats(arr) {
     redBody: reds.length ? avg(reds.map(c => (c.open - c.close) / c.open * 100)) : null
   };
 }
+
+/* ---------------------------------------------------------------------
+% IN THE CANDLES (11/12/2026, the user's words: "need % in candles").
+
+The % button gives the average for the whole chart. This gives the single
+candle: point at any candle and the badge at its top-left says how big
+THAT candle is, as a % of its own open --
+
+  body  = open to close  (the move that was kept)
+  range = low to high    (the move that was offered)
+
+Green body = close above open, red = close below. With no pointer on the
+chart it falls back to the last candle, so the badge is never blank.
+Display only -- no gate and no order path reads it.
+--------------------------------------------------------------------- */
+function cpOne(c) {
+  if (!c || !(c.open > 0)) return '—';
+  const body = (c.close - c.open) / c.open * 100;
+  const rng = (c.high - c.low) / c.open * 100;
+  const cls = body > 0 ? 'g' : (body < 0 ? 'r' : 'd');
+  const sign = body > 0 ? '+' : '';
+  return `<span class="${cls}">${sign}${body.toFixed(2)}%</span>` +
+         `<span class="d"> body · </span>${rng.toFixed(2)}%<span class="d"> range</span>`;
+}
+
+function cpShow(slot, param) {
+  const box = document.getElementById('cp' + slot);
+  if (!box) return;
+  const arr = candleData[slot] || [];
+  let c = null;
+  if (param && param.time != null && arr.length) {
+    // the crosshair gives the bar time, so pick the candle with that time
+    c = arr.find(x => x.time === param.time) || null;
+  }
+  if (!c) c = arr.length ? arr[arr.length - 1] : null;
+  box.innerHTML = cpOne(c);
+}
+
+function cpRefresh() { for (let i = 0; i < 3; i++) cpShow(i, null); }
+setInterval(cpRefresh, 3000);
 
 function candleSize(slot) {
   const pop = document.getElementById('csPop');
