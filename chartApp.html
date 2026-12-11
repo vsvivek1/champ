@@ -217,6 +217,7 @@
   .chartbox.full .nt { display:none; }
   .depthOverlay { position:absolute; inset:0; z-index:3; pointer-events:none; }
   .orOverlay { position:absolute; inset:0; z-index:2; pointer-events:none; }
+  .pctOverlay { position:absolute; inset:0; z-index:4; pointer-events:none; }
   .chartbox .tfbox { position:absolute; z-index:6; top:24px; left:8px; font-size:11px; color:var(--dim); }
   /* per-candle % readout: how big THAT candle is, as a % of its own open */
   .chartbox .cp { position:absolute; z-index:6; top:44px; left:8px; font-size:11px; font-weight:700;
@@ -1468,6 +1469,8 @@
     <label><input type="checkbox" id="iMa" checked> MA20</label>
     <label><input type="checkbox" id="iVwap" checked> VWAP</label>
     <label title="The faint dashed R (resistance) and S (support) lines on the option charts -- the clustered swing pivots the stop trails up through. They are a map, not orders: untick to clear the chart. The guard still uses them server-side either way; hiding them changes nothing about where the stop goes."><input type="checkbox" id="iLvl" checked> R/S</label>
+    <!-- the size of each candle, written inside the candle itself -->
+    <label title="Write the size of every candle inside the candle: the body, open to close, as a % of that candle's own open. Green = closed up, red = closed down. It is left out when the candles are packed too close or the candle is too short for the number -- zoom in to see more of them. Display only."><input type="checkbox" id="iPct" checked> % in candle</label>
     <!-- OPENING RANGE SHADE. The user gives the interval; the high and low
          of the candles inside it are shaded on all three charts and the two
          edges are carried to the right as the ORH / ORL lines. Display
@@ -2057,7 +2060,10 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
   does its own dashed BRK line appear.</div>
 
   <h4>% readout on each chart</h4>
-  <div>Top-left badge: the size of the candle under the pointer — <b>body</b> (open to close, green up / red
+  <div><b>% in candle</b> (header tick, on by default): the body % is written sideways inside every candle —
+  green if it closed up, red if it closed down. A candle is skipped when the bars are packed too close or the
+  candle is shorter than the number, so zoom in to see more of them.<br>
+  Top-left badge: the size of the candle under the pointer — <b>body</b> (open to close, green up / red
   down) and <b>range</b> (low to high), both as a % of that candle's open. No pointer = the last candle. The
   <b>%</b> button at the top-right gives the average for the whole chart.</div>
 
@@ -2482,6 +2488,7 @@ const chartOpts = {
 const charts = [], series = [], volSeries = [], oiSeries = [], ma20Series = [], vwapSeries = [];
 const depthCanvas = [];
 const orCanvas = [];
+const pctCanvas = [];
 for (let i = 0; i < 3; i++) {
   const el = document.getElementById('c' + i);
   const ch = LightweightCharts.createChart(el, chartOpts);
@@ -2523,12 +2530,17 @@ for (let i = 0; i < 3; i++) {
   oc.className = 'orOverlay';
   el.appendChild(oc);
   orCanvas.push(oc);
+  // the % written inside each candle, on its own canvas above the candles
+  const pc = document.createElement('canvas');
+  pc.className = 'pctOverlay';
+  el.appendChild(pc);
+  pctCanvas.push(pc);
   // the shade is pinned to times and prices, so it has to follow a pan,
   // a zoom and a price-scale drag, not just a resize
-  ch.timeScale().subscribeVisibleLogicalRangeChange(() => drawOr(i));
+  ch.timeScale().subscribeVisibleLogicalRangeChange(() => { drawOr(i); drawPct(i); });
   new ResizeObserver(() => {
     ch.applyOptions({ width: el.clientWidth, height: el.clientHeight });
-    drawDepth(i); drawOr(i);
+    drawDepth(i); drawOr(i); drawPct(i);
   }).observe(el);
   // the % of the candle under the pointer (see cpShow)
   ch.subscribeCrosshairMove(param => cpShow(i, param));
@@ -2665,6 +2677,115 @@ function drawOr(slot) {
 }
 
 function drawOrAll() { for (let i = 0; i < 3; i++) drawOr(i); }
+
+/* ---------------------------------------------------------------------
+% INSIDE THE CANDLE (11/12/2026, the user's words: "need % in candles"
+then "inside").
+
+The number is written inside the candle itself: the body, open to close,
+as a % of that candle's own open, so it reads the same at ₹18 and at ₹400.
+Green = the candle closed up, red = it closed down.
+
+It is drawn sideways, down the candle's own column, because a candle is
+only a few pixels wide. A candle is skipped when there is no room for the
+number -- bars packed closer than 9px, or a candle shorter than the text
+-- so zooming in shows more of them. Untick "% in candle" to switch it off.
+
+Display only. No gate and no order path reads any of this.
+--------------------------------------------------------------------- */
+function drawPct(slot) {
+  const pc = pctCanvas[slot]; if (!pc) return;
+  const el = pc.parentElement;
+  const w = el.clientWidth, h = el.clientHeight;
+  if (pc.width != w || pc.height != h) { pc.width = w; pc.height = h; }
+  const ctx = pc.getContext('2d');
+  ctx.clearRect(0, 0, w, h);
+  const on = document.getElementById('iPct');
+  if (on && !on.checked) return;
+
+  const arr = candleData[slot] || [];
+  if (!arr.length) return;
+  const ts = charts[slot].timeScale();
+  let bs = 0;
+  try { bs = ts.options().barSpacing || 0; } catch (e) {}
+
+  let psw = 0;
+  try { psw = charts[slot].priceScale('right').width(); } catch (e) {}
+  const right = Math.max(0, w - psw);       // never paint over the price axis
+
+  let range = null;
+  try { range = ts.getVisibleLogicalRange(); } catch (e) {}
+  const from = range ? Math.max(0, Math.floor(range.from)) : 0;
+  const to = range ? Math.min(arr.length - 1, Math.ceil(range.to)) : arr.length - 1;
+
+  ctx.font = '700 10px sans-serif';
+  ctx.textBaseline = 'middle';
+  const paint = (txt, x, y, body, sideways) => {
+    ctx.save();
+    ctx.translate(x, y);
+    if (sideways) ctx.rotate(-Math.PI / 2);
+    ctx.textAlign = 'center';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(14,19,32,0.92)';   // a dark outline, so it reads over anything
+    ctx.strokeText(txt, 0, 0);
+    ctx.fillStyle = body > 0 ? '#9ff3d0' : (body < 0 ? '#ffc2c8' : '#cfd6e4');
+    ctx.fillText(txt, 0, 0);
+    ctx.restore();
+  };
+
+  // every visible candle, with its pixel column
+  const vis = [];
+  for (let i = from; i <= to; i++) {
+    const c = arr[i];
+    if (!c || !(c.open > 0)) continue;
+    const x = ts.timeToCoordinate(c.time);
+    if (x == null || x < 12 || x > right - 6) continue;
+    const yHi = series[slot].priceToCoordinate(c.high);
+    const yLo = series[slot].priceToCoordinate(c.low);
+    if (yHi == null || yLo == null) continue;
+    const body = (c.close - c.open) / c.open * 100;
+    const txt = (body > 0 ? '+' : '') + body.toFixed(1) + '%';
+    vis.push({ x, top: Math.min(yHi, yLo), bot: Math.max(yHi, yLo), body, txt,
+               tw: ctx.measureText(txt).width });
+  }
+  if (!vis.length) return;
+
+  // taken pixel columns, so two numbers never sit on top of each other
+  const taken = [];
+  const free = (x0, x1) => !taken.some(t => x1 > t[0] && x0 < t[1]);
+  const hold = (x0, x1) => taken.push([x0, x1]);
+
+  // 1. zoomed in and the candle is tall enough -> the number goes INSIDE it,
+  //    written sideways down the candle's own column
+  const left = [];
+  for (const v of vis) {
+    if (bs >= 9 && v.bot - v.top >= v.tw + 6 && free(v.x - 6, v.x + 6)) {
+      paint(v.txt, v.x, (v.top + v.bot) / 2, v.body, true);
+      hold(v.x - 6, v.x + 6);
+    } else left.push(v);
+  }
+
+  /*
+  2. On a full day the candles are a few pixels tall and nothing fits inside
+  them, so the number would never show. The big candles are the ones worth
+  reading, so what is left is labelled biggest-first, just over the candle,
+  and a label is dropped when its place is already taken. Zoom in and every
+  candle gets its own number from step 1.
+  */
+  left.sort((a, b) => Math.abs(b.body) - Math.abs(a.body));
+  let put = 0;
+  for (const v of left) {
+    if (put >= 30) break;
+    if (Math.abs(v.body) < 0.05) break;
+    const half = v.tw / 2 + 3;
+    if (!free(v.x - half, v.x + half)) continue;
+    const y = Math.max(8, v.top - 8);
+    paint(v.txt, v.x, y, v.body, false);
+    hold(v.x - half, v.x + half);
+    put++;
+  }
+}
+function drawPctAll() { for (let i = 0; i < 3; i++) drawPct(i); }
 
 /* the interval is the user's, so it survives a reload */
 document.addEventListener('DOMContentLoaded', () => {
@@ -3125,7 +3246,7 @@ async function loadSlot(slot) {
   recomputeIndicators(slot);
   applySignalMarkers(slot);      // B/S marks re-bucket to this chart's tf
   charts[slot].timeScale().fitContent();
-  drawOr(slot);
+  drawOr(slot); drawPct(slot);
   restoreMyLines(slot);           // the series is new, my lines are drawn again
   renderCommentary();
   applyChartFilter();
@@ -4804,7 +4925,7 @@ function onTick(token, ltp, ts, vol, oi) {
   renderDayLines(slot);
   renderMeanLine(slot);           // the mean moves with every tick
   if (slot == 0) rangeWatch(0);   // the index box: warn inside it, alarm outside it
-  drawOr(slot);              // the range is still forming while inside the interval
+  drawOr(slot); drawPct(slot);   // the range is still forming while inside the interval
   liveIndicatorTick(slot, c);
   checkLlReversal(slot, c);
 }
@@ -10352,7 +10473,8 @@ function cpShow(slot, param) {
   box.innerHTML = cpOne(c);
 }
 
-function cpRefresh() { for (let i = 0; i < 3; i++) cpShow(i, null); }
+function cpRefresh() { for (let i = 0; i < 3; i++) { cpShow(i, null); drawPct(i); } }
+document.getElementById('iPct').onchange = drawPctAll;
 setInterval(cpRefresh, 3000);
 
 function candleSize(slot) {
