@@ -324,6 +324,7 @@ function setChartedTokens(tokens) {
     const needed = new Set(spotTriggers.flatMap(t => [Number(t.spotToken), Number(t.token)]));
     for (const t of heldTokens) needed.add(Number(t));   // an open position keeps its ticks
     for (const t of guardTokens) needed.add(Number(t));  // the guard watches its own tokens
+    for (const t of atmWatchTokens) needed.add(Number(t)); // the OI detector's ATM +- N band
     const old = chartedTokens.filter(t => !tokens.includes(t) && !needed.has(Number(t)));
     chartedTokens = tokens;
     try { if (old.length) ticker.unsubscribe(old); } catch (e) { /* ignore */ }
@@ -4248,6 +4249,20 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
                       : ' — normal pace'))
     });
 
+    /*
+    WRITERS BUILDING -- see blockWriters in OI_DEFAULTS. CE buys only:
+    a PE under the same tape is the other side of the trade.
+    */
+    {
+        const oc = readOiCfg();
+        const wb = oc.blockWriters !== false && stTok && /CE$/.test(tradingsymbol || '')
+            ? writersBuilding(stTok, oc) : null;
+        if (oc.blockWriters !== false && tradingsymbol && /CE$/.test(tradingsymbol)) {
+            add('writers', `No CE buy while writers build (OI up, price down over ${oc.writersLookMin}m)`,
+                !!wb, wb ? wb.why : 'OI not rising into a falling price (or no OI history yet)');
+        }
+    }
+
     for (const c of chk) if (RULE_THEORY[c.code]) c.theory = RULE_THEORY[c.code];
 
     /*
@@ -5578,13 +5593,14 @@ const OI_LOG_FILE = dataFile('oiLog.json');
 
 const OI_DEFAULTS = {
     enabled: true,      // detect and log
-    autoBuy: false,     // place a real BUY on a fire -- OFF until the log earns it
+    autoBuy: true,      // place a real BUY on a fire -- ON from 12/12/2026, user's choice ("auto-buy always on")
+    autoBuyClearOnly: true, // ...but only on a CLEAR fire, never on a bare 'maybe'
     lookMin: 5,         // minutes back to measure the OI and price change over
     oiDropPct: 3,       // OI must be at least this much LOWER than lookMin ago
     pxUpPct: 1.5,       // and price at least this much HIGHER
     cooldownMin: 10,    // per symbol, so one unwind is not twenty signals
     minRR: 2,           // skip the fire if the partial at the resistance pays less
-    quantity: 0,        // 0 = one lot
+    quantity: 0,        // 0 = max whole lots the live cash buys (risk-capped); >0 = fixed qty
     /*
     A CLEAR UNWIND (07/12/2026, user's instruction: "time break hour break
     or number of trade break shall not applicable to clear short covering
@@ -5609,7 +5625,46 @@ const OI_DEFAULTS = {
     */
     clearOiDropPct: 6,  // a CLEAR unwind: OI down at least this much
     clearPxUpPct: 3,    // and price up at least this much
-    clearOpenMin: 15    // minutes a clear fire keeps every veto off
+    clearOpenMin: 15,   // minutes a clear fire keeps every veto off
+    /*
+    THE SLOW UNWIND (11/12/2026). NIFTY 26250 CE: OI 5.5M -> 3.5M while
+    price went 13 -> 50 over ~110 minutes. That is only about -2% OI per
+    5 minutes, so the 5-minute window above never saw it. Over 30 minutes
+    the same move is about -12% OI and +44% price. So a second, slower
+    window: OI down slowOiDropPct AND price up slowPxUpPct over
+    slowLookMin. It counts as CLEAR on its own numbers (the R check below
+    still applies when clearNeedRR is on).
+    */
+    slowLookMin: 30,
+    slowOiDropPct: 10,
+    slowPxUpPct: 10,
+    clearNeedRR: true,  // a clear fire also needs rr >= minRR (on 11/12 this vetoed all 4 clear-sized fires)
+    /*
+    WATCH ATM +-N WITHOUT A CHART. The detector only sees tokens that tick,
+    and only charted / held / armed tokens used to tick -- so 26250 CE was
+    never checked on 11/12. These indices get CE+PE at ATM +- watchAtm,
+    nearest expiry, re-centred every minute.
+    */
+    watchIndices: ['NIFTY'],
+    watchAtm: 5,
+    /*
+    WRITERS BUILDING: on 11/12 the morning 26200/26250 CE buys (15 trades,
+    net -10.5k) were all taken while OI rose and price fell -- writers
+    adding, the mirror of short covering. Block a CE BUY while, over
+    writersLookMin, OI is up writersOiUpPct AND price is down
+    writersPxDownPct. A clear short covering fire still opens it.
+    */
+    blockWriters: true,
+    writersLookMin: 30,
+    writersOiUpPct: 5,
+    writersPxDownPct: 5,
+    /*
+    QUICK EXIT for an OI auto-buy: 11/12's log said a fire held 5m paid
+    (+28% summed, 8W/11L), held 15m lost (-20%), held 30m lost 12 of 13.
+    So an auto-buy is sold exitAfterMin minutes after the fill, unless the
+    stop got it first. 0 = no time exit.
+    */
+    exitAfterMin: 5
 };
 
 let oiCfgCache = null, oiCfgAt = 0;
@@ -5708,6 +5763,67 @@ function clearShortCoverNow(token) {
     const age = Math.floor(Date.now() / 60000) - f.min;
     if (age < 0 || age > open) return null;
     return { ...f, age };
+}
+
+/*
+Writers adding on this strike? OI up writersOiUpPct AND price down
+writersPxDownPct over writersLookMin, from the detector's own series.
+Returns { dOi, dPx, why } or null.
+*/
+function writersBuilding(token, cfg) {
+    const a = oiSeries.get(Number(token));
+    if (!a || a.length < 2) return null;
+    const now = a[a.length - 1];
+    const past = [...a].reverse().find(s => now.min - s.min >= cfg.writersLookMin);
+    if (!past || !(past.oi > 0) || !(past.ltp > 0)) return null;
+    const dOi = +(((now.oi - past.oi) / past.oi) * 100).toFixed(2);
+    const dPx = +(((now.ltp - past.ltp) / past.ltp) * 100).toFixed(2);
+    if (dOi >= cfg.writersOiUpPct && dPx <= -cfg.writersPxDownPct)
+        return { dOi, dPx, why: `OI +${dOi}%, price ${dPx}% over ${cfg.writersLookMin}m — writers are adding` };
+    return null;
+}
+
+/*
+The ATM +- N watch (see watchAtm in OI_DEFAULTS). Re-centred once a
+minute off the index spot tick; tokens that drift out of the band are
+unsubscribed unless something else still needs them.
+*/
+const atmWatchTokens = new Set();
+function refreshAtmWatch() {
+    if (!ticker) return;
+    const cfg = readOiCfg();
+    const n = Math.max(0, Number(cfg.watchAtm) || 0);
+    const want = new Set();
+    for (const key of [].concat(cfg.watchIndices || [])) {
+        const idx = INDICES[key];
+        if (!idx || !idx.spotToken) continue;
+        want.add(Number(idx.spotToken));          // the spot has to tick to find ATM
+        const spot = lastLtpByToken.get(Number(idx.spotToken));
+        if (!(spot > 0) || !cfg.enabled || n == 0) continue;
+        for (let k = -n; k <= n; k++) {
+            const r = resolveOptions(key, spot, k);
+            if (!r) continue;
+            if (r.ce) want.add(Number(r.ce.instrument_token));
+            if (r.pe) want.add(Number(r.pe.instrument_token));
+        }
+    }
+    const add = [...want].filter(t => !atmWatchTokens.has(t));
+    const keep = new Set([...chartedTokens.map(Number), ...heldTokens, ...guardTokens,
+        ...spotTriggers.flatMap(t => [Number(t.spotToken), Number(t.token)])]);
+    const drop = [...atmWatchTokens].filter(t => !want.has(t));
+    atmWatchTokens.clear();
+    for (const t of want) atmWatchTokens.add(t);
+    try {
+        if (add.length) { ticker.subscribe(add); ticker.setMode(ticker.modeFull, add); }
+        const un = drop.filter(t => !keep.has(t));
+        if (un.length) ticker.unsubscribe(un);
+    } catch (e) { console.log('⚠️ ATM watch subscribe failed', e.message || e); }
+}
+function resubscribeAtmWatch() {
+    const toks = [...atmWatchTokens];
+    if (!toks.length) return;
+    try { ticker.subscribe(toks); ticker.setMode(ticker.modeFull, toks); }
+    catch (e) { console.log('⚠️ ATM watch subscribe failed', e.message || e); }
 }
 
 function pushOiSample(token, ltp, oi) {
@@ -6388,12 +6504,28 @@ async function checkOiSignal(token, ltp, oi) {
 
     const inst = instByToken.get(token);
     if (!inst) return;                                 // spot, or an unknown token
-    const past = [...a].reverse().find(s => now.min - s.min >= cfg.lookMin);
-    if (!past || !(past.oi > 0)) return;
-
-    const dOi = +(((now.oi - past.oi) / past.oi) * 100).toFixed(2);
-    const dPx = +(((now.ltp - past.ltp) / past.ltp) * 100).toFixed(2);
-    if (!(dOi <= -cfg.oiDropPct && dPx >= cfg.pxUpPct)) return;
+    /*
+    Two windows: the fast one (lookMin, usually 5m) and the slow one
+    (slowLookMin, usually 30m). Fast is tried first; the slow one only
+    speaks when the fast one is quiet, so one unwind is one fire.
+    */
+    const measure = look => {
+        const past = [...a].reverse().find(s => now.min - s.min >= look);
+        if (!past || !(past.oi > 0) || !(past.ltp > 0)) return null;
+        return {
+            past, look,
+            dOi: +(((now.oi - past.oi) / past.oi) * 100).toFixed(2),
+            dPx: +(((now.ltp - past.ltp) / past.ltp) * 100).toFixed(2)
+        };
+    };
+    let w = measure(cfg.lookMin), slow = false;
+    if (!(w && w.dOi <= -cfg.oiDropPct && w.dPx >= cfg.pxUpPct)) {
+        w = cfg.slowLookMin > 0 ? measure(cfg.slowLookMin) : null;
+        if (!(w && w.dOi <= -cfg.slowOiDropPct && w.dPx >= cfg.slowPxUpPct)) return;
+        slow = true;
+    }
+    const { past, dOi, dPx } = w;
+    const lookUsed = w.look;
 
     const fired = oiLastFire.get(token);
     if (fired != null && now.min - fired < cfg.cooldownMin) return;
@@ -6418,9 +6550,11 @@ async function checkOiSignal(token, ltp, oi) {
     A clear one switches off EVERY veto on this strike for clearOpenMin --
     see SC_OPEN. The higher bar and the reasoning are in OI_DEFAULTS.
     */
-    const clear = dOi <= -cfg.clearOiDropPct && dPx >= cfg.clearPxUpPct
-        && rr != null && rr >= cfg.minRR;
-    const clearWhy = `OI ${dOi}%, price +${dPx}% over ${cfg.lookMin}m, ${rr}R`;
+    const bigEnough = slow
+        || (dOi <= -cfg.clearOiDropPct && dPx >= cfg.clearPxUpPct);
+    const rrOk = cfg.clearNeedRR === false || (rr != null && rr >= cfg.minRR);
+    const clear = bigEnough && rrOk;
+    const clearWhy = `OI ${dOi}%, price +${dPx}% over ${lookUsed}m, ${rr}R`;
     if (clear) {
         markClearShortCover(token, clearWhy);
         console.log(`\u{1F513} CLEAR short covering ${inst.tradingsymbol} — ${clearWhy}`
@@ -6431,17 +6565,19 @@ async function checkOiSignal(token, ltp, oi) {
         at: dayjs().format('YYYY-MM-DD HH:mm:ss'), date: dayjs().format('YYYY-MM-DD'),
         min: now.min, token, tradingsymbol: inst.tradingsymbol,
         ltp: +ltp.toFixed(2), oi: now.oi, oiWas: past.oi, dOi, dPx,
-        lookMin: cfg.lookMin, stop, target, rr, stopWhy: why,
+        lookMin: lookUsed, slow, stop, target, rr, stopWhy: why,
         skipped: thin ? `rr ${rr} under ${cfg.minRR}` : null, bought: false, orderIds: [],
         clear, clearWhy: clear ? clearWhy : null
     };
 
     console.log(`📉 OI SIGNAL ${inst.tradingsymbol}: OI ${dOi}% (${past.oi} → ${now.oi}) `
-        + `while price ${dPx > 0 ? '+' : ''}${dPx}% to ${ltp} over ${cfg.lookMin}m`
+        + `while price ${dPx > 0 ? '+' : ''}${dPx}% to ${ltp} over ${lookUsed}m${slow ? ' (slow window)' : ''}`
         + (rr != null ? ` — stop ${stop}, partial ${target}, ${rr}R` : ' — no levels yet')
         + (thin ? ` — SKIPPED, ${row.skipped}` : ''));
 
-    if (cfg.autoBuy && !thin) {
+    if (cfg.autoBuy && !thin && cfg.autoBuyClearOnly !== false && !clear) {
+        row.skipped = 'not clear — auto-buy takes clear fires only';
+    } else if (cfg.autoBuy && !thin) {
         const g = noTradeChecks({ premium: ltp, tradingsymbol: inst.tradingsymbol });
         if (g.blocked) {
             row.skipped = 'NO TRADE: ' + g.blockers.map(b => b.label).join(' | ');
@@ -6449,7 +6585,26 @@ async function checkOiSignal(token, ltp, oi) {
         } else {
             try {
                 const lot = lotSizeByToken.get(token) || 1;
+                /*
+                MAX LOTS THE CASH BUYS (12/12/2026, user: "max lot with
+                amount"). quantity 0 = as many whole lots as Kite's live
+                balance pays for at the order's limit price (ltp +2%), then
+                the same riskCappedQty cap a hand click gets. quantity > 0
+                still means that fixed size.
+                */
                 let qty = cfg.quantity > 0 ? cfg.quantity : lot;
+                if (!(cfg.quantity > 0)) {
+                    const m = await kite.getMargins();
+                    const cash = (m.equity && m.equity.available && m.equity.available.live_balance != null)
+                        ? m.equity.available.live_balance : (m.equity ? m.equity.net : 0);
+                    const px = roundToTick(ltp * 1.02);
+                    qty = Math.floor(cash / (px * lot)) * lot;
+                    const rc = riskCappedQty({ price: px, lot, token, qty, cash });
+                    if (rc.capped) console.log(`📐 OI signal ${inst.tradingsymbol}: risk cap — ${rc.why}`);
+                    qty = rc.qty;
+                    if (!(qty >= lot)) throw new Error(`cash ₹${Math.round(cash)} does not buy one lot at ${px}`);
+                    console.log(`💰 OI signal ${inst.tradingsymbol}: cash ₹${Math.round(cash)} → ${qty} qty (${qty / lot} lots)`);
+                }
                 // chop warning: the signal still buys, but at half size (min one lot)
                 if (g.halfQty) {
                     const was = qty;
@@ -6465,6 +6620,17 @@ async function checkOiSignal(token, ltp, oi) {
                 }, lot);
                 row.bought = true; row.quantity = qty;
                 console.log(`🟩 OI SIGNAL BUY ${qty} ${inst.tradingsymbol} @ ~${ltp} → ${row.orderIds.join(',')}`);
+                if (cfg.exitAfterMin > 0) {
+                    row.exitAfterMin = cfg.exitAfterMin;
+                    const sym = inst.tradingsymbol;
+                    // in memory only: a restart inside these minutes loses
+                    // the timer, and the stop is left to do the job
+                    setTimeout(() => {
+                        console.log(`⏱ OI signal ${sym}: ${cfg.exitAfterMin}m up — selling`);
+                        exitAllLongs(sym, `OI signal ${cfg.exitAfterMin}m time exit`).catch(e =>
+                            console.log(`❌ OI time exit ${sym} failed`, e.message || e));
+                    }, cfg.exitAfterMin * 60000);
+                }
             } catch (e) {
                 row.skipped = 'order failed: ' + String(e.message || e);
                 console.log(`❌ OI signal BUY failed ${inst.tradingsymbol}`, e.message || e);
@@ -8121,6 +8287,7 @@ async function main() {
     if (ALERTS_ON) initAlerts();
     else console.log('📱 phone alerts off in mock mode (CHART_MOCK_ALERTS=1 to keep them)');
     setInterval(checkNakedPositions, 30000);
+    setInterval(refreshAtmWatch, 60000);   // OI detector: NIFTY ATM +- N, no chart needed
 
     ticker.connect();
     ticker.on("connect", () => {
@@ -8129,6 +8296,8 @@ async function main() {
         subscribeTriggerTokens(); // restored triggers must fire even before anyone presses Load
         subscribeHeld();
         subscribeGuard();         // a subscribe sent while the socket was down is lost
+        resubscribeAtmWatch();
+        refreshAtmWatch();
     });
     ticker.on("ticks", ticks => {
         for (const t of ticks) {
@@ -9681,10 +9850,18 @@ async function main() {
         const num = { lookMin: [1, 60], oiDropPct: [0.1, 50], pxUpPct: [0.1, 50],
                       cooldownMin: [0, 240], minRR: [0, 10], quantity: [0, 10000],
                       clearOiDropPct: [0.1, 90], clearPxUpPct: [0.1, 90],
-                      clearOpenMin: [0, 120] };
+                      clearOpenMin: [0, 120],
+                      slowLookMin: [0, 85], slowOiDropPct: [0.1, 90], slowPxUpPct: [0.1, 500],
+                      watchAtm: [0, 10], writersLookMin: [1, 85], writersOiUpPct: [0.1, 500],
+                      writersPxDownPct: [0.1, 90], exitAfterMin: [0, 120] };
         for (const k of Object.keys(OI_DEFAULTS)) {
             if (!(k in body)) continue;
-            if (k == 'enabled' || k == 'autoBuy') { s[k] = !!body[k]; continue; }
+            if (k == 'enabled' || k == 'autoBuy' || k == 'clearNeedRR' || k == 'blockWriters' || k == 'autoBuyClearOnly') { s[k] = !!body[k]; continue; }
+            if (k == 'watchIndices') {
+                const v = [].concat(body[k] || []).map(String).filter(x => INDICES[x]);
+                s[k] = v; continue;
+            }
+            if (!num[k]) continue;
             const v = Number(body[k]);
             const [lo, hi] = num[k];
             if (!(v >= lo && v <= hi)) return res.status(400).json({ error: `${k} must be ${lo}-${hi}` });
