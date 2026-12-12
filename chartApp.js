@@ -5600,7 +5600,7 @@ const OI_DEFAULTS = {
     pxUpPct: 1.5,       // and price at least this much HIGHER
     cooldownMin: 10,    // per symbol, so one unwind is not twenty signals
     minRR: 2,           // skip the fire if the partial at the resistance pays less
-    quantity: 0,        // 0 = one lot
+    quantity: 0,        // 0 = max whole lots the live cash buys (risk-capped); >0 = fixed qty
     /*
     A CLEAR UNWIND (07/12/2026, user's instruction: "time break hour break
     or number of trade break shall not applicable to clear short covering
@@ -6585,7 +6585,26 @@ async function checkOiSignal(token, ltp, oi) {
         } else {
             try {
                 const lot = lotSizeByToken.get(token) || 1;
+                /*
+                MAX LOTS THE CASH BUYS (12/12/2026, user: "max lot with
+                amount"). quantity 0 = as many whole lots as Kite's live
+                balance pays for at the order's limit price (ltp +2%), then
+                the same riskCappedQty cap a hand click gets. quantity > 0
+                still means that fixed size.
+                */
                 let qty = cfg.quantity > 0 ? cfg.quantity : lot;
+                if (!(cfg.quantity > 0)) {
+                    const m = await kite.getMargins();
+                    const cash = (m.equity && m.equity.available && m.equity.available.live_balance != null)
+                        ? m.equity.available.live_balance : (m.equity ? m.equity.net : 0);
+                    const px = roundToTick(ltp * 1.02);
+                    qty = Math.floor(cash / (px * lot)) * lot;
+                    const rc = riskCappedQty({ price: px, lot, token, qty, cash });
+                    if (rc.capped) console.log(`📐 OI signal ${inst.tradingsymbol}: risk cap — ${rc.why}`);
+                    qty = rc.qty;
+                    if (!(qty >= lot)) throw new Error(`cash ₹${Math.round(cash)} does not buy one lot at ${px}`);
+                    console.log(`💰 OI signal ${inst.tradingsymbol}: cash ₹${Math.round(cash)} → ${qty} qty (${qty / lot} lots)`);
+                }
                 // chop warning: the signal still buys, but at half size (min one lot)
                 if (g.halfQty) {
                     const was = qty;
