@@ -5593,7 +5593,8 @@ const OI_LOG_FILE = dataFile('oiLog.json');
 
 const OI_DEFAULTS = {
     enabled: true,      // detect and log
-    autoBuy: false,     // place a real BUY on a fire -- OFF until the log earns it
+    autoBuy: true,      // place a real BUY on a fire -- ON from 12/12/2026, user's choice ("auto-buy always on")
+    autoBuyClearOnly: true, // ...but only on a CLEAR fire, never on a bare 'maybe'
     lookMin: 5,         // minutes back to measure the OI and price change over
     oiDropPct: 3,       // OI must be at least this much LOWER than lookMin ago
     pxUpPct: 1.5,       // and price at least this much HIGHER
@@ -6574,7 +6575,9 @@ async function checkOiSignal(token, ltp, oi) {
         + (rr != null ? ` — stop ${stop}, partial ${target}, ${rr}R` : ' — no levels yet')
         + (thin ? ` — SKIPPED, ${row.skipped}` : ''));
 
-    if (cfg.autoBuy && !thin) {
+    if (cfg.autoBuy && !thin && cfg.autoBuyClearOnly !== false && !clear) {
+        row.skipped = 'not clear — auto-buy takes clear fires only';
+    } else if (cfg.autoBuy && !thin) {
         const g = noTradeChecks({ premium: ltp, tradingsymbol: inst.tradingsymbol });
         if (g.blocked) {
             row.skipped = 'NO TRADE: ' + g.blockers.map(b => b.label).join(' | ');
@@ -9834,7 +9837,7 @@ async function main() {
                       writersPxDownPct: [0.1, 90], exitAfterMin: [0, 120] };
         for (const k of Object.keys(OI_DEFAULTS)) {
             if (!(k in body)) continue;
-            if (k == 'enabled' || k == 'autoBuy' || k == 'clearNeedRR' || k == 'blockWriters') { s[k] = !!body[k]; continue; }
+            if (k == 'enabled' || k == 'autoBuy' || k == 'clearNeedRR' || k == 'blockWriters' || k == 'autoBuyClearOnly') { s[k] = !!body[k]; continue; }
             if (k == 'watchIndices') {
                 const v = [].concat(body[k] || []).map(String).filter(x => INDICES[x]);
                 s[k] = v; continue;
