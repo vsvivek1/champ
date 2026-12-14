@@ -57,7 +57,7 @@ const DEFAULTS = {
     refuse all of them. Their vetoes are waived in chartApp.js --
     WAIVED_BY_KIND says exactly which ones and what is never waived.
     */
-    kinds: ['bounce', 'break', 'coil', 'speedgreen', 'holdlow'],
+    kinds: ['bounce', 'break', 'coil', 'speedgreen', 'holdlow', 'shortcover'],
     /*
     minRR and minTouches are measured against a horizontal level, so they
     only mean something for a setup that HAS one. A coil release has no

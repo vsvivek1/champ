@@ -2445,11 +2445,14 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
   there is no measured target above them and no touch count. Their R rule is switched off for this reason.
   <ul>
   <li><b>speedgreen</b> &mdash; the option is moving at least <b>2x its own recent pace</b> (last 15 seconds against
-  the 100 seconds before it) <b>and</b> the minute in progress is green. It reads the <i>running</i> minute on
+  the 100 seconds before it) <b>and</b> the minute in progress is green <b>and OI is falling</b> (down 0.2%+ in 3 min). It reads the <i>running</i> minute on
   purpose: by the time a 2x minute has closed, the move it was reporting is already paid for.</li>
   <li><b>holdlow</b> &mdash; at least <b>3 red candles in a row</b>, and then their lowest low <b>holds for 3
   minutes</b>. "Holds" is tested on the low of each of those 3 bars, not on the close. Touching the low again is
-  still a hold; trading below it is not, and then the setup is dead.</li>
+  still a hold; trading below it is not, and then the setup is dead. It also needs <b>OI falling</b> over the hold
+  and <b>volume rising</b> (the last hold bar trades more than the hold bars before it).</li>
+  <li><b>shortcover</b> &mdash; price up 1%+ while OI falls 2.5%+ over 5 minutes, on a green candle (thresholds from oiSignals.json).</li>
+  <li><b>break</b> now needs <b>volume</b>: the breaking candle trades 1.5x the average or more.</li>
   </ul>
   <b>These two are defined by the very thing some gates veto</b>, so running them through the full gate is not
   caution, it is a contradiction. A speed burst <i>is</i> a steep bar. A base <i>is</i> chop with red bars behind it.

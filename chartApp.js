@@ -4038,6 +4038,8 @@ function levelMoneyBlockers(g) {
 const WAIVED_BY_KIND = {
     speedgreen: ['chop', 'wrongway', 'steep', 'redcandle', 'dead', 'thin', 'lunch', 'late', 'open', 'impulse'],
     holdlow:    ['chop', 'wrongway', 'steep', 'redcandle', 'dead', 'thin', 'lunch', 'late', 'open', 'impulse'],
+    // 14/12/2026: short covering fires on OI and price, not off a level
+    shortcover: ['chop', 'wrongway', 'steep', 'redcandle', 'dead', 'thin', 'lunch', 'late', 'open', 'impulse'],
 };
 
 /* ---------------------------------------------------------------------
@@ -6553,6 +6555,19 @@ const SETUP_DEFAULTS = {
     // speedgreen: the option moving this many times its own recent pace
     // while the minute in progress is green
     speedMult: 2,
+    /*
+    VOLUME AND OI CONFIRMATION (14/12/2026, asked for: "break should have
+    volume confirmation, speed green must have oi falling, hold low has oi
+    falling and volume rising, now need for short covering also").
+      breakVolMult   break: the breaking candle's volume >= this x the average
+      oiFallMin      speedgreen / holdlow: OI is compared with this many
+                     minutes back
+      oiFallPct      ... and must be down by at least this %
+    No OI data yet (restart, spot) = not confirmed = no setup.
+    */
+    breakVolMult: 1.5,
+    oiFallMin: 3,
+    oiFallPct: 0.2,
 
     // holdlow: this many red candles in a row, whose lowest low then holds
     // for this many completed minutes
@@ -6857,6 +6872,18 @@ async function checkSetups(token, ltp) {
     }
 
     const hits = [];
+    /*
+    OI change in % from `back` minutes before minute `atMin` up to atMin.
+    null = not enough OI data, which counts as NOT confirmed.
+    */
+    const oiRows = oiSeries.get(Number(token)) || [];
+    const oiAt = m => { const r = [...oiRows].reverse().find(x => x.min <= m); return r && r.oi > 0 ? r : null; };
+    const oiChg = (atMin, back) => {
+        const a = oiAt(atMin), b = oiAt(atMin - back);
+        if (!a || !b || a.min == b.min) return null;
+        return +(((a.oi - b.oi) / b.oi) * 100).toFixed(2);
+    };
+    const oiFalling = (atMin, back) => { const d = oiChg(atMin, back); return d != null && d <= -cfg.oiFallPct; };
     const sup = speedOnly ? null : pickSupport(lv, last.close);
     // average volume of every completed bar before the signal bar
     const avgVol = c.length > 1
@@ -6891,11 +6918,13 @@ async function checkSetups(token, ltp) {
     }
     const below = speedOnly ? [] : lv.resistances.filter(L => L.price < last.close);
     const R = below[below.length - 1];
+    const breakVolOk = avgVol > 0 && (last.volume || 0) >= cfg.breakVolMult * avgVol;
     if (R && R.touches >= cfg.minTouches
         && last.close >= R.price * (1 + cfg.breakClearPct / 100)
-        && prev.close < R.price) {
+        && prev.close < R.price && breakVolOk) {
         hits.push({ kind: 'break', level: R.price, touches: R.touches,
-            what: `closed ${last.close} — ${cfg.breakClearPct}% clear of ${R.price} (${R.touches}t)` });
+            what: `closed ${last.close} — ${cfg.breakClearPct}% clear of ${R.price} (${R.touches}t)`
+                + ` on volume ${(last.volume / avgVol).toFixed(1)}x the average` });
     }
 
     /*
@@ -6936,10 +6965,12 @@ async function checkSetups(token, ltp) {
     time a 2x minute has closed the move it was reporting is already paid
     for.
     */
-    if (burst) {
+    const spOi = burst ? oiChg(min, cfg.oiFallMin) : null;
+    if (burst && oiFalling(min, cfg.oiFallMin)) {
         const pct = liveBar.open > 0 ? +(((liveBar.close - liveBar.open) / liveBar.open) * 100).toFixed(1) : 0;
         hits.push({ kind: 'speedgreen', level: liveBar.open, touches: null,
-            what: `moving ${sp}x its own pace and this minute is green: ${liveBar.open} → ${liveBar.close} (+${pct}%)` });
+            what: `moving ${sp}x its own pace and this minute is green: ${liveBar.open} → ${liveBar.close} (+${pct}%)`
+                + `, OI ${spOi}% in ${cfg.oiFallMin}m` });
     }
 
     /*
@@ -6966,12 +6997,39 @@ async function checkSetups(token, ltp) {
         const redBars = before.slice(before.length - n);
         const low = +Math.min(...redBars.map(b => b.low)).toFixed(2);
         if (holdBars.some(b => b.low < low)) return null;      // it broke
-        return { n, low, holdBars };
+        // OI falling across the hold, last completed minute vs before the hold
+        const d = oiChg(min - 1, Math.max(cfg.holdMin, cfg.oiFallMin));
+        if (!(d != null && d <= -cfg.oiFallPct)) return null;
+        // volume rising: the last hold bar trades more than the hold bars before it
+        const lastV = holdBars[holdBars.length - 1].volume || 0;
+        const restV = holdBars.slice(0, -1).reduce((a, b) => a + (b.volume || 0), 0) / Math.max(1, holdBars.length - 1);
+        if (!(lastV > restV)) return null;
+        return { n, low, holdBars, d, vx: restV > 0 ? +(lastV / restV).toFixed(1) : null };
     })();
     if (run) {
         hits.push({ kind: 'holdlow', level: run.low, touches: run.n,
             what: `${run.n} red candles down to ${run.low}, held for ${cfg.holdMin} min`
-                + ` (lows ${run.holdBars.map(b => b.low).join(', ')})` });
+                + ` (lows ${run.holdBars.map(b => b.low).join(', ')})`
+                + `, OI ${run.d}%, volume rising${run.vx ? ` ${run.vx}x` : ''}` });
+    }
+
+    /*
+    SHORT COVERING (14/12/2026): price up and OI down over the last
+    lookMin minutes, the same thresholds as the OI signal (oiSignals.json:
+    oiDropPct, pxUpPct, lookMin), on the last completed minute. Writers
+    buying back their shorts. Goes to the autopilot as kind 'shortcover'.
+    */
+    if (!speedOnly) {
+        const oc = readOiCfg();
+        const a = oiAt(min - 1), b = oiAt(min - 1 - oc.lookMin);
+        if (a && b && a.min != b.min && b.ltp > 0 && last.close > last.open) {
+            const dOi = +(((a.oi - b.oi) / b.oi) * 100).toFixed(2);
+            const dPx = +(((a.ltp - b.ltp) / b.ltp) * 100).toFixed(2);
+            if (dOi <= -oc.oiDropPct && dPx >= oc.pxUpPct) {
+                hits.push({ kind: 'shortcover', level: null, touches: null,
+                    what: `short covering: price +${dPx}% while OI ${dOi}% over ${oc.lookMin}m` });
+            }
+        }
     }
 
     if (!hits.length) return;
