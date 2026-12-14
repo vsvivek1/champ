@@ -2464,9 +2464,9 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
   purpose: by the time a 2x minute has closed, the move it was reporting is already paid for.</li>
   <li><b>holdlow</b> &mdash; at least <b>3 red candles in a row</b>, and then their lowest low <b>holds for 3
   minutes</b>. "Holds" is tested on the low of each of those 3 bars, not on the close. Touching the low again is
-  still a hold; trading below it is not, and then the setup is dead. It also needs <b>OI falling</b> over the hold
+  still a hold; trading below it is not, and then the setup is dead. It also needs <b>OI falling 5%+</b> over the hold
   and <b>volume rising</b> (the last hold bar trades more than the hold bars before it).</li>
-  <li><b>shortcover</b> &mdash; price up 1%+ while OI falls 2.5%+ over 5 minutes, on a green candle (thresholds from oiSignals.json).</li>
+  <li><b>shortcover</b> &mdash; price up 1%+ while OI falls 5%+ over 5 minutes, on a green candle.</li>
   <li><b>break</b> now needs <b>volume</b>: the breaking candle trades 1.5x the average or more.</li>
   </ul>
   <b>These two are defined by the very thing some gates veto</b>, so running them through the full gate is not

@@ -6567,7 +6567,11 @@ const SETUP_DEFAULTS = {
     */
     breakVolMult: 1.5,
     oiFallMin: 3,
-    oiFallPct: 0.2,
+    // 14/12/2026: "oi fall must be 5% at least" for speedgreen, holdlow
+    // and short cover. scOiDropPct is the short cover setup's own floor, so
+    // the OI signal alert (oiSignals.json oiDropPct) is not changed.
+    oiFallPct: 5,
+    scOiDropPct: 5,
 
     // holdlow: this many red candles in a row, whose lowest low then holds
     // for this many completed minutes
@@ -7025,7 +7029,7 @@ async function checkSetups(token, ltp) {
         if (a && b && a.min != b.min && b.ltp > 0 && last.close > last.open) {
             const dOi = +(((a.oi - b.oi) / b.oi) * 100).toFixed(2);
             const dPx = +(((a.ltp - b.ltp) / b.ltp) * 100).toFixed(2);
-            if (dOi <= -oc.oiDropPct && dPx >= oc.pxUpPct) {
+            if (dOi <= -Math.max(oc.oiDropPct, cfg.scOiDropPct || 0) && dPx >= oc.pxUpPct) {
                 hits.push({ kind: 'shortcover', level: null, touches: null,
                     what: `short covering: price +${dPx}% while OI ${dOi}% over ${oc.lookMin}m` });
             }
