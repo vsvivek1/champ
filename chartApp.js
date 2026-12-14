@@ -9842,7 +9842,7 @@ async function main() {
                 const risk = await riskPreview({ price, quantity: qty, firstOrder: effFirst, token });
                 console.log(`⚡ QUICK ${sizeLabel}: BUY ${qty} ${tradingsymbol} @ ${price} → ${ids.join(',')}`
                     + (risk.risk != null ? ` — risk ₹${risk.risk} (stop ${risk.stop})` : ` — NO stop: ₹${risk.premium} premium at risk`));
-                return res.json({ side, pct: byLots ? null : p, lots: byLots ? nLots : null, label: sizeLabel, qty, price, order_ids: ids, risk });
+                return res.json({ side, pct: byLots ? null : p, lots: byLots ? nLots : null, label: sizeLabel, qty, price, ltp, pctOfLtp: qbPct, order_ids: ids, risk });
             }
 
             if (p == 100) {

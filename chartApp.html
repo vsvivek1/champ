@@ -8712,7 +8712,10 @@ async function quickAction(btn, slot, side, pct, lots) {
       */
       const px = quickPx(slot, lots);
       const q = lots ? lots * o.lot_size : resolveQty(o, px);
-      msg(`${tag} ${o.tradingsymbol} @ ~${px ? px.toFixed(2) : '?'} ×${q}${riskText(px, q, null)}`
+      // 14/12/2026: "put the ltp, what is the rate at which buy is placed"
+      const ltpNow = lastLtp[slot];
+      msg(`${tag} ${o.tradingsymbol} LTP ${ltpNow > 0 ? ltpNow.toFixed(2) : '?'} → BUY @ ~${px ? px.toFixed(2) : '?'}`
+        + `${ltpNow > 0 && px > 0 ? ` (${(px / ltpNow * 100).toFixed(0)}% of LTP)` : ''} ×${q}${riskText(px, q, null)}`
         + ` — ${preciousShort()} — click again to send`);
       // the band first so the box is never empty while the fetch runs,
       // then quickRisk overwrites it with the server's exact stop
@@ -8780,6 +8783,7 @@ async function quickAction(btn, slot, side, pct, lots) {
       if (!r.ok) { msg('❌ ' + (j.error || ('HTTP ' + r.status))); return; }
       const rk = j.risk;
       msg(`✅ ${tag}: ${side.toUpperCase()} ${j.qty} ${o.tradingsymbol} @ ${j.price}`
+        + (j.ltp ? ` (LTP ${j.ltp}, ${j.pctOfLtp}% of LTP)` : '')
         + (rk ? (rk.risk != null
             ? ` — risk ₹${rk.risk.toLocaleString('en-IN')} (stop ${rk.stop})`
             : ` — NO stop resting, ₹${rk.premium.toLocaleString('en-IN')} at risk`) : ''));
