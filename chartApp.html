@@ -388,6 +388,9 @@
   /* the browser is holding the sound: the reason is still true, but nothing
      was heard, so say that instead of pretending */
   #beepMic.muted { color:var(--red); }
+  #toneSw { flex:0 0 auto; font:700 11px inherit; padding:2px 7px; border-radius:9px; cursor:pointer;
+      border:1px solid var(--border); background:#333; color:#bbb; }
+  #toneSw.on { background:var(--green, #16a34a); color:#fff; border-color:transparent; }
   /* a screen reader or a tired pair of eyes should not be flashed at if the
      machine is set to keep still */
   @media (prefers-reduced-motion: reduce) {
@@ -1740,6 +1743,7 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
   <span class="bmIcon">&#127908;</span>
   <span class="bmWhy">no sound yet</span>
   <span class="bmAgo"></span>
+  <button id="toneSw" type="button" title="tone on/off. OFF = no tone. ON = tone only while this chart is on the screen">TONE OFF</button>
   <div id="beepLog"></div>
 </div>
 
@@ -6336,10 +6340,25 @@ const SOUND_TAGS = {
 };
 function soundAllowed(tag) { return !!(tag && SOUND_TAGS[tag]); }
 
+/*
+TONE SWITCH (14/12/2026, asked for: "tone shall come only when chart is in
+screen. put that on off switch and default is off").
+OFF (the default): no tone at all. ON: a tone only while this chart tab is
+on the screen -- a hidden tab or a minimised window stays quiet. The reason
+still goes into the mic badge log either way.
+*/
+let toneOn = localStorage.getItem('toneOn') == '1';
+function toneBlock() {
+  if (!toneOn) return 'switch';
+  if (document.visibilityState != 'visible') return 'hidden';
+  return null;
+}
+
 function beep(freq, count, why, tag) {
   freq = freq || 880; count = count || 1;
   // not one of the two: the reason is logged, the speaker stays shut
   if (!soundAllowed(tag)) { beepWhy(why, 'rule'); return; }
+  { const tb = toneBlock(); if (tb) { beepWhy(why, tb); return; } }
   // ask for the context BEFORE recording the reason: audio() resumes a
   // suspended context, so the badge reads the state the sound will actually
   // play on instead of the state a moment before it
@@ -6372,6 +6391,7 @@ function sosBeep(why, tag) {
   // the two-occasion rule covers this one too: the impulse warning still
   // shows on screen and still blocks the click, it just does not sound
   if (!soundAllowed(tag)) { beepWhy(why, 'rule'); return; }
+  { const tb = toneBlock(); if (tb) { beepWhy(why, tb); return; } }
   try { audio(); } catch (e) { }
   beepWhy(why);
   try {
@@ -8437,7 +8457,7 @@ function paintBeepMic() {
   if (!el) return;
   // the headline is the last thing that actually MADE A SOUND. Events the
   // two-occasion rule silenced are still in the log below, marked.
-  const last = beepHist.find(b => b.off != 'rule');
+  const last = beepHist.find(b => !b.off);
   const why = el.querySelector('.bmWhy');
   const ago = el.querySelector('.bmAgo');
   const icon = el.querySelector('.bmIcon');
@@ -8457,6 +8477,8 @@ function paintBeepMic() {
   el.classList.toggle('muted', !!last.silent);
   icon.textContent = last.silent ? '\u{1F507}' : '\u{1F399}';
   const note = b => b.off == 'rule' ? ' — no sound: only short covering and OI rising on your position sound'
+                 : b.off == 'switch' ? ' — no sound: tone switch is OFF'
+                 : b.off == 'hidden' ? ' — no sound: chart was not on the screen'
                  : b.silent ? ' — NO SOUND: the browser was holding the audio' : '';
   el.querySelector('#beepLog').innerHTML = beepHist.map(b =>
     `<div class="bmRow${b.silent || b.off ? ' silent' : ''}"><span class="bmT">${beepHHmmss(b.t)}</span>`
@@ -8485,8 +8507,22 @@ function beepWhy(why, off) {
   if (!el) return;
   el.onclick = e => {
     if (e.target.closest('#beepLog')) return;    // reading the list is not a click on the badge
+    if (e.target.closest('#toneSw')) {             // the tone switch, not the log
+      toneOn = !toneOn;
+      localStorage.setItem('toneOn', toneOn ? '1' : '0');
+      if (toneOn) { try { audio(); } catch (er) { } }   // a click unlocks the audio
+      paintToneSw();
+      return;
+    }
     el.classList.toggle('open');
   };
+  function paintToneSw() {
+    const b = document.getElementById('toneSw');
+    if (!b) return;
+    b.textContent = toneOn ? 'TONE ON' : 'TONE OFF';
+    b.classList.toggle('on', toneOn);
+  }
+  paintToneSw();
   // the "ago" has to keep counting on its own, and the glow has to fade
   setInterval(paintBeepMic, 2000);
   paintBeepMic();
