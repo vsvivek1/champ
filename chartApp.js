@@ -2899,6 +2899,74 @@ BUILDING, instead of only refusing the click after the fact.
 --------------------------------------------------------------------- */
 
 // filtered, because an index waiting for resolveSpotTokens still has a null here
+/*
+SMC ALERTS (14/12/2026): liquidity sweep, order block test, FVG test.
+Run here off the tick stream, once a minute per token, for every charted
+AND every held token -- so the alert comes with no page open and for a
+strike that is not on screen. Each zone fires once. Sent to open pages
+(type smc_alert) and to the phone. The zones go to the page as smc_zones
+so the chart can draw them. Alerts only: nothing here buys or sells.
+*/
+const { smcScan } = require('./smcAlerts.js');
+const smcLastMin = new Map();       // token -> minute last scanned
+const smcFired = new Set();         // token|event id, fired once
+const smcZonesByTok = new Map();    // token -> latest zones
+const smcLog = [];                  // newest first, all tokens
+/*
+After a restart the tick buckets hold only a few minutes, so today's
+1-minute bars are fetched from Kite once per token and put UNDER the live
+bars (live bars win for any minute both have).
+*/
+const smcHist = new Map();          // token -> today's Kite 1m bars, or 'busy'
+function smcSeed(tok) {
+    if (smcHist.has(tok)) return;
+    smcHist.set(tok, 'busy');
+    const from = dayjs().hour(9).minute(0).second(0).format('YYYY-MM-DD HH:mm:ss');
+    const to = dayjs().format('YYYY-MM-DD HH:mm:ss');
+    kiteRetry(() => kite.getHistoricalData(tok, 'minute', from, to)).then(bars => {
+        smcHist.set(tok, (bars || []).map(b => ({ time: Math.floor(new Date(b.date).getTime() / 1000),
+            open: b.open, high: b.high, low: b.low, close: b.close })));
+    }).catch(e => { smcHist.delete(tok); console.log('⚠️ SMC seed failed', e.message || e); });
+}
+function smcBars(tok) {
+    const live = minBarsFromSec(tok, 120);
+    const hist = smcHist.get(tok);
+    if (!Array.isArray(hist)) { smcSeed(tok); return live; }
+    const first = live.length ? live[0].time : Infinity;
+    const cur = Math.floor(Date.now() / 60000) * 60;
+    return [...hist.filter(b => b.time < first && b.time < cur), ...live].slice(-120);
+}
+function smcName(tok) {
+    const inst = instByToken.get(tok);
+    if (inst) return inst.tradingsymbol;
+    for (const [k, v] of Object.entries(INDICES)) if (Number(v.spotToken) == tok) return k;
+    return String(tok);
+}
+function smcCheck(tok) {
+    tok = Number(tok);
+    if (!(chartedTokens.map(Number).includes(tok) || heldTokens.has(tok))) return;
+    const min = Math.floor(Date.now() / 60000);
+    if (smcLastMin.get(tok) == min) return;
+    smcLastMin.set(tok, min);
+    const bars = smcBars(tok);
+    if (bars.length < 8) { smcLastMin.delete(tok); return; }
+    const res = smcScan(bars);
+    smcZonesByTok.set(tok, res.zones);
+    broadcast({ type: 'smc_zones', token: tok, zones: res.zones });
+    const sym = smcName(tok);
+    for (const e of res.events) {
+        const key = tok + '|' + e.id;
+        if (smcFired.has(key)) continue;
+        smcFired.add(key);
+        const ev = { ...e, token: tok, tradingsymbol: sym, at: dayjs().format('YYYY-MM-DD HH:mm:ss') };
+        smcLog.unshift(ev);
+        if (smcLog.length > 100) smcLog.length = 100;
+        console.log(`\u{1F3AF} SMC ${sym}: ${e.text}`);
+        broadcast({ type: 'smc_alert', ...ev });
+        alertPhone(`🎯 ${sym}`, e.text, { key: 'smc:' + key }).catch(() => { });
+    }
+}
+
 const INDEX_SPOT_TOKENS = new Set(Object.values(INDICES).map(i => Number(i.spotToken)).filter(Boolean));
 const spotSeries = new Map();     // index spot token -> [{ min, px }]
 const SPOT_SERIES_MAX = 400;      // a full session of minutes, plus slack
@@ -9043,6 +9111,7 @@ async function main() {
             }
             checkOiSignal(tok, t.last_price, t.oi || 0).catch(e =>
                 console.log('⚠️ OI signal check failed', e.message || e));
+            try { smcCheck(tok); } catch (e) { console.log('⚠️ SMC scan failed', e.message || e); }
             checkSetups(tok, t.last_price).catch(e =>
                 console.log('⚠️ setup scan failed', e.message || e));
             /*
@@ -11179,6 +11248,12 @@ async function main() {
     gate, so a running headless session can be retuned or switched off
     without a restart.
     */
+    // the SMC zones for one token (for the chart) and the recent SMC alerts
+    app.get('/api/smc', (req, res) => {
+        const tok = Number(req.query.token);
+        res.json({ zones: smcZonesByTok.get(tok) || { fvg: [], ob: [] },
+            events: tok ? smcLog.filter(e => e.token == tok) : smcLog });
+    });
     app.get('/api/autopilot', (req, res) => {
         res.json({
             headless: HEADLESS, mock: MOCK,

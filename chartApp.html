@@ -390,6 +390,9 @@
   #beepMic.muted { color:var(--red); }
   #toneSw { flex:0 0 auto; font:700 11px inherit; padding:2px 7px; border-radius:9px; cursor:pointer;
       border:1px solid var(--border); background:#333; color:#bbb; }
+  #beepMic .smcBtn { flex:0 0 auto; font:700 11px inherit; padding:2px 7px; border-radius:9px; cursor:pointer;
+      border:1px solid var(--border); background:#333; color:#bbb; }
+  #beepMic .smcBtn.on { background:#7c3aed; color:#fff; border-color:transparent; }
   #toneSw.on { background:var(--green, #16a34a); color:#fff; border-color:transparent; }
   /* a screen reader or a tired pair of eyes should not be flashed at if the
      machine is set to keep still */
@@ -1744,6 +1747,8 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
   <span class="bmWhy">no sound yet</span>
   <span class="bmAgo"></span>
   <button id="toneSw" type="button" title="tone on/off. OFF = no tone. ON = tone only while this chart is on the screen">TONE OFF</button>
+  <button id="smcSw" class="smcBtn" type="button" title="SMC alert sound: liquidity sweep, order block test, FVG test. Sounds even when the chart is not on screen. Phone alert comes either way">SMC ON</button>
+  <button id="smcViewSw" class="smcBtn" type="button" title="show the order blocks and FVGs on the charts">VIEW ON</button>
   <div id="beepLog"></div>
 </div>
 
@@ -3296,6 +3301,7 @@ async function loadSlot(slot) {
   cmHold[slot] = 0;               // a tf change invalidates any pinned historical note
   recomputeIndicators(slot);
   applySignalMarkers(slot);      // B/S marks re-bucket to this chart's tf
+  smcLoad(slot);                 // SMC zones and marks for this chart
   charts[slot].timeScale().fitContent();
   drawOr(slot); drawPct(slot);
   restoreMyLines(slot);           // the series is new, my lines are drawn again
@@ -5122,6 +5128,8 @@ function connectWs() {
     if (m.type == 'regime') { paintRegime(m.regime, m.part); }
     if (m.type == 'setup_alert') { onSetupAlert(m); }
     if (m.type == 'green_candle') { onGreenCandle(m); }
+    if (m.type == 'smc_zones') { onSmcZones(m); }
+    if (m.type == 'smc_alert') { onSmcAlert(m); }
     /*
     The coil arms and releases on a minute boundary, so waiting for the
     20-second poll can cost most of the minute the release happens in.
@@ -6337,6 +6345,9 @@ const SOUND_TAGS = {
   // 10/12/2026, asked for: a warning while the index is range bound and an
   // alarm the moment it breaks out of that range.
   rng: 'the index broke out of its range',
+  // 14/12/2026: liquidity sweep, order block test, FVG test. These sound
+  // even when the chart is not on screen, on their own SMC switch.
+  smc: 'liquidity sweep / order block test / FVG test',
 };
 function soundAllowed(tag) { return !!(tag && SOUND_TAGS[tag]); }
 
@@ -6348,7 +6359,12 @@ on the screen -- a hidden tab or a minimised window stays quiet. The reason
 still goes into the mic badge log either way.
 */
 let toneOn = localStorage.getItem('toneOn') == '1';
-function toneBlock() {
+// SMC alert sound and SMC zones on the chart: both ON unless switched off
+let smcOn = localStorage.getItem('smcOn') != '0';
+let smcView = localStorage.getItem('smcView') != '0';
+function toneBlock(tag) {
+  // SMC alerts have their own switch and sound on screen or off it
+  if (tag == 'smc') return smcOn ? null : 'smcoff';
   if (!toneOn) return 'switch';
   if (document.visibilityState != 'visible') return 'hidden';
   return null;
@@ -6358,7 +6374,7 @@ function beep(freq, count, why, tag) {
   freq = freq || 880; count = count || 1;
   // not one of the two: the reason is logged, the speaker stays shut
   if (!soundAllowed(tag)) { beepWhy(why, 'rule'); return; }
-  { const tb = toneBlock(); if (tb) { beepWhy(why, tb); return; } }
+  { const tb = toneBlock(tag); if (tb) { beepWhy(why, tb); return; } }
   // ask for the context BEFORE recording the reason: audio() resumes a
   // suspended context, so the badge reads the state the sound will actually
   // play on instead of the state a moment before it
@@ -6391,7 +6407,7 @@ function sosBeep(why, tag) {
   // the two-occasion rule covers this one too: the impulse warning still
   // shows on screen and still blocks the click, it just does not sound
   if (!soundAllowed(tag)) { beepWhy(why, 'rule'); return; }
-  { const tb = toneBlock(); if (tb) { beepWhy(why, tb); return; } }
+  { const tb = toneBlock(tag); if (tb) { beepWhy(why, tb); return; } }
   try { audio(); } catch (e) { }
   beepWhy(why);
   try {
@@ -8479,6 +8495,7 @@ function paintBeepMic() {
   const note = b => b.off == 'rule' ? ' — no sound: only short covering and OI rising on your position sound'
                  : b.off == 'switch' ? ' — no sound: tone switch is OFF'
                  : b.off == 'hidden' ? ' — no sound: chart was not on the screen'
+                 : b.off == 'smcoff' ? ' — no sound: SMC switch is OFF'
                  : b.silent ? ' — NO SOUND: the browser was holding the audio' : '';
   el.querySelector('#beepLog').innerHTML = beepHist.map(b =>
     `<div class="bmRow${b.silent || b.off ? ' silent' : ''}"><span class="bmT">${beepHHmmss(b.t)}</span>`
@@ -8507,6 +8524,15 @@ function beepWhy(why, off) {
   if (!el) return;
   el.onclick = e => {
     if (e.target.closest('#beepLog')) return;    // reading the list is not a click on the badge
+    if (e.target.closest('#smcSw')) {
+      smcOn = !smcOn; localStorage.setItem('smcOn', smcOn ? '1' : '0');
+      if (smcOn) { try { audio(); } catch (er) { } }
+      paintToneSw(); return;
+    }
+    if (e.target.closest('#smcViewSw')) {
+      smcView = !smcView; localStorage.setItem('smcView', smcView ? '1' : '0');
+      paintToneSw(); [0, 1, 2].forEach(smcDraw); return;
+    }
     if (e.target.closest('#toneSw')) {             // the tone switch, not the log
       toneOn = !toneOn;
       localStorage.setItem('toneOn', toneOn ? '1' : '0');
@@ -8521,6 +8547,9 @@ function beepWhy(why, off) {
     if (!b) return;
     b.textContent = toneOn ? 'TONE ON' : 'TONE OFF';
     b.classList.toggle('on', toneOn);
+    const s1 = document.getElementById('smcSw'), s2 = document.getElementById('smcViewSw');
+    if (s1) { s1.textContent = smcOn ? 'SMC ON' : 'SMC OFF'; s1.classList.toggle('on', smcOn); }
+    if (s2) { s2.textContent = smcView ? 'VIEW ON' : 'VIEW OFF'; s2.classList.toggle('on', smcView); }
   }
   paintToneSw();
   // the "ago" has to keep counting on its own, and the glow has to fade
@@ -9996,6 +10025,78 @@ this poll is only the safety net.
 setInterval(refreshAuto, 15000);
 
 /* ======================================================================
+SMC ALERTS ON THE PAGE (14/12/2026): liquidity sweep, order block test,
+FVG test. The server finds them (smcAlerts.js) for every charted and held
+strike, once a minute, and sends them here and to the phone. Here: a sound
+(SMC switch, on screen or off it), the message line, a mark on the bar,
+and the live zones as dashed lines (VIEW switch).
+====================================================================== */
+const smcZones = [null, null, null];      // per slot: { fvg, ob }
+const smcLines = [[], [], []];
+function smcSlot(token) { const s = tokenSlot[token]; return s == null ? null : s; }
+function smcSnap(slot, ep) {
+  const c = candleData[slot];
+  if (!c || !c.length) return null;
+  const t = Math.floor((ep + IST_OFFSET) / TF_SEC[slot]) * TF_SEC[slot];
+  return (t >= c[0].time && t <= c[c.length - 1].time) ? t : null;
+}
+function smcDraw(slot) {
+  if (!series[slot]) return;
+  for (const l of smcLines[slot]) { try { series[slot].removePriceLine(l); } catch (e) { } }
+  smcLines[slot] = [];
+  paintMarkers(slot);
+  const z = smcZones[slot];
+  if (!smcView || !z) return;
+  // the newest two of each kind, so the chart stays readable
+  const pick = [...(z.ob || []).slice(-2), ...(z.fvg || []).slice(-2)];
+  for (const q of pick) {
+    const col = q.side == 'bull' ? '#26a69a' : '#ef5350';
+    const nm = (q.kind == 'ob' ? 'OB' : 'FVG') + (q.side == 'bull' ? '↑' : '↓') + (q.tested ? ' tested' : '');
+    const st = q.kind == 'ob' ? 0 : 2;     // OB solid, FVG dashed
+    smcLines[slot].push(series[slot].createPriceLine({ price: q.hi, color: col, lineStyle: st, lineWidth: 1, axisLabelVisible: false, title: nm }));
+    smcLines[slot].push(series[slot].createPriceLine({ price: q.lo, color: col, lineStyle: st, lineWidth: 1, axisLabelVisible: false, title: '' }));
+  }
+}
+function smcMark(slot, e) {
+  const t = smcSnap(slot, e.time);
+  if (t == null) return;
+  const bull = e.side == 'bull';
+  smcMarks[slot] = (smcMarks[slot] || []).filter(m => !(m.time == t && m.id == e.id));
+  smcMarks[slot].push({ id: e.id, time: t, position: bull ? 'belowBar' : 'aboveBar',
+    shape: e.kind == 'sweep' ? (bull ? 'arrowUp' : 'arrowDown') : 'square',
+    color: e.kind == 'sweep' ? '#e040fb' : (bull ? '#26a69a' : '#ef5350'),
+    text: e.kind == 'sweep' ? 'SWEEP' : (e.kind == 'ob' ? 'OB test' : 'FVG test') });
+  smcMarks[slot].sort((a, b) => a.time - b.time);
+  if (smcMarks[slot].length > 40) smcMarks[slot].shift();
+}
+function onSmcZones(m) {
+  const slot = smcSlot(m.token);
+  if (slot == null) return;
+  smcZones[slot] = m.zones;
+  smcDraw(slot);
+}
+function onSmcAlert(m) {
+  const why = `${m.tradingsymbol}: ${m.text}`;
+  beep(m.kind == 'sweep' ? 1100 : 760, m.kind == 'sweep' ? 3 : 2, why, 'smc');
+  msg('\u{1F3AF} ' + why);
+  const slot = smcSlot(m.token);
+  if (slot == null) return;          // a held strike not on screen: sound + message only
+  smcMark(slot, m);
+  paintMarkers(slot);
+}
+async function smcLoad(slot) {
+  const tok = Object.keys(tokenSlot).find(k => tokenSlot[k] == slot);
+  if (!tok) return;
+  try {
+    const j = await (await fetch(`${BASE}/api/smc?token=${tok}`)).json();
+    smcZones[slot] = j.zones;
+    smcMarks[slot] = [];
+    for (const e of (j.events || []).slice().reverse()) smcMark(slot, e);
+    smcDraw(slot);
+  } catch (e) { /* the next minute's push fills it */ }
+}
+
+/* ======================================================================
 B AND S ON THE CHART, AND THE SIGNALS TAB.
 
 A buy signal ('placed' = real order sent, 'would' = what the disarmed
@@ -10020,9 +10121,11 @@ here and painted together. Whoever writes last must not wipe the other.
 */
 let sigMarksBySlot = [[], [], []];
 let ovlMarks = [[], [], []];
+let smcMarks = [[], [], []];
 function paintMarkers(slot) {
   if (!series[slot]) return;
-  const all = [...(sigMarksBySlot[slot] || []), ...(ovlMarks[slot] || [])]
+  const all = [...(sigMarksBySlot[slot] || []), ...(ovlMarks[slot] || []),
+               ...(smcView ? (smcMarks[slot] || []) : [])]
     .sort((a, b) => a.time - b.time);
   try { series[slot].setMarkers(all); } catch (e) { /* an off-chart time must not kill the poll */ }
 }
