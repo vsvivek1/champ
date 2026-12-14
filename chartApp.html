@@ -878,6 +878,20 @@
                    --text:#1b2330; --fg:#1b2330; --dim:#5d6878;
                    --green:#0b8f6c; --red:#c62828; --accent:#1559d6; }
   #panel.lightui { background:#f7f8fb; }
+  /* 14/12/2026, asked for: "white vs dark mode switch shall be in all
+     windows". The same tokens on the whole page, so the top bar, chart
+     screen and every reading view go light with the panel. */
+  body.lightui { --bg:#ffffff; --panel:#f3f5f9; --border:#d6dbe4; --line:#d6dbe4;
+                 --text:#1b2330; --fg:#1b2330; --dim:#5d6878; --card:#ffffff;
+                 --green:#0b8f6c; --red:#c62828; --accent:#1559d6; background:#f7f8fb; }
+  body.lightui #review, body.lightui #analysis, body.lightui #pnlView, body.lightui #slwView,
+  body.lightui #rulesView, body.lightui #theoryView, body.lightui #autoView, body.lightui #signalsView,
+  body.lightui #scanView, body.lightui #exitsView { background:rgba(247,248,251,.98); color:var(--text); }
+  body.lightui #beepMic { color:#1b2330; }
+  body.lightui #breakPop .bpMoney { color:#a31414; }
+  body.lightui #breakPop .bpCap { color:#8a5a00; }
+  body.lightui #breakPop .bpDo { color:#5a1a22; background:rgba(198,40,40,.07); }
+  body.lightui button.sec, body.lightui select, body.lightui input { background:#fff; color:var(--text); }
   #panel.lightui button.sec, #panel.lightui select, #panel.lightui input { background:#fff; color:var(--text); }
   #panel.lightui #oiSigBar { background:#e9f6ef; border-color:#a4d3bc; color:#115a3c; }
   #panel.lightui #oiSigBar .live { color:#9a5b00; }
@@ -1466,7 +1480,7 @@
        whatever tab is open: is anything buying, and light or dark -->
   <button id="autoRunChip" class="off" title="reading&hellip;">auto run &hellip;</button>
   <button id="screenBtn" class="sec" title="Chart screen: all three charts on the whole screen, every feature still live. Esc comes back.">⬛ chart screen</button>
-  <button id="uiTheme" class="sec" title="light or dark for this panel only — the charts stay dark">◐ light</button>
+  <button id="uiTheme" class="sec" title="light or dark for the whole page, charts too">◐ light</button>
 </div>
 
 <header>
@@ -1749,6 +1763,7 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
   <button id="toneSw" type="button" title="tone on/off. OFF = no tone. ON = tone only while this chart is on the screen">TONE OFF</button>
   <button id="smcSw" class="smcBtn" type="button" title="SMC alert sound: liquidity sweep, order block test, FVG test. Sounds even when the chart is not on screen. Phone alert comes either way">SMC ON</button>
   <button id="smcViewSw" class="smcBtn" type="button" title="show the order blocks and FVGs on the charts">VIEW ON</button>
+  <button id="uiTheme2" class="smcBtn" type="button" title="light or dark for the whole page, charts too. Here so it is on every window">◐ light</button>
   <div id="beepLog"></div>
 </div>
 
@@ -8631,20 +8646,38 @@ the switch is scoped to #panel: it re-declares the colour tokens there and
 every child inherits them. Kept in localStorage, so the choice survives
 the reload that follows every restart.
 */
+/*
+14/12/2026: "white vs dark mode switch shall be in all windows". One mode
+for the whole page now -- panel, top bar, chart screen, reading views and
+the charts. A second button sits on the mic badge, which is on screen in
+every window, so the switch is always in reach.
+*/
 (function panelTheme() {
-    const el = document.getElementById('panel'), btn = document.getElementById('uiTheme');
-    if (!el || !btn) return;
+    const el = document.getElementById('panel');
+    const btns = ['uiTheme', 'uiTheme2'].map(id => document.getElementById(id)).filter(Boolean);
     const KEY = 'champPanelUi';
     let mode = 'dark';
     try { mode = localStorage.getItem(KEY) || 'dark'; } catch (e) { /* private mode */ }
+    const LIGHT = { layout: { background: { color: '#ffffff' }, textColor: '#1b2330' },
+        grid: { vertLines: { color: '#eef0f4' }, horzLines: { color: '#eef0f4' } },
+        timeScale: { borderColor: '#d6dbe4' }, rightPriceScale: { borderColor: '#d6dbe4' } };
+    const DARK = { layout: chartOpts.layout, grid: chartOpts.grid,
+        timeScale: { borderColor: chartOpts.timeScale.borderColor },
+        rightPriceScale: { borderColor: chartOpts.rightPriceScale.borderColor } };
     function paint() {
-        el.classList.toggle('lightui', mode == 'light');
-        btn.textContent = mode == 'light' ? '◑ dark' : '◐ light';
+        const light = mode == 'light';
+        if (el) el.classList.toggle('lightui', light);
+        document.body.classList.toggle('lightui', light);
+        for (const b of btns) b.textContent = light ? '◑ dark' : '◐ light';
+        for (const c of charts) { try { c && c.applyOptions(light ? LIGHT : DARK); } catch (e) { } }
     }
     paint();
-    btn.onclick = () => {
+    // charts made after this point (a reload of a slot) pick it up too
+    window.reapplyTheme = paint;
+    for (const b of btns) b.onclick = e => {
+        e.stopPropagation();            // on the mic badge: do not open the log
         mode = mode == 'light' ? 'dark' : 'light';
-        try { localStorage.setItem(KEY, mode); } catch (e) { /* not fatal */ }
+        try { localStorage.setItem(KEY, mode); } catch (er) { /* not fatal */ }
         paint();
     };
 })();
