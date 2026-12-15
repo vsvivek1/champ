@@ -1872,7 +1872,7 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
 <div id="noBuyFlash" role="alert" aria-live="assertive">
   <div class="dfTint"></div>
   <div class="dfBox">
-    <div class="dfHead">⛔ DO NOT BUY NOW — <span id="nbCount">3</span> REASONS</div>
+    <div class="dfHead">⛔ DO NOT BUY NOW — <span id="nbCount">3 REASONS</span></div>
     <div class="dfSym" id="nbSym">—</div>
     <ul id="nbList"></ul>
     <div class="dfFoot">
@@ -10914,7 +10914,7 @@ function nbScan() {
   if (!show) { box.classList.remove('on'); if (holding) nbOnKey = ''; return; }
   const list = [...severe, ...blocked.filter(c => !severe.includes(c))];
   const key = list.map(c => c.code).join(',');
-  document.getElementById('nbCount').textContent = list.length;
+  document.getElementById('nbCount').textContent = list.length + (list.length == 1 ? ' REASON' : ' REASONS');
   document.getElementById('nbSym').textContent = 'No position open \u00b7 the gate says no';
   document.getElementById('nbList').innerHTML =
     list.map(c => `<li><b>${esc(c.label)}</b> \u2014 ${esc(c.detail || '')}</li>`).join('');
