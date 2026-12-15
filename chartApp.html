@@ -237,6 +237,24 @@
   #dangerFlash .dfSell { background:#e51428; color:#fff; }
   #dangerFlash .dfSnooze { background:#2a2f3e; color:#dde3ef; }
   #dangerFlash .dfNote { font-size:11px; color:#b9a0a4; margin-top:8px; }
+  #noBuyFlash { position:fixed; inset:0; z-index:400; display:none; pointer-events:none; }
+  #noBuyFlash.on { display:block; }
+  #noBuyFlash .dfTint { position:absolute; inset:0; background:rgba(229,20,40,.22);
+                         box-shadow:inset 0 0 0 10px rgba(229,20,40,.95); animation:dfBlink 1s steps(1) infinite; }
+  
+  #noBuyFlash .dfBox { position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+                        width:min(560px, calc(100% - 24px)); background:#150a0d; border:2px solid #e51428;
+                        border-radius:10px; padding:16px 18px; pointer-events:auto;
+                        box-shadow:0 18px 60px rgba(0,0,0,.75); }
+  #noBuyFlash .dfHead { font-size:20px; font-weight:900; color:#ff6b78; letter-spacing:.4px; }
+  #noBuyFlash .dfSym { margin-top:2px; font-size:13px; color:#e8ecf4; font-weight:700; }
+  #noBuyFlash ul { margin:10px 0 0; padding-left:18px; }
+  #noBuyFlash li { font-size:13px; color:#ffd7db; margin:3px 0; }
+  #noBuyFlash .dfFoot { margin-top:14px; display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  #noBuyFlash button { font-size:13px; font-weight:800; padding:7px 14px; border:none; border-radius:5px; cursor:pointer; }
+  #noBuyFlash .dfSell { background:#e51428; color:#fff; }
+  #noBuyFlash .dfSnooze { background:#2a2f3e; color:#dde3ef; }
+  #noBuyFlash .dfNote { font-size:11px; color:#b9a0a4; margin-top:8px; }
   .chartbox .tfbox { position:absolute; z-index:6; top:24px; left:8px; font-size:11px; color:var(--dim); }
   /* per-candle % readout: how big THAT candle is, as a % of its own open */
   .chartbox .cp { position:absolute; z-index:6; top:44px; left:8px; font-size:11px; font-weight:700;
@@ -1844,6 +1862,24 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
       <button class="dfSnooze" onclick="dfSnooze()">keep it — quiet for 2 min</button>
     </div>
     <div class="dfNote">Nothing was sold. This only counts the warnings and shows them together.</div>
+  </div>
+</div>
+
+<!-- 15/12/2026: "just like u do exit this position, give similar warning in
+     red, same red, do not buy now". No position open and the gate says no:
+     a gravity-4 row (day loss, loss break, cap, pause) or 3+ blocked rows.
+     It only warns. The server lock is what actually stops a buy. -->
+<div id="noBuyFlash" role="alert" aria-live="assertive">
+  <div class="dfTint"></div>
+  <div class="dfBox">
+    <div class="dfHead">⛔ DO NOT BUY NOW — <span id="nbCount">3</span> REASONS</div>
+    <div class="dfSym" id="nbSym">—</div>
+    <ul id="nbList"></ul>
+    <div class="dfFoot">
+      <button class="dfSell" onclick="nbSnooze()">OK, I WILL NOT BUY</button>
+      <button class="dfSnooze" onclick="nbSnooze()">quiet for 2 min</button>
+    </div>
+    <div class="dfNote">This only warns. Wait for the reasons to clear.</div>
   </div>
 </div>
 
@@ -10855,6 +10891,40 @@ function dfScan() {
   }
 }
 setInterval(dfScan, 1000);
+
+/*
+DO NOT BUY NOW (15/12/2026). The twin of the exit flash above, same red.
+Shows only when no position is open. Reasons are the gate rows the server
+already sends: any gravity-4 row, or 3 or more blocked rows. A short
+covering fire that stood a row aside does not count.
+*/
+let nbSnoozeUntil = 0, nbOnKey = '';
+function nbSnooze() {
+  nbSnoozeUntil = Date.now() + 120000;
+  document.getElementById('noBuyFlash').classList.remove('on');
+}
+function nbScan() {
+  const box = document.getElementById('noBuyFlash');
+  const holding = (livePositions || []).some(p => p.quantity > 0);
+  const na = c => /^n\/a/.test(c.detail || '');
+  const rows = (gateState && gateState.checks || []).filter(c => !c.ok && !na(c) && !c.scOpen);
+  const blocked = rows.filter(c => c.blocked);
+  const severe = rows.filter(c => (c.gravity || 0) >= 4);
+  const show = !holding && Date.now() >= nbSnoozeUntil && (severe.length > 0 || blocked.length >= 3);
+  if (!show) { box.classList.remove('on'); if (holding) nbOnKey = ''; return; }
+  const list = [...severe, ...blocked.filter(c => !severe.includes(c))];
+  const key = list.map(c => c.code).join(',');
+  document.getElementById('nbCount').textContent = list.length;
+  document.getElementById('nbSym').textContent = 'No position open \u00b7 the gate says no';
+  document.getElementById('nbList').innerHTML =
+    list.map(c => `<li><b>${esc(c.label)}</b> \u2014 ${esc(c.detail || '')}</li>`).join('');
+  box.classList.add('on');
+  if (key != nbOnKey) {
+    nbOnKey = key;
+    beep(440, 3, 'do not buy now');
+  }
+}
+setInterval(nbScan, 1000);
 
 function cpRefresh() { for (let i = 0; i < 3; i++) { cpShow(i, null); drawPct(i); } }
 document.getElementById('iPct').onchange = drawPctAll;
