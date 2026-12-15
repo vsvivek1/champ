@@ -239,6 +239,9 @@
   #dangerFlash .dfNote { font-size:11px; color:#b9a0a4; margin-top:8px; }
   #noBuyFlash { position:fixed; inset:0; z-index:400; display:none; pointer-events:none; }
   #noBuyFlash.on { display:block; }
+  #noBuyFlash.clear .dfTint { background:rgba(40,200,110,.18); box-shadow:inset 0 0 0 10px rgba(40,200,110,.9); animation:none; }
+  #noBuyFlash.clear .dfBox { border-color:#2fbf6a; }
+  #noBuyFlash.clear .dfHead { color:#3fdc7a; }
   #noBuyFlash .dfTint { position:absolute; inset:0; background:rgba(229,20,40,.22);
                          box-shadow:inset 0 0 0 10px rgba(229,20,40,.95); animation:dfBlink 1s steps(1) infinite; }
   
@@ -1859,9 +1862,9 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
     <ul id="dfList"></ul>
     <div class="dfFoot">
       <button class="dfSell" id="dfSell">EXIT THIS POSITION</button>
-      <button class="dfSnooze" onclick="dfSnooze()">keep it — quiet for 2 min</button>
+      <button class="dfSnooze" onclick="dfSnooze()">keep it — no auto exit for 2 min</button>
     </div>
-    <div class="dfNote">Nothing was sold. This only counts the warnings and shows them together.</div>
+    <div class="dfNote">AUTO EXIT in 30s if the warnings stay.</div>
   </div>
 </div>
 
@@ -1872,7 +1875,7 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
 <div id="noBuyFlash" role="alert" aria-live="assertive">
   <div class="dfTint"></div>
   <div class="dfBox">
-    <div class="dfHead">⛔ DO NOT BUY NOW — <span id="nbCount">3 REASONS</span></div>
+    <div class="dfHead"><span id="nbHead">⛔ DO NOT BUY NOW</span> — <span id="nbCount">3 REASONS</span></div>
     <div class="dfSym" id="nbSym">—</div>
     <ul id="nbList"></ul>
     <div class="dfFoot">
@@ -10854,19 +10857,46 @@ function dfWarnings(p) {
 }
 
 function dfSnooze() {
-  if (dfOnToken != null) dfSnoozeUntil[dfOnToken] = Date.now() + 120000;
+  if (dfOnToken != null) { dfSnoozeUntil[dfOnToken] = Date.now() + 120000; delete dfSince[dfOnToken]; }
   document.getElementById('dangerFlash').classList.remove('on');
   dfOnToken = null;
 }
 
+/*
+AUTO EXIT IN 30 SECONDS (15/12/2026: "during a position when exit warnings
+are there, do actual exit within 30 seconds"). 3+ warnings held for 30 s
+in a row and the position is sold through the normal exit. The count
+starts again if the warnings drop under 3. Runs while a page is open.
+*/
+const DF_AUTO_SEC = 30;
+const dfSince = {};      // token -> ms when 3+ warnings started
+const dfExitSent = {};   // token -> ms the auto exit went
 function dfScan() {
   const box = document.getElementById('dangerFlash');
   let worst = null;
+  const seen = new Set();
   for (const p of (livePositions || [])) {
     if (!(p.quantity > 0)) continue;
-    if ((dfSnoozeUntil[Number(p.token)] || 0) > Date.now()) continue;
-    const w = dfWarnings(p);
+    const tk = Number(p.token);
+    const w0 = dfWarnings(p);
+    if (w0.length >= 3) { seen.add(tk); if (!dfSince[tk]) dfSince[tk] = Date.now(); }
+    if ((dfSnoozeUntil[tk] || 0) > Date.now()) continue;
+    const w = w0;
     if (w.length >= 3 && (!worst || w.length > worst.w.length)) worst = { p, w };
+  }
+  for (const k of Object.keys(dfSince)) if (!seen.has(Number(k))) delete dfSince[k];
+  if (worst) {
+    const tk = Number(worst.p.token);
+    const left = DF_AUTO_SEC - Math.floor((Date.now() - dfSince[tk]) / 1000);
+    document.querySelector('#dangerFlash .dfNote').textContent = left > 0
+      ? `AUTO EXIT in ${left}s if the warnings stay. Press "keep it" to stop it.`
+      : 'AUTO EXIT sent.';
+    if (left <= 0 && !(Date.now() - (dfExitSent[tk] || 0) < 60000)) {
+      dfExitSent[tk] = Date.now();
+      beep(700, 3, 'auto exit: 3+ warnings for 30 s');
+      phone(`\u{1F6A8} AUTO EXIT \u00b7 ${worst.p.tradingsymbol}`, worst.w.slice(0, 3).join(' \u00b7 '), 'dfx:' + tk);
+      doExit(worst.p.tradingsymbol);
+    }
   }
   if (!worst) {
     if (box.classList.contains('on')) { box.classList.remove('on'); dfOnToken = null; }
@@ -10899,6 +10929,10 @@ already sends: any gravity-4 row, or 3 or more blocked rows. A short
 covering fire that stood a row aside does not count.
 */
 let nbSnoozeUntil = 0, nbOnKey = '';
+// 15/12/2026: "when one by one reasons are over show green" -- the reasons
+// of this episode are kept; a cleared one stays in the list, green
+let nbSeen = new Map();     // key -> html of the reason
+let nbClearAt = 0;          // all clear: show green till this time
 /*
 The chart reasons (15/12/2026: "due to technical rules like oi changes,
 not making meaningful high recently or any chances of going down").
@@ -10965,16 +10999,39 @@ function nbScan() {
     if (w.length >= 3) tech.push({ sym, w });
   }
   const show = !holding && Date.now() >= nbSnoozeUntil && (gateNo || tech.length > 0);
-  if (!show) { box.classList.remove('on'); if (holding) nbOnKey = ''; return; }
+  if (!show) {
+    // the reasons ran out on their own: say so in green, then close
+    if (!holding && box.classList.contains('on') && nbSeen.size && Date.now() >= nbSnoozeUntil) {
+      if (!nbClearAt) {
+        nbClearAt = Date.now() + 6000;
+        document.getElementById('nbHead').textContent = '\u2714 REASONS OVER';
+        document.getElementById('nbCount').textContent = 'ALL CLEAR, YOUR CALL';
+        document.getElementById('nbList').innerHTML = [...nbSeen.values()]
+          .map(h => `<li style="color:#3fdc7a">\u2714 ${h}</li>`).join('');
+        box.classList.add('clear');
+      }
+      if (Date.now() < nbClearAt) return;
+    }
+    box.classList.remove('on', 'clear'); nbSeen.clear(); nbClearAt = 0;
+    if (holding) nbOnKey = '';
+    return;
+  }
+  nbClearAt = 0; box.classList.remove('clear');
+  document.getElementById('nbHead').textContent = '\u26d4 DO NOT BUY NOW';
   const list = gateNo ? [...severe, ...blocked.filter(c => !severe.includes(c))] : [];
   const n = list.length + tech.reduce((m, t) => m + t.w.length, 0);
   const key = list.map(c => c.code).join(',') + '|' + tech.map(t => t.sym + t.w.length).join(',');
   document.getElementById('nbCount').textContent = n + (n == 1 ? ' REASON' : ' REASONS');
   document.getElementById('nbSym').textContent = 'No position open \u00b7 '
     + (tech.length ? 'chart says no on ' + tech.map(t => t.sym).join(' and ') : 'the gate says no');
-  document.getElementById('nbList').innerHTML =
-    list.map(c => `<li><b>${esc(c.label)}</b> \u2014 ${esc(c.detail || '')}</li>`).join('')
-    + tech.map(t => t.w.map(x => `<li><b>${esc(t.sym)}</b> \u2014 ${esc(x)}</li>`).join('')).join('');
+  const now = new Map();
+  for (const c of list) now.set('g:' + c.code, `<b>${esc(c.label)}</b> \u2014 ${esc(c.detail || '')}`);
+  for (const t of tech) for (const x of t.w)
+    now.set('t:' + t.sym + ':' + x.replace(/[^A-Za-z ]/g, '').slice(0, 24), `<b>${esc(t.sym)}</b> \u2014 ${esc(x)}`);
+  for (const [k, h] of now) nbSeen.set(k, h);
+  document.getElementById('nbList').innerHTML = [...nbSeen.entries()].map(([k, h]) => now.has(k)
+    ? `<li>${now.get(k)}</li>`
+    : `<li style="color:#3fdc7a">\u2714 ${h} \u2014 <b>OVER</b></li>`).join('');
   box.classList.add('on');
   if (key != nbOnKey) {
     nbOnKey = key;

@@ -446,6 +446,29 @@ const TICKS_DIR = path.join(__dirname, 'ticks');
 let tickLogBuf = [];
 // the exchange's own day VWAP (average traded price) per token, from full ticks
 const atpByToken = new Map();
+/*
+Not every strike's tick carries the average traded price (seen 15/12/2026:
+most ATM-watch strikes came with none). For those the VWAP is worked out
+from today's Kite 1m bars, refreshed once a minute per token.
+*/
+const vwapHist = new Map();   // token -> { vw, at } or 'busy'
+function vwapOf(tok) {
+    tok = Number(tok);
+    const ap = atpByToken.get(tok);
+    if (ap > 0) return ap;
+    const h = vwapHist.get(tok);
+    const fresh = h && h !== 'busy' && Date.now() - h.at < 60000;
+    if (!fresh && h !== 'busy' && kite) {
+        vwapHist.set(tok, 'busy');
+        const from = dayjs().format('YYYY-MM-DD') + ' 09:15:00', to = dayjs().format('YYYY-MM-DD HH:mm:ss');
+        kiteRetry(() => kite.getHistoricalData(tok, 'minute', from, to)).then(bars => {
+            let pv = 0, vv = 0;
+            for (const b of bars || []) { pv += ((b.high + b.low + b.close) / 3) * (b.volume || 0); vv += (b.volume || 0); }
+            vwapHist.set(tok, { vw: vv > 0 ? pv / vv : 0, at: Date.now() });
+        }).catch(() => vwapHist.set(tok, { vw: (h && h.vw) || 0, at: Date.now() - 50000 }));
+    }
+    return h && h !== 'busy' ? h.vw : 0;
+}
 function logTick(tok, t) {
     if (t.average_traded_price > 0) atpByToken.set(Number(tok), t.average_traded_price);
     const d = t.depth || {};
@@ -4469,7 +4492,7 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
     over you and sells into your buy.
     */
     if (stTok && s.vwapHard !== false) {
-        const vw = atpByToken.get(Number(stTok));
+        const vw = vwapOf(stTok);
         const px = lastLtpByToken.get(Number(stTok)) || Number(premium) || 0;
         add('vwap', 'Price above VWAP \u2014 HARD LOCK',
             vw > 0 && px > 0 && px < vw,
@@ -9396,7 +9419,8 @@ async function main() {
     setInterval(checkNakedPositions, 30000);
     fixDayCapital();
     setInterval(fixDayCapital, 5 * 60 * 1000);
-    setInterval(refreshAtmWatch, 60000);   // OI detector: NIFTY ATM +- N, no chart needed
+    setInterval(refreshAtmWatch, 60000);
+    setInterval(() => { for (const t of [...chartedTokens, ...atmWatchTokens]) vwapOf(t); }, 30000);   // OI detector: NIFTY ATM +- N, no chart needed
 
     ticker.connect();
     ticker.on("connect", () => {
