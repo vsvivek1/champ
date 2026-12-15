@@ -26,6 +26,13 @@
              background:var(--panel); border-bottom:1px solid var(--border); padding:0 8px; }
   #topTabs .ttab { background:none; border:none; border-radius:0; color:var(--dim);
                    padding:0 16px; font-size:13px; border-bottom:2px solid transparent; }
+  #regBanner { position:sticky; top:36px; z-index:94; padding:6px 12px; font-size:13px; font-weight:700;
+               background:#5a4300; color:#ffe9a8; border-bottom:2px solid #ffb300; }
+  #regBanner.brk { background:#0b3d1e; color:#c8ffd8; border-bottom-color:#26a69a; }
+  #regBanner.mr { background:#3a2a00; color:#ffe9a8; border-bottom-color:#ffb300; }
+  #regBanner.hot { background:#b71c1c; color:#fff; border-bottom-color:#ff8a80; animation:regFlash .6s steps(2) infinite; }
+  @keyframes regFlash { 50% { background:#ff1744; } }
+  body.cscreen #regBanner { top:0; }
   #topTabs .ttab:hover { color:var(--text); }
   #topTabs .ttab.on { color:var(--text); font-weight:600; border-bottom-color:var(--accent); }
   #topTabs #autoRunChip, #topTabs #uiTheme { align-self:center; margin-left:8px; }
@@ -1515,6 +1522,10 @@
   <button id="uiTheme" class="sec" title="light or dark for the whole page, charts too">◐ light</button>
 </div>
 
+<!-- 15/12/2026, asked for: before any trade, are the candles regularly 10%+?
+     Yes: look for breakouts. No: look for mean reversion. Always on screen. -->
+<div id="regBanner" role="status"><span id="regTxt">Candle regime: loading&hellip;</span></div>
+
 <header>
   <!-- filled from /api/indices at load; these two are the fallback if that call fails -->
   <select id="indexSel" title="which index to chart. NIFTY and SENSEX have weekly expiry; BANKNIFTY, FINNIFTY, MIDCPNIFTY and BANKEX are monthly, so the nearest expiry can be weeks away. Pick, then press Load.">
@@ -1523,6 +1534,9 @@
   </select>
   <label>strikes away <input id="offset" type="number" value="0" step="1" style="width:60px"></label>
   <label title="OTM strike = spot ± 0.6 × spot × IV × √(D/365), rounded to strike step. IV from India VIX. After Load, the message line shows how many strike steps off the ATM the pick landed; the badge on each option chart keeps that count live. On by default, so a fresh page loads the IV strikes straight away — untick it to use &quot;strikes away&quot; by hand."><input id="autoStrike" type="checkbox" checked> auto (IV)</label>
+  <label title="Type a CE strike by hand (e.g. 24500). Wins over auto (IV), strikes away and the strike strip. Leave empty for auto. Press Load."><b>CE strike</b> <input id="ceStrikeIn" type="number" step="1" placeholder="auto" style="width:80px"></label>
+  <label title="Type a PE strike by hand (e.g. 24400). Wins over auto (IV), strikes away and the strike strip. Leave empty for auto. Press Load."><b>PE strike</b> <input id="peStrikeIn" type="number" step="1" placeholder="auto" style="width:80px"></label>
+  <button id="strikeClr" class="sec" title="clear both typed strikes, back to auto">✕ strikes</button>
   <label title="breakout alert level (default: yday high)">brk↑ <input id="brkUp" type="number" step="0.05" style="width:85px"></label>
   <label title="breakdown alert level (default: yday low)">brk↓ <input id="brkDn" type="number" step="0.05" style="width:85px"></label>
   <label title="sets the timeframe on all three charts at once; each chart also has its own tf picker">tf all <select id="tfSel">
@@ -3928,8 +3942,9 @@ async function load() {
   const offset = document.getElementById('autoStrike').checked ? 'auto'
     : (document.getElementById('offset').value || 0);
   // empty = auto; a picked strike wins over both offset and auto (IV)
-  const ceWant = document.getElementById('ceStrikeSel').value;
-  const peWant = document.getElementById('peStrikeSel').value;
+  // a strike TYPED in the header wins over the strip's pick
+  const ceWant = (document.getElementById('ceStrikeIn').value || '').trim() || document.getElementById('ceStrikeSel').value;
+  const peWant = (document.getElementById('peStrikeIn').value || '').trim() || document.getElementById('peStrikeSel').value;
   msg('loading…');
   const r = await fetch(`${BASE}/api/setup?index=${index}&offset=${offset}`
     + (ceWant ? `&ceStrike=${ceWant}` : '') + (peWant ? `&peStrike=${peWant}` : ''));
@@ -4002,6 +4017,7 @@ async function load() {
   refreshPosition();
   renderCommentary();
   refreshTriggers();
+  regFetch();
   if (!cfg.auto) msg('');
 }
 
@@ -5002,8 +5018,8 @@ const minBarByToken = {};
 function pushMinBar(tok, ltp) {
   const m = Math.floor(Date.now() / 60000) * 60;
   const b = minBarByToken[tok];
-  if (!b || b.time < m) minBarByToken[tok] = { time: m, open: ltp, close: ltp };
-  else b.close = ltp;
+  if (!b || b.time < m) minBarByToken[tok] = { time: m, open: ltp, close: ltp, high: ltp, low: ltp };
+  else { b.close = ltp; b.high = Math.max(b.high == null ? ltp : b.high, ltp); b.low = Math.min(b.low == null ? ltp : b.low, ltp); }
 }
 
 /*
@@ -5044,6 +5060,7 @@ function onTick(token, ltp, ts, vol, oi) {
   document.getElementById('lp' + slot).className = 'lp';
   lastLtp[slot] = ltp;
   if (slot == 1 || slot == 2) renderMaxQty(slot);   // the price moved: so did the max qty
+  if (slot == 1 || slot == 2) regTick(slot);        // 10% candle watch
   updateOb(slot, ltp);
   if (slot == 0) updateSpot(ltp);
 
@@ -6446,6 +6463,8 @@ const SOUND_TAGS = {
   // 14/12/2026: liquidity sweep, order block test, FVG test. These sound
   // even when the chart is not on screen, on their own SMC switch.
   smc: 'liquidity sweep / order block test / FVG test',
+  // 15/12/2026: a candle hit 10% after a long run of quiet ones
+  hot10: 'a 10% candle after a long silence',
 };
 function soundAllowed(tag) { return !!(tag && SOUND_TAGS[tag]); }
 
@@ -6463,6 +6482,7 @@ let smcView = localStorage.getItem('smcView') != '0';
 function toneBlock(tag) {
   // SMC alerts have their own switch and sound on screen or off it
   if (tag == 'smc') return smcOn ? null : 'smcoff';
+  if (tag == 'hot10') return null;       // always sounds, tone switch or not
   if (!toneOn) return 'switch';
   if (document.visibilityState != 'visible') return 'hidden';
   return null;
@@ -9210,6 +9230,101 @@ async function sendOrder(mode) {
 
 document.getElementById('btnTarget').onclick = () => sendOrder('target');
 document.getElementById('btnSl').onclick = () => sendOrder('sl');
+document.getElementById('strikeClr').onclick = () => {
+  document.getElementById('ceStrikeIn').value = ''; document.getElementById('peStrikeIn').value = '';
+  load();
+};
+for (const id of ['ceStrikeIn', 'peStrikeIn']) {
+  document.getElementById(id).addEventListener('keydown', e => { if (e.key == 'Enter') load(); });
+}
+
+/*
+CANDLE REGIME + 10% CANDLE ALARM (15/12/2026, asked for).
+
+A "10% candle" is a 1-minute candle whose range, (high - low) / low, is 10% or
+more. Looking at the last REG_WIN completed 1m candles of each loaded option:
+  REG_MIN or more of them are 10% candles -> candles are regularly big:
+      BREAKOUT mode, look for breakouts.
+  fewer -> candles are quiet:
+      MEAN REVERSION mode, look for mean reversal.
+The verdict is written in the banner under the tabs, always on screen.
+
+ALARM: if the last REG_QUIET completed candles were all under 10% and the
+live candle now reaches 10%, that is a move out of silence. The banner goes
+red and flashing for 60 s and a tone sounds (once per candle, per leg).
+Tune from the console: localStorage.regPct / regWin / regMin / regQuiet.
+*/
+const regNum = (k, d) => { const v = Number(localStorage.getItem(k)); return v > 0 ? v : d; };
+const regHist = { 1: [], 2: [] };      // completed 1m bars per slot
+const regHot = { until: 0, text: '' };
+const regAlarmed = {};                 // slot -> bar time already alarmed
+const rangePct = b => b && b.low > 0 ? (b.high - b.low) / b.low * 100 : 0;
+
+async function regFetch() {
+  if (!cfg || cfg.error) return;
+  for (const slot of [1, 2]) {
+    const o = slot == 1 ? cfg.ce : cfg.pe;
+    if (!o) continue;
+    try {
+      const r = await fetch(`${BASE}/api/candles?token=${o.token}&tf=1m`);
+      const body = await r.json();
+      if (Array.isArray(body)) regHist[slot] = body;
+    } catch (e) { }
+  }
+  regRender();
+}
+function regLiveBar(slot) {
+  const o = cfg && !cfg.error ? (slot == 1 ? cfg.ce : cfg.pe) : null;
+  return o ? minBarByToken[Number(o.token)] : null;
+}
+// completed bars only: drop the one that is still forming this minute
+function regDone(slot) {
+  const nowMin = Math.floor(Date.now() / 60000) * 60;
+  return (regHist[slot] || []).filter(b => b.time < nowMin);
+}
+function regTick(slot) {
+  const live = regLiveBar(slot);
+  if (!live) return;
+  const done = regDone(slot);
+  const quiet = regNum('regQuiet', 15), pct = regNum('regPct', 10);
+  const recent = done.slice(-quiet);
+  if (recent.length >= quiet && recent.every(b => rangePct(b) < pct)
+      && rangePct(live) >= pct && regAlarmed[slot] != live.time) {
+    regAlarmed[slot] = live.time;
+    const o = slot == 1 ? cfg.ce : cfg.pe;
+    const t = `${o.tradingsymbol}: a ${rangePct(live).toFixed(1)}% candle after ${quiet} quiet minutes`;
+    regHot.until = Date.now() + 60000; regHot.text = t;
+    msg('🚨 ' + t);
+    beep(1568, 4, t, 'hot10');
+    regRender();
+  }
+}
+function regRender() {
+  const el = document.getElementById('regBanner'), tx = document.getElementById('regTxt');
+  if (!el || !tx) return;
+  const pct = regNum('regPct', 10), win = regNum('regWin', 30), min = regNum('regMin', 3);
+  if (Date.now() < regHot.until) { el.className = 'hot'; tx.textContent = '🚨 10% CANDLE AFTER SILENCE — ' + regHot.text; return; }
+  if (!cfg || cfg.error) { el.className = ''; tx.textContent = 'Candle regime: load a chart first'; return; }
+  const parts = []; let big = 0, known = 0;
+  for (const slot of [1, 2]) {
+    const o = slot == 1 ? cfg.ce : cfg.pe;
+    const done = regDone(slot).slice(-win);
+    if (!o || done.length < 5) { parts.push(`${o ? o.strike + (slot == 1 ? 'CE' : 'PE') : '?'}: not enough candles yet`); continue; }
+    known++;
+    const n = done.filter(b => rangePct(b) >= pct).length;
+    if (n >= min) big++;
+    parts.push(`${o.strike}${slot == 1 ? 'CE' : 'PE'}: ${n}/${done.length} candles ≥${pct}%`);
+  }
+  if (!known) { el.className = ''; tx.textContent = 'Candle regime: waiting for candles · ' + parts.join(' · '); return; }
+  const brk = big > 0;
+  el.className = brk ? 'brk' : 'mr';
+  tx.textContent = (brk ? '⚡ BIG CANDLES (regularly ≥' + pct + '%): LOOK FOR BREAKOUTS' : '〰 QUIET CANDLES (seldom ≥' + pct + '%): LOOK FOR MEAN REVERSAL')
+    + ' · last ' + win + ' × 1m · ' + parts.join(' · ');
+}
+setInterval(regFetch, 60000);
+setInterval(regRender, 5000);
+regRender();
+
 document.getElementById('loadBtn').onclick = load;
 document.getElementById('ceStepDn').onclick = () => stepStrike('ce', -1);
 document.getElementById('ceStepUp').onclick = () => stepStrike('ce', 1);
