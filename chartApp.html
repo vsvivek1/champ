@@ -11012,7 +11012,7 @@ function nbTech(slot) {
   // no meaningful new high
   const hNow = hi(done.slice(-5)), hBefore = hi(done.slice(-15, -5));
   if (hNow <= hBefore * 1.005)
-    out.push(`no meaningful new high in 5 candles (${fmt(hNow)} vs ${fmt(hBefore)} before)`);
+    out.push(`no new high: best of the last 5 min ${fmt(hNow)} is not above the best of the 10 min before ${fmt(hBefore)} (1m bars)`);
   // signs it can go down
   const h = done.slice(-4).map(c => c.high);
   if (h[1] < h[0] && h[2] < h[1] && h[3] < h[2]) out.push('3 lower highs in a row');
@@ -11023,7 +11023,7 @@ function nbTech(slot) {
   // the exchange's own VWAP wins when a tick has carried it
   const vwap = apByToken[Number(slotToken[slot])] > 0 ? apByToken[Number(slotToken[slot])] : (vv > 0 ? pv / vv : null);
   const ltpNow = lastLtp[slot] || last.close;
-  if (vwap && ltpNow < vwap) out.push(`price ${fmt(ltpNow)} under VWAP ${fmt(vwap)}`);
+  if (vwap && ltpNow < vwap) out.push(`price ${fmt(ltpNow)} under day VWAP ${fmt(vwap)}${apByToken[Number(slotToken[slot])] > 0 ? ' (exchange figure)' : ''}`);
   const l10 = done.slice(-10);
   const g = l10.filter(c => c.close > c.open).map(c => (c.close - c.open) / c.open * 100);
   const r = l10.filter(c => c.close < c.open).map(c => (c.open - c.close) / c.open * 100);
