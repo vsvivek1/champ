@@ -9799,6 +9799,93 @@ async function main() {
     });
 
     /*
+    MARKET VIEW (15/12/2026, asked for): from the option chain's open interest,
+    the put-call ratio and what it says (bullish / sideways / bearish), the
+    OI support and resistance, the max pain strike, and an expected range.
+
+      PCR        = total PUT OI / total CALL OI over the strikes read.
+                   above 1.2 bullish (puts are written, support below),
+                   under 0.8 bearish (calls are written, a cap above),
+                   in between sideways.
+      MAX PAIN   = the strike at which option BUYERS lose the most, i.e. the
+                   one minimising  sum(CE OI x max(K-strike,0)) +
+                   sum(PE OI x max(strike-K,0)).
+      RANGE (OI) = highest PUT OI strike (support) to highest CALL OI strike
+                   (resistance).
+      RANGE (EM) = spot +/- the ATM straddle (expected move to expiry), and
+                   the same scaled to one day by sqrt(1/days to expiry).
+    Reads +/- 40 strike steps round the ATM, so the numbers are for that band.
+    */
+    app.get('/api/marketView', async (req, res) => {
+        try {
+            const indexKey = String(req.query.index || 'NIFTY').toUpperCase();
+            const idx = INDICES[indexKey];
+            if (!idx) return res.status(400).json({ error: "index must be one of " + indexKeys().join(', ') });
+            const ltpData = await kite.getLTP([idx.spotKey]);
+            const spot = ltpData[idx.spotKey].last_price;
+            const today = dayjs().startOf('day');
+            const chain = optionInstruments.filter(i =>
+                i.exchange == idx.optExchange && i.name == idx.optName &&
+                dayjs(i.expiry).isAfter(today.subtract(1, 'day')));
+            if (!chain.length) return res.status(400).json({ error: "no option chain for " + indexKey });
+            const expiry = chain.map(i => dayjs(i.expiry).format('YYYY-MM-DD')).sort()[0];
+            const atm = Math.round(spot / idx.strikeStep) * idx.strikeStep;
+            const near = chain.filter(i => dayjs(i.expiry).format('YYYY-MM-DD') == expiry
+                && Math.abs(Number(i.strike) - atm) <= 40 * idx.strikeStep);
+            const keys = near.map(i => `${i.exchange}:${i.tradingsymbol}`);
+            const q = {};
+            for (let i = 0; i < keys.length; i += 100) {
+                Object.assign(q, await kiteRetry(() => kite.getQuote(keys.slice(i, i + 100))));
+            }
+            const rows = new Map();
+            for (const i of near) {
+                const r = q[`${i.exchange}:${i.tradingsymbol}`];
+                if (!r) continue;
+                const k = Number(i.strike);
+                const row = rows.get(k) || { strike: k, ceOi: 0, peOi: 0, ceLtp: 0, peLtp: 0 };
+                if (i.instrument_type == 'CE') { row.ceOi = Number(r.oi) || 0; row.ceLtp = Number(r.last_price) || 0; }
+                if (i.instrument_type == 'PE') { row.peOi = Number(r.oi) || 0; row.peLtp = Number(r.last_price) || 0; }
+                rows.set(k, row);
+            }
+            const list = [...rows.values()].sort((a, b) => a.strike - b.strike);
+            const ceTot = list.reduce((a, r) => a + r.ceOi, 0);
+            const peTot = list.reduce((a, r) => a + r.peOi, 0);
+            if (!(ceTot > 0) || !(peTot > 0)) return res.status(503).json({ error: 'no open interest read yet (market closed or quotes empty)' });
+            const pcr = peTot / ceTot;
+            let bias = 'SIDEWAYS', why = 'PCR between 0.8 and 1.2: puts and calls are balanced';
+            if (pcr > 1.2) { bias = 'BULLISH'; why = 'PCR above 1.2: more puts than calls are open, put writers are defending the downside'; }
+            else if (pcr < 0.8) { bias = 'BEARISH'; why = 'PCR under 0.8: more calls than puts are open, call writers are capping the upside'; }
+
+            let pain = null, painVal = Infinity;
+            for (const c of list) {
+                let tot = 0;
+                for (const r of list) tot += r.ceOi * Math.max(c.strike - r.strike, 0) + r.peOi * Math.max(r.strike - c.strike, 0);
+                if (tot < painVal) { painVal = tot; pain = c.strike; }
+            }
+            const sup = list.reduce((a, r) => r.peOi > a.peOi ? r : a, list[0]);
+            const res_ = list.reduce((a, r) => r.ceOi > a.ceOi ? r : a, list[0]);
+            const atmRow = list.reduce((a, r) => Math.abs(r.strike - atm) < Math.abs(a.strike - atm) ? r : a, list[0]);
+            const straddle = (atmRow.ceLtp || 0) + (atmRow.peLtp || 0);
+            const D = Math.max(daysToExpiry(expiry), 1);
+            const day = straddle > 0 ? straddle * Math.sqrt(1 / D) : null;
+            res.json({
+                index: indexKey, expiry, spot, atm, band: '+/-40 strikes',
+                pcr: +pcr.toFixed(2), ceOi: ceTot, peOi: peTot, bias, why,
+                maxPain: pain, maxPainDist: pain != null ? +(pain - spot).toFixed(0) : null,
+                support: sup.strike, supportOi: sup.peOi, resistance: res_.strike, resistanceOi: res_.ceOi,
+                oiRange: [Math.min(sup.strike, res_.strike), Math.max(sup.strike, res_.strike)],
+                straddle: +straddle.toFixed(1),
+                emExpiry: straddle > 0 ? [Math.round(spot - straddle), Math.round(spot + straddle)] : null,
+                emDay: day ? [Math.round(spot - day), Math.round(spot + day)] : null,
+                daysToExpiry: D,
+            });
+        } catch (e) {
+            console.log(e, "❌ /api/marketView");
+            res.status(500).json({ error: String(e.message || e) });
+        }
+    });
+
+    /*
     What the index picker is allowed to show. Served from INDICES after
     resolveSpotTokens has pruned it, so an index this account cannot trade
     never reaches the dropdown.

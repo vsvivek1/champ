@@ -1537,6 +1537,7 @@
     <option value="1h">1h</option><option value="day">day</option>
   </select></label>
   <button id="loadBtn">Load</button>
+  <button id="mvBtn" class="sec" title="Market view: put-call ratio, bullish or bearish or sideways, OI support and resistance, max pain, expected range">market view</button>
   <!-- 10/12/2026, asked for: one press opens EVERY chart on screen in Kite,
        in its own tab. The per-chart "Kite ↗" links stay as they are. -->
   <button id="kiteAll" class="sec" title="Open all three charts on screen (spot, CE, PE) in Kite, each in its own tab">Kite all ↗</button>
@@ -1885,6 +1886,12 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
     </div>
     <div class="dfNote">AUTO EXIT in 30s if the warnings stay.</div>
   </div>
+</div>
+
+<!-- 15/12/2026: MARKET VIEW popup: PCR bias, max pain, expected range -->
+<div id="mvBox" style="display:none;position:fixed;top:90px;left:50%;transform:translateX(-50%);z-index:430;background:var(--panel);border:2px solid var(--accent);border-radius:8px;padding:14px 18px;min-width:340px;max-width:520px;box-shadow:0 8px 30px rgba(0,0,0,.5);color:var(--text)">
+  <div style="display:flex;justify-content:space-between;align-items:center"><b id="mvHead" style="font-size:16px">Market view</b><button class="sec" id="mvClose">close</button></div>
+  <div id="mvBody" style="margin-top:8px;font-size:13px;line-height:1.7">loading...</div>
 </div>
 
 <!-- 15/12/2026: REJECTION while holding. A drop of 5%+ inside 4 seconds on a
@@ -9415,6 +9422,35 @@ async function ctToggle() {
 }
 ctRead();
 setInterval(ctRead, 15000);
+
+/* MARKET VIEW popup (15/12/2026): reads /api/marketView for the index in the dropdown. */
+async function mvLoad() {
+  const body = document.getElementById('mvBody');
+  const index = document.getElementById('indexSel').value;
+  body.textContent = 'loading...';
+  try {
+    const r = await fetch(`${BASE}/api/marketView?index=${index}`);
+    const d = await r.json();
+    if (d.error) { body.textContent = d.error; return; }
+    const col = d.bias == 'BULLISH' ? '#2fbf6a' : d.bias == 'BEARISH' ? '#ef5350' : '#ffb300';
+    const n = x => Number(x).toLocaleString('en-IN');
+    document.getElementById('mvHead').textContent = `${d.index} market view · spot ${n(d.spot)} · exp ${d.expiry}`;
+    body.innerHTML =
+      `<div style="font-size:20px;font-weight:900;color:${col}">${d.bias} · PCR ${d.pcr}</div>` +
+      `<div style="opacity:.85">${d.why}</div><hr style="border-color:var(--border)">` +
+      `<table style="width:100%;border-collapse:collapse">` +
+      `<tr><td>Max pain</td><td><b>${n(d.maxPain)}</b> (${d.maxPainDist >= 0 ? '+' : ''}${n(d.maxPainDist)} pts from spot)</td></tr>` +
+      `<tr><td>Support (top PUT OI)</td><td><b>${n(d.support)}</b></td></tr>` +
+      `<tr><td>Resistance (top CALL OI)</td><td><b>${n(d.resistance)}</b></td></tr>` +
+      `<tr><td>Range from OI</td><td><b>${n(d.oiRange[0])} to ${n(d.oiRange[1])}</b></td></tr>` +
+      (d.emDay ? `<tr><td>Expected range today</td><td><b>${n(d.emDay[0])} to ${n(d.emDay[1])}</b></td></tr>` : '') +
+      (d.emExpiry ? `<tr><td>Expected range to expiry (${d.daysToExpiry}d)</td><td><b>${n(d.emExpiry[0])} to ${n(d.emExpiry[1])}</b> (ATM straddle ${d.straddle})</td></tr>` : '') +
+      `</table><div style="font-size:11px;opacity:.7;margin-top:6px">Read from open interest ${d.band} round the ATM. A guide, not a signal.</div>`;
+  } catch (e) { body.textContent = 'failed: ' + e; }
+}
+document.getElementById('mvBtn').onclick = () => { document.getElementById('mvBox').style.display = 'block'; mvLoad(); };
+document.getElementById('mvClose').onclick = () => { document.getElementById('mvBox').style.display = 'none'; };
+setInterval(() => { if (document.getElementById('mvBox').style.display != 'none' && !document.hidden) mvLoad(); }, 60000);
 
 document.getElementById('strikeClr').onclick = () => {
   document.getElementById('strikeIn').value = '';
