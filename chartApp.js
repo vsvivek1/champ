@@ -94,7 +94,7 @@ if (headless && headlessCfg) {
         + `, autopilot ${headlessCfg.enabled ? 'ARMED' : 'DISARMED (watch only)'}`
         + `, port ${process.env.CHART_PORT}`);
 } else if (!headless) {
-    console.log('🚀 chartApp UI mode — open browser to http://localhost:' + (val('--port', '3456')));
+    console.log('🚀 chartApp UI mode — open browser to http://localhost:' + process.env.CHART_PORT);
 }
 console.log('');
 
