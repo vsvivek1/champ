@@ -26,13 +26,6 @@
              background:var(--panel); border-bottom:1px solid var(--border); padding:0 8px; }
   #topTabs .ttab { background:none; border:none; border-radius:0; color:var(--dim);
                    padding:0 16px; font-size:13px; border-bottom:2px solid transparent; }
-  #regBanner { position:sticky; top:36px; z-index:94; padding:6px 12px; font-size:13px; font-weight:700;
-               background:#5a4300; color:#ffe9a8; border-bottom:2px solid #ffb300; }
-  #regBanner.brk { background:#0b3d1e; color:#c8ffd8; border-bottom-color:#26a69a; }
-  #regBanner.mr { background:#3a2a00; color:#ffe9a8; border-bottom-color:#ffb300; }
-  #regBanner.hot { background:#b71c1c; color:#fff; border-bottom-color:#ff8a80; animation:regFlash .6s steps(2) infinite; }
-  @keyframes regFlash { 50% { background:#ff1744; } }
-  body.cscreen #regBanner { top:0; }
   #topTabs .ttab:hover { color:var(--text); }
   #topTabs .ttab.on { color:var(--text); font-weight:600; border-bottom-color:var(--accent); }
   #topTabs #autoRunChip, #topTabs #uiTheme { align-self:center; margin-left:8px; }
@@ -1521,10 +1514,6 @@
   <button id="screenBtn" class="sec" title="Chart screen: all three charts on the whole screen, every feature still live. Esc comes back.">⬛ chart screen</button>
   <button id="uiTheme" class="sec" title="light or dark for the whole page, charts too">◐ light</button>
 </div>
-
-<!-- 15/12/2026, asked for: before any trade, are the candles regularly 10%+?
-     Yes: look for breakouts. No: look for mean reversion. Always on screen. -->
-<div id="regBanner" role="status"><span id="regTxt">Candle regime: loading&hellip;</span></div>
 
 <header>
   <!-- filled from /api/indices at load; these two are the fallback if that call fails -->
