@@ -426,6 +426,9 @@
   #gtSw { flex:0 0 auto; font:800 12px inherit; padding:3px 9px; border-radius:9px; cursor:pointer;
       border:2px solid #e51428; background:#3a0d12; color:#ff8a94; }
   #gtSw.on { background:#16a34a; color:#fff; border-color:#7dffb0; }
+  #ctSw { flex:0 0 auto; font:800 12px inherit; padding:3px 9px; border-radius:9px; cursor:pointer;
+      border:2px solid #e51428; background:#3a0d12; color:#ff8a94; }
+  #ctSw.on { background:#16a34a; color:#fff; border-color:#7dffb0; }
   /* a screen reader or a tired pair of eyes should not be flashed at if the
      machine is set to keep still */
   @media (prefers-reduced-motion: reduce) {
@@ -1799,6 +1802,7 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
   <button id="smcSw" class="smcBtn" type="button" title="SMC alert sound: liquidity sweep, order block test, FVG test. Sounds even when the chart is not on screen. Phone alert comes either way">SMC ON</button>
   <button id="smcViewSw" class="smcBtn" type="button" title="show the order blocks and FVGs on the charts">VIEW ON</button>
   <button id="gtSw" type="button" title="GREEN TRAIL: gain over 5% moves the stop to entry +5%, then every green 1m candle lifts it to that candle's low minus 1 tick. Click to switch on/off">G-TRAIL ?</button>
+  <button id="ctSw" type="button" title="CANDLE TRAIL: the stop sits one tick under the low of the last completed 1m candle (any colour) and follows each new candle, up only. Needs the guard ON. Click to switch on/off">C-TRAIL ?</button>
   <button id="uiTheme2" class="smcBtn" type="button" title="light or dark for the whole page, charts too. Here so it is on every window">◐ light</button>
   <div id="beepLog"></div>
 </div>
@@ -1881,6 +1885,29 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
     </div>
     <div class="dfNote">AUTO EXIT in 30s if the warnings stay.</div>
   </div>
+</div>
+
+<!-- 15/12/2026: REJECTION while holding. A drop of 5%+ inside 4 seconds on a
+     held option. STAY within 4 seconds or the position is exited. -->
+<div id="rejBox" role="alert" style="display:none;position:fixed;top:90px;left:50%;transform:translateX(-50%);z-index:420;background:#2b0a0e;border:3px solid #ff2d44;border-radius:8px;padding:14px 18px;min-width:320px;box-shadow:0 8px 30px rgba(0,0,0,.6);color:#ffd7db">
+  <div style="font-size:20px;font-weight:900;color:#ff6b78">REJECTION - STAY OR EXIT?</div>
+  <div id="rejTxt" style="margin:6px 0;font-size:14px"></div>
+  <div style="display:flex;gap:8px;align-items:center">
+    <button id="rejStay" style="background:#2fbf6a;color:#06210f;font-weight:800;padding:8px 16px;border:none;border-radius:5px;cursor:pointer">STAY</button>
+    <button id="rejExit" style="background:#e51428;color:#fff;font-weight:800;padding:8px 16px;border:none;border-radius:5px;cursor:pointer">EXIT NOW</button>
+    <span id="rejLeft" style="font-weight:800"></span>
+  </div>
+</div>
+
+<!-- 15/12/2026: BUY ALERT. A 5%+ dip that snapped back up inside 4 seconds on
+     a charted option. Shown whatever the DO NOT BUY vetoes say. It never buys
+     by itself; the buttons are the normal quick buys (click, then SURE?). -->
+<div id="buyAlert" role="alert" style="display:none;position:fixed;top:90px;right:14px;z-index:419;background:#062414;border:3px solid #2fbf6a;border-radius:8px;padding:14px 18px;min-width:300px;box-shadow:0 8px 30px rgba(0,0,0,.6);color:#c8ffd8">
+  <div style="font-size:18px;font-weight:900;color:#5be08f">BUY ALERT - REJECTED DIP</div>
+  <div id="baTxt" style="margin:6px 0;font-size:13px"></div>
+  <div id="baBtns" style="display:flex;gap:6px;align-items:center"></div>
+  <div style="font-size:11px;margin-top:6px;opacity:.8">Alert only. Vetoes still apply to the order itself.</div>
+  <button onclick="document.getElementById('buyAlert').style.display='none'" style="margin-top:6px" class="sec">close</button>
 </div>
 
 <!-- 15/12/2026: "just like u do exit this position, give similar warning in
@@ -5043,6 +5070,7 @@ function onTick(token, ltp, ts, vol, oi) {
   // a held position keeps its live P&L whether or not it is on screen
   ltpByToken[Number(token)] = ltp;
   tickAtByToken[Number(token)] = Date.now();
+  tkBufPush(Number(token), ltp);
   pushMinBar(Number(token), ltp);
   if (oi > 0) oiByToken[Number(token)] = oi;   // held strikes too, charted or not
   updateLiveEntries();
@@ -8653,6 +8681,7 @@ function beepWhy(why, off) {
       paintToneSw(); [0, 1, 2].forEach(smcDraw); return;
     }
     if (e.target.closest('#gtSw')) { gtToggle(); return; }
+    if (e.target.closest('#ctSw')) { ctToggle(); return; }
     if (e.target.closest('#toneSw')) {             // the tone switch, not the log
       toneOn = !toneOn;
       localStorage.setItem('toneOn', toneOn ? '1' : '0');
@@ -9262,6 +9291,130 @@ document.getElementById('btnSl').onclick = () => sendOrder('sl');
     renderBrkLines();
   });
 }
+
+/*
+REJECTION WATCH + BUY ALERT (15/12/2026, asked for).
+
+Every tick is kept for 8 seconds per token. Then, once a second:
+
+HELD POSITION: if the price has fallen REJ_PCT (5%) or more from its high of
+the last REJ_SEC (4) seconds, the REJECTION box opens with an alarm. Press
+STAY inside 4 seconds and nothing happens. Do nothing, and the position is
+exited through the normal exit. EXIT NOW exits at once.
+
+CHARTED OPTION (CE / PE): if the price fell 5%+ inside the last 4 seconds and
+has already come back up over half of that fall, the BUY ALERT opens with an
+alarm and the quick buy buttons. It ignores the DO NOT BUY vetoes, but it
+never buys by itself.
+
+Tune from the console: localStorage.rejPct / rejSec / rejStaySec.
+*/
+const tkBuf = {};
+function tkBufPush(tok, ltp) {
+  const a = tkBuf[tok] || (tkBuf[tok] = []);
+  const now = Date.now();
+  a.push([now, ltp]);
+  while (a.length && now - a[0][0] > 8000) a.shift();
+}
+const rejNum = (k, d) => { const v = Number(localStorage.getItem(k)); return v > 0 ? v : d; };
+let rejOn = null, rejTimer = null;
+const rejCool = {}, baCool = {};
+function rejClose() {
+  document.getElementById('rejBox').style.display = 'none';
+  clearInterval(rejTimer); rejTimer = null; rejOn = null;
+}
+function rejOpen(p, high, ltp, dropPct) {
+  const sec = rejNum('rejStaySec', 4);
+  const tk = Number(p.token);
+  rejOn = { tk, sym: p.tradingsymbol, until: Date.now() + sec * 1000 };
+  document.getElementById('rejTxt').textContent =
+    `${p.tradingsymbol}: fell ${dropPct.toFixed(1)}% in ${rejNum('rejSec', 4)}s (${fmt(high)} to ${fmt(ltp)}). Press STAY or it exits in ${sec}s.`;
+  document.getElementById('rejBox').style.display = 'block';
+  beep(520, 5, `rejection: ${p.tradingsymbol} fell ${dropPct.toFixed(1)}% in seconds`, 'hot10');
+  phone(`REJECTION ${p.tradingsymbol}`, `fell ${dropPct.toFixed(1)}% in ${rejNum('rejSec', 4)}s - STAY or exit`, 'rej:' + tk);
+  document.getElementById('rejStay').onclick = () => { rejCool[tk] = Date.now() + 60000; msg(`staying in ${p.tradingsymbol}`); rejClose(); };
+  document.getElementById('rejExit').onclick = () => { const s = p.tradingsymbol; rejClose(); doExit(s); };
+  clearInterval(rejTimer);
+  rejTimer = setInterval(() => {
+    if (!rejOn) return;
+    const left = Math.ceil((rejOn.until - Date.now()) / 1000);
+    document.getElementById('rejLeft').textContent = left > 0 ? left + 's' : '';
+    if (left <= 0) { const s = rejOn.sym; msg(`no STAY in time: exiting ${s}`); rejClose(); doExit(s); }
+  }, 250);
+}
+function rejScan() {
+  const pct = rejNum('rejPct', 5), sec = rejNum('rejSec', 4);
+  const now = Date.now();
+  // 1. a held position that has been rejected
+  if (!rejOn) {
+    for (const p of (livePositions || [])) {
+      if (!(p.quantity > 0)) continue;
+      const tk = Number(p.token);
+      if ((rejCool[tk] || 0) > now) continue;
+      const a = (tkBuf[tk] || []).filter(x => now - x[0] <= sec * 1000);
+      if (a.length < 2) continue;
+      const high = Math.max(...a.map(x => x[1])), ltp = a[a.length - 1][1];
+      const drop = high > 0 ? (high - ltp) / high * 100 : 0;
+      if (drop >= pct) { rejCool[tk] = now + 30000; rejOpen(p, high, ltp, drop); break; }
+    }
+  }
+  // 2. a dip that snapped back, on the charted CE / PE
+  if (cfg && !cfg.error) for (const slot of [1, 2]) {
+    const o = slot == 1 ? cfg.ce : cfg.pe;
+    if (!o || (baCool[slot] || 0) > now) continue;
+    const a = (tkBuf[Number(o.token)] || []).filter(x => now - x[0] <= sec * 1000);
+    if (a.length < 3) continue;
+    const start = Math.max(...a.map(x => x[1]));
+    const low = Math.min(...a.map(x => x[1]));
+    const ltp = a[a.length - 1][1];
+    const fall = start > 0 ? (start - low) / start * 100 : 0;
+    // the low came before the end, and half the fall is already back
+    if (fall >= pct && ltp >= low + 0.5 * (start - low) && a.findIndex(x => x[1] == low) < a.length - 1) {
+      baCool[slot] = now + 60000;
+      document.getElementById('baTxt').textContent =
+        `${o.tradingsymbol}: fell ${fall.toFixed(1)}% to ${fmt(low)} and is back at ${fmt(ltp)} within ${sec}s.`;
+      const box = document.getElementById('baBtns'); box.innerHTML = '';
+      for (const [pc, lots] of [[null, 1], [100, null], [50, null]]) {
+        const b = document.createElement('button');
+        b.className = 'qb'; b.textContent = lots ? 'B' + lots : 'B' + pc;
+        b.onclick = () => quickAction(b, slot, 'buy', pc, lots);
+        box.appendChild(b);
+      }
+      document.getElementById('buyAlert').style.display = 'block';
+      beep(1480, 4, `buy alert: ${o.tradingsymbol} dip snapped back`, 'hot10');
+      phone(`BUY ALERT ${o.tradingsymbol}`, `fell ${fall.toFixed(1)}% and snapped back`, 'ba:' + slot);
+      setTimeout(() => { document.getElementById('buyAlert').style.display = 'none'; }, 30000);
+    }
+  }
+}
+setInterval(rejScan, 500);
+
+/* THE CANDLE TRAIL SWITCH: same idea as G-TRAIL, setting candleTrail on the server. */
+let ctOn = null;
+function ctPaint() {
+  const b = document.getElementById('ctSw');
+  if (!b) return;
+  b.textContent = ctOn == null ? 'C-TRAIL ?' : (ctOn ? 'C-TRAIL ON' : 'C-TRAIL OFF');
+  b.classList.toggle('on', !!ctOn);
+}
+async function ctRead() {
+  try { const g = await (await fetch(BASE + '/api/guardSettings')).json(); ctOn = g.candleTrail === true; } catch (e) { }
+  ctPaint();
+}
+async function ctToggle() {
+  const want = !ctOn;
+  try {
+    const r = await fetch(BASE + '/api/guardSettings', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ candleTrail: want }) });
+    const d = await r.json();
+    if (d.error) { msg('candle trail: ' + d.error); return; }
+    ctOn = want; ctPaint();
+    msg(want ? 'CANDLE TRAIL ON: stop one tick under the last 1m candle low, up only'
+             : 'CANDLE TRAIL OFF');
+  } catch (e) { msg('candle trail: ' + e); }
+}
+ctRead();
+setInterval(ctRead, 15000);
 
 document.getElementById('strikeClr').onclick = () => {
   document.getElementById('strikeIn').value = '';

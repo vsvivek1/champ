@@ -1627,6 +1627,15 @@ const GUARD_DEFAULTS = {
     */
     greenTrail: true,
     greenTrailPct: 5,
+    /*
+    CANDLE TRAIL (15/12/2026, asked for: "tailing sl on off shall place the
+    trailing sl below last candles low -1 tick"). Separate from the green
+    trail. ON: the stop sits one tick under the LOW of the last completed 1m
+    candle, whatever its colour, and is moved to each new closed candle's
+    low minus one tick. Only ever up, and only while it stays under the price.
+    Switch: candleTrail (the page's C-TRAIL chip). Needs the guard ON.
+    */
+    candleTrail: false,
     lockAsk: true,        // ask to lock profit as the rungs are reached
     lockFrom: 10,         // first rung, % above entry
     lockStep: 5,          // a rung every this many %
@@ -7912,6 +7921,37 @@ down, and a manual drag still wins until the next level is cleared.
 const trailByToken = new Map();     // token -> { tradingsymbol, entry, ladder, stop, partial, support, steps }
 const trailInProgress = new Set();
 
+/* THE CANDLE TRAIL -- see candleTrail in GUARD_DEFAULTS. */
+const candleTrailState = new Map();   // token -> { entry, lastBar }
+async function maybeCandleTrail(token, ltp) {
+    const s = readGuardSettings();
+    if (s.candleTrail !== true) return;
+    const t = Number(token);
+    const entry = actualBuyPriceByToken.get(t);
+    if (!(entry > 0) || !(ltp > 0)) return;
+    if (exitInProgressByToken.has(t) || trailInProgress.has(t)) return;
+    let g = candleTrailState.get(t);
+    if (!g || g.entry != entry) { g = { entry, lastBar: 0 }; candleTrailState.set(t, g); }
+    const bars = minBarsFromSec(t, 1);
+    const b = bars[bars.length - 1];
+    if (!b || b.time <= g.lastBar) return;
+    const want = roundDownToTick(b.low - TICK);
+    const now = breachLevelByToken.get(t);
+    if (now != null && want <= now) { g.lastBar = b.time; return; }   // never down
+    if (!(want < ltp)) return;                                         // retry on a later tick, same bar
+    g.lastBar = b.time;
+    const inst = instByToken.get(t);
+    const sym = (inst && inst.tradingsymbol) || String(t);
+    trailInProgress.add(t);
+    try {
+        const r = await raiseStopTo(t, want, { ltp, tag: 'CANDLE TRAIL', step: { candleTrail: true, low: b.low } });
+        if (r.ok) {
+            console.log(`\u{1F7E0} CANDLE TRAIL ${sym}: last 1m candle low ${b.low} \u2014 stop ${r.prev == null ? '\u2014' : r.prev} \u2192 ${want} (${r.moved} SL moved)`);
+            broadcast({ type: 'green_trail', token: t, tradingsymbol: sym, stage: 'candle', stop: want, ltp });
+        }
+    } finally { trailInProgress.delete(t); }
+}
+
 /* THE GREEN TRAIL -- see greenTrail in GUARD_DEFAULTS. */
 const greenTrailState = new Map();   // token -> { entry, armed, lastBar }
 async function maybeGreenTrail(token, ltp) {
@@ -9114,6 +9154,7 @@ async function guardOnTick(token, ltp) {
     await maybePartial(token, ltp);
     await maybeTrail(token, ltp);
     await maybeGreenTrail(token, ltp);
+    await maybeCandleTrail(token, ltp);
 
     // AFTER maybeTrail on purpose: if the ladder has already carried the stop
     // past the rung, there is nothing left to ask and the rung retires silently
@@ -10500,6 +10541,7 @@ async function main() {
         }
         if (req.body && req.body.lockAsk != null) s.lockAsk = !!req.body.lockAsk;
         if (req.body && req.body.greenTrail != null) s.greenTrail = !!req.body.greenTrail;
+        if (req.body && req.body.candleTrail != null) s.candleTrail = !!req.body.candleTrail;
         for (const k of ['lockFrom', 'lockStep', 'lockBehind']) {
             if (!(req.body && req.body[k] != null)) continue;
             const v = Number(req.body[k]);
