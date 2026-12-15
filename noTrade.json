@@ -76,5 +76,6 @@
   "quickBuyPct": 99,
   "lossBreakHard": true,
   "lossBreakPct": 10,
-  "startCapital": 0
+  "startCapital": 0,
+  "vwapHard": true
 }

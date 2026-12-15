@@ -444,7 +444,10 @@ by hand when the disk complains.
 */
 const TICKS_DIR = path.join(__dirname, 'ticks');
 let tickLogBuf = [];
+// the exchange's own day VWAP (average traded price) per token, from full ticks
+const atpByToken = new Map();
 function logTick(tok, t) {
+    if (t.average_traded_price > 0) atpByToken.set(Number(tok), t.average_traded_price);
     const d = t.depth || {};
     const bid = d.buy && d.buy[0] ? d.buy[0].price : null;
     const ask = d.sell && d.sell[0] ? d.sell[0].price : null;
@@ -454,6 +457,7 @@ function logTick(tok, t) {
         p: t.last_price,
         v: t.volume_traded != null ? t.volume_traded : (t.volume || 0),
         oi: t.oi || 0,
+        ...(t.average_traded_price > 0 ? { ap: t.average_traded_price } : {}),
         ...(bid != null ? { b: bid } : {}), ...(ask != null ? { a: ask } : {}),
     }));
 }
@@ -3452,6 +3456,7 @@ const NO_TRADE_DEFAULTS = {
     startCapital > 0 is used only when Kite cannot be read.
     */
     lossBreakHard: true,
+    vwapHard: true,           // 15/12/2026: no buy while the strike's LTP is under its day VWAP
     lossBreakPct: 10,
     startCapital: 0,
     /*
@@ -3953,7 +3958,7 @@ no resting SELL, the open-position limit, already holding the symbol, and
 the premium and price floors. Those are not opinions about the tape, so a
 setup, a trigger or the autopilot is not allowed to vote on them.
 */
-const NO_BLIND_WAIVE = ['dayloss', 'streak', 'cap', 'lossbreak', 'guarded',
+const NO_BLIND_WAIVE = ['dayloss', 'streak', 'cap', 'lossbreak', 'vwap', 'guarded',
     'open_count', 'same_symbol', 'premium', 'minprice', 'slwide', 'runup'];
 /*
 'lock' left this list on 10/12/2026 ("that too not hard one overridable
@@ -4078,7 +4083,7 @@ function levelHardBlockers(g) {
     10th trade would otherwise fire as the 11th.
     */
     const cap = [...((g && g.settings && g.settings.capHard !== false)
-        ? blk.filter(b => b.code == 'cap') : []), ...blk.filter(b => b.code == 'lossbreak')];
+        ? blk.filter(b => b.code == 'cap') : []), ...blk.filter(b => b.code == 'lossbreak' || b.code == 'vwap')];
     if (g && g.settings && g.settings.noRefuse !== false) return cap;
     return [...cap, ...blk.filter(b => LEVEL_HARD.includes(b.code))];
 }
@@ -4456,6 +4461,22 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
         lb.limit > 0
             ? `today ${st.pnl >= 0 ? '+' : ''}${st.pnl}, limit -\u20B9${lb.limit} (${lb.pct}% of \u20B9${lb.capital})`
             : 'starting capital not read yet');
+
+    /*
+    UNDER VWAP = NO BUY, HARD LOCK (15/12/2026: "price under vwap is non
+    negotiable hard lock"). VWAP is the exchange's own average traded price
+    for this strike today. Price under it: the average holder is in profit
+    over you and sells into your buy.
+    */
+    if (stTok && s.vwapHard !== false) {
+        const vw = atpByToken.get(Number(stTok));
+        const px = lastLtpByToken.get(Number(stTok)) || Number(premium) || 0;
+        add('vwap', 'Price above VWAP \u2014 HARD LOCK',
+            vw > 0 && px > 0 && px < vw,
+            vw > 0 && px > 0
+                ? `LTP ${px} vs VWAP ${+vw.toFixed(2)} (${((px - vw) / vw * 100).toFixed(1)}%)`
+                : 'n/a \u2014 no VWAP tick yet');
+    }
 
     /*
     Regime. Reported even when switched off (as a passing soft row) so the
@@ -4926,7 +4947,7 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
         for (const c of chk) {
             if (!c.blocked) continue;
             if (SC_OPEN && !SC_OPEN.includes(c.code)) continue;
-            if (c.code == 'lossbreak') continue;   // the loss break opens for nothing
+            if (c.code == 'lossbreak' || c.code == 'vwap') continue;   // hard walls open for nothing
             c.blocked = false;
             c.waived = true;
             c.scOpen = true;
@@ -5147,6 +5168,17 @@ function entryBlocked(res, opts) {
     THE LOSS BREAK -- same wall as the cap, checked first (15/12/2026:
     "loss break non negotiable is 10 % of starting capital").
     */
+    const vwRow = (g.blockers || []).find(b => b.code == 'vwap');
+    if (vwRow) {
+        console.log(`\u{1F512} UNDER VWAP \u2014 entry refused: ${o.tradingsymbol || 'entry'} \u2014 ${vwRow.detail}`);
+        res.status(423).json({
+            error: `\u{1F512} UNDER VWAP \u2014 ${o.tradingsymbol || ''} ${vwRow.detail}. No buy under VWAP, `
+                + `from the hand, a trigger or the autopilot. Wait for price to close back over VWAP.`,
+            blockers: g.blockers, lock: g.lock, confirm: null, autoRun: autoRunState(),
+            vwapLock: true, hardLock: true,
+        });
+        return true;
+    }
     const lossRow = (g.blockers || []).find(b => b.code == 'lossbreak');
     if (lossRow) {
         const ar = autoRunState();
@@ -9930,6 +9962,41 @@ async function main() {
     Available cash, for the max-quantity-by-margin display. Long options
     are premium-paid: max qty = cash / premium, lot-aligned (client-side).
     */
+    /*
+    SAVE A WHOLE DAY (15/12/2026: "log todays whole tick, i want to trade
+    this type of market"). Ticks are already on disk in ticks/; this adds
+    Kite's 1-minute bars WITH OI from 09:15 for the spot and ATM +-10 CE/PE,
+    so the minutes before the app came up are not lost.
+    */
+    app.get('/api/saveDayBars', async (req, res) => {
+        try {
+            const key = String(req.query.index || 'NIFTY');
+            const idx = INDICES[key];
+            const spot = lastLtpByToken.get(Number(idx && idx.spotToken));
+            if (!idx || !(spot > 0)) return res.status(400).json({ error: 'no spot price yet' });
+            const day = dayjs().format('YYYY-MM-DD');
+            const from = `${day} 09:15:00`, to = dayjs().format('YYYY-MM-DD HH:mm:ss');
+            const toks = [{ sym: key + '_SPOT', tok: Number(idx.spotToken) }];
+            for (let k = -10; k <= 10; k++) {
+                const r = resolveOptions(key, spot, k);
+                if (r && r.ce) toks.push({ sym: r.ce.tradingsymbol, tok: Number(r.ce.instrument_token) });
+                if (r && r.pe) toks.push({ sym: r.pe.tradingsymbol, tok: Number(r.pe.instrument_token) });
+            }
+            const out = { day, index: key, spotAtSave: spot, savedAt: new Date().toISOString(), bars: {} };
+            for (const t of toks) {
+                try {
+                    const bars = await kiteRetry(() => kite.getHistoricalData(t.tok, 'minute', from, to, false, true));
+                    out.bars[t.sym] = (bars || []).map(b => [dayjs(b.date).format('HH:mm'), b.open, b.high, b.low, b.close, b.volume, b.oi || 0]);
+                } catch (e) { out.bars[t.sym] = { error: String(e.message || e) }; }
+                await new Promise(r => setTimeout(r, 350));   // Kite: 3 historical calls a second
+            }
+            fs.mkdirSync(TICKS_DIR, { recursive: true });
+            const file = path.join(TICKS_DIR, `${day}-bars.json`);
+            fs.writeFileSync(file, JSON.stringify(out));
+            res.json({ ok: true, file, symbols: toks.length });
+        } catch (e) { res.status(500).json({ error: String(e.message || e) }); }
+    });
+
     app.get('/api/margin', async (req, res) => {
         try {
             const m = await kite.getMargins();
