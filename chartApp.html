@@ -10899,6 +10899,51 @@ already sends: any gravity-4 row, or 3 or more blocked rows. A short
 covering fire that stood a row aside does not count.
 */
 let nbSnoozeUntil = 0, nbOnKey = '';
+/*
+The chart reasons (15/12/2026: "due to technical rules like oi changes,
+not making meaningful high recently or any chances of going down").
+Read off the same 1m candles the CE / PE chart draws, completed candles
+only. 3 or more on one strike raise the popup for that strike.
+*/
+function nbTech(slot) {
+  const out = [];
+  const done = (candleData[slot] || []).slice(0, -1);
+  if (done.length < 10) return out;
+  const last = done[done.length - 1];
+  const hi = a => Math.max(...a.map(c => c.high));
+  // OI: writers building while the price does not go up
+  const oiRows = done.slice(-6).filter(c => c.oi > 0);
+  if (oiRows.length >= 2) {
+    const o0 = oiRows[0].oi, o1 = oiRows[oiRows.length - 1].oi;
+    const dOi = (o1 - o0) / o0 * 100;
+    const dPx = (last.close - done[done.length - 6].close) / done[done.length - 6].close * 100;
+    if (dOi >= 2 && dPx <= 1)
+      out.push(`OI up ${dOi.toFixed(1)}% in 5 min while price is ${dPx >= 0 ? '+' : ''}${dPx.toFixed(1)}% \u2014 writers are selling this strike`);
+  }
+  // no meaningful new high
+  const hNow = hi(done.slice(-5)), hBefore = hi(done.slice(-15, -5));
+  if (hNow <= hBefore * 1.005)
+    out.push(`no meaningful new high in 5 candles (${fmt(hNow)} vs ${fmt(hBefore)} before)`);
+  // signs it can go down
+  const h = done.slice(-4).map(c => c.high);
+  if (h[1] < h[0] && h[2] < h[1] && h[3] < h[2]) out.push('3 lower highs in a row');
+  const low3 = Math.min(...done.slice(-4, -1).map(c => c.low));
+  if (last.close < low3) out.push(`last candle closed under the 3-candle low ${fmt(low3)}`);
+  let pv = 0, vv = 0;
+  for (const c of candleData[slot]) { const tp = (c.high + c.low + c.close) / 3; pv += tp * (c.volume || 0); vv += (c.volume || 0); }
+  const vwap = vv > 0 ? pv / vv : null;
+  if (vwap && last.close < vwap) out.push(`price under VWAP ${fmt(vwap)}`);
+  const l10 = done.slice(-10);
+  const g = l10.filter(c => c.close > c.open).map(c => (c.close - c.open) / c.open * 100);
+  const r = l10.filter(c => c.close < c.open).map(c => (c.open - c.close) / c.open * 100);
+  const avg = x => x.reduce((m, n) => m + n, 0) / x.length;
+  if (g.length && r.length && avg(r) > avg(g))
+    out.push(`sellers are bigger: red bodies ${avg(r).toFixed(1)}% vs green ${avg(g).toFixed(1)}%`);
+  const medRng = dfMed(done.slice(-20).map(c => (c.high - c.low) / c.open * 100));
+  if (medRng != null && last.close < last.open && (last.high - last.low) / last.open * 100 > medRng * 1.5)
+    out.push('one big red candle, over 1.5x the normal candle');
+  return out;
+}
 function nbSnooze() {
   nbSnoozeUntil = Date.now() + 120000;
   document.getElementById('noBuyFlash').classList.remove('on');
@@ -10910,14 +10955,26 @@ function nbScan() {
   const rows = (gateState && gateState.checks || []).filter(c => !c.ok && !na(c) && !c.scOpen);
   const blocked = rows.filter(c => c.blocked);
   const severe = rows.filter(c => (c.gravity || 0) >= 4);
-  const show = !holding && Date.now() >= nbSnoozeUntil && (severe.length > 0 || blocked.length >= 3);
+  const gateNo = severe.length > 0 || blocked.length >= 3;
+  // chart reasons per charted strike; 3+ on one strike is a no for it
+  const tech = [];
+  for (const slot of [1, 2]) {
+    const sym = cfg && !cfg.error ? (slot == 1 ? cfg.ce : cfg.pe).tradingsymbol : null;
+    if (!sym) continue;
+    const w = nbTech(slot);
+    if (w.length >= 3) tech.push({ sym, w });
+  }
+  const show = !holding && Date.now() >= nbSnoozeUntil && (gateNo || tech.length > 0);
   if (!show) { box.classList.remove('on'); if (holding) nbOnKey = ''; return; }
-  const list = [...severe, ...blocked.filter(c => !severe.includes(c))];
-  const key = list.map(c => c.code).join(',');
-  document.getElementById('nbCount').textContent = list.length + (list.length == 1 ? ' REASON' : ' REASONS');
-  document.getElementById('nbSym').textContent = 'No position open \u00b7 the gate says no';
+  const list = gateNo ? [...severe, ...blocked.filter(c => !severe.includes(c))] : [];
+  const n = list.length + tech.reduce((m, t) => m + t.w.length, 0);
+  const key = list.map(c => c.code).join(',') + '|' + tech.map(t => t.sym + t.w.length).join(',');
+  document.getElementById('nbCount').textContent = n + (n == 1 ? ' REASON' : ' REASONS');
+  document.getElementById('nbSym').textContent = 'No position open \u00b7 '
+    + (tech.length ? 'chart says no on ' + tech.map(t => t.sym).join(' and ') : 'the gate says no');
   document.getElementById('nbList').innerHTML =
-    list.map(c => `<li><b>${esc(c.label)}</b> \u2014 ${esc(c.detail || '')}</li>`).join('');
+    list.map(c => `<li><b>${esc(c.label)}</b> \u2014 ${esc(c.detail || '')}</li>`).join('')
+    + tech.map(t => t.w.map(x => `<li><b>${esc(t.sym)}</b> \u2014 ${esc(x)}</li>`).join('')).join('');
   box.classList.add('on');
   if (key != nbOnKey) {
     nbOnKey = key;
