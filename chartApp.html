@@ -423,6 +423,9 @@
       border:1px solid var(--border); background:#333; color:#bbb; }
   #beepMic .smcBtn.on { background:#7c3aed; color:#fff; border-color:transparent; }
   #toneSw.on { background:var(--green, #16a34a); color:#fff; border-color:transparent; }
+  #gtSw { flex:0 0 auto; font:800 12px inherit; padding:3px 9px; border-radius:9px; cursor:pointer;
+      border:2px solid #e51428; background:#3a0d12; color:#ff8a94; }
+  #gtSw.on { background:#16a34a; color:#fff; border-color:#7dffb0; }
   /* a screen reader or a tired pair of eyes should not be flashed at if the
      machine is set to keep still */
   @media (prefers-reduced-motion: reduce) {
@@ -1792,6 +1795,7 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
   <button id="toneSw" type="button" title="tone on/off. OFF = no tone. ON = tone only while this chart is on the screen">TONE OFF</button>
   <button id="smcSw" class="smcBtn" type="button" title="SMC alert sound: liquidity sweep, order block test, FVG test. Sounds even when the chart is not on screen. Phone alert comes either way">SMC ON</button>
   <button id="smcViewSw" class="smcBtn" type="button" title="show the order blocks and FVGs on the charts">VIEW ON</button>
+  <button id="gtSw" type="button" title="GREEN TRAIL: gain over 5% moves the stop to entry +5%, then every green 1m candle lifts it to that candle's low minus 1 tick. Click to switch on/off">G-TRAIL ?</button>
   <button id="uiTheme2" class="smcBtn" type="button" title="light or dark for the whole page, charts too. Here so it is on every window">◐ light</button>
   <div id="beepLog"></div>
 </div>
@@ -5306,6 +5310,11 @@ function connectWs() {
       renderLockAsk();
       beep(760, 2, 'the guard is asking about locking profit');
     }
+    if (m.type == 'green_trail') {
+      msg(`\u{1F7E2} GREEN TRAIL ${m.tradingsymbol}: stop raised to ${m.stop}`
+        + (m.stage == 'lock' ? ' (entry +5%)' : ' (green candle low)'));
+      refreshPosition();
+    }
     if (m.type == 'lock_answer') {
       delete lockAsks[m.token];
       renderLockAsk();
@@ -8631,6 +8640,7 @@ function beepWhy(why, off) {
       smcView = !smcView; localStorage.setItem('smcView', smcView ? '1' : '0');
       paintToneSw(); [0, 1, 2].forEach(smcDraw); return;
     }
+    if (e.target.closest('#gtSw')) { gtToggle(); return; }
     if (e.target.closest('#toneSw')) {             // the tone switch, not the log
       toneOn = !toneOn;
       localStorage.setItem('toneOn', toneOn ? '1' : '0');
@@ -8654,6 +8664,36 @@ function beepWhy(why, off) {
   setInterval(paintBeepMic, 2000);
   paintBeepMic();
 })();
+
+/*
+THE GREEN TRAIL SWITCH (15/12/2026). The setting lives on the server
+(guardSettings.json greenTrail), so every window shows the same state.
+*/
+let gtOn = null;
+function gtPaint() {
+  const b = document.getElementById('gtSw');
+  if (!b) return;
+  b.textContent = gtOn == null ? 'G-TRAIL ?' : (gtOn ? 'G-TRAIL ON' : 'G-TRAIL OFF');
+  b.classList.toggle('on', !!gtOn);
+}
+async function gtRead() {
+  try { const g = await (await fetch(BASE + '/api/guardSettings')).json(); gtOn = g.greenTrail !== false; } catch (e) { }
+  gtPaint();
+}
+async function gtToggle() {
+  const want = !gtOn;
+  try {
+    const r = await fetch(BASE + '/api/guardSettings', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ greenTrail: want }) });
+    const d = await r.json();
+    if (d.error) { msg('\u274c green trail: ' + d.error); return; }
+    gtOn = want; gtPaint();
+    msg(want ? '\u{1F7E2} GREEN TRAIL ON: over +5% stop to +5%, then green candle lows'
+             : 'GREEN TRAIL OFF: the stop is not moved by green candles');
+  } catch (e) { msg('\u274c green trail: ' + e); }
+}
+gtRead();
+setInterval(gtRead, 15000);
 
 /* ---------------------------------------------------------------------
 THE LOSS-IF-WRONG BOX, AND THE PANEL'S LIGHT/DARK SWITCH

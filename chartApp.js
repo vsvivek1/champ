@@ -1617,6 +1617,16 @@ const GUARD_DEFAULTS = {
     moment the stop is already at or above what it would offer, which is
     the usual case once maybeTrail has done its job.
     */
+    /*
+    THE GREEN TRAIL (15/12/2026, the user's words: "when the gain is more
+    than 5% we first move SL to 5% and then onwards if its green candles we
+    will raise it to green candles below. this must be an on off switch").
+    Gain over greenTrailPct: the stop goes to entry + greenTrailPct. After
+    that, every closed GREEN 1m candle lifts the stop to that candle's low
+    minus one tick. Only ever up. Switch: greenTrail (the page's G-TRAIL chip).
+    */
+    greenTrail: true,
+    greenTrailPct: 5,
     lockAsk: true,        // ask to lock profit as the rungs are reached
     lockFrom: 10,         // first rung, % above entry
     lockStep: 5,          // a rung every this many %
@@ -7902,6 +7912,56 @@ down, and a manual drag still wins until the next level is cleared.
 const trailByToken = new Map();     // token -> { tradingsymbol, entry, ladder, stop, partial, support, steps }
 const trailInProgress = new Set();
 
+/* THE GREEN TRAIL -- see greenTrail in GUARD_DEFAULTS. */
+const greenTrailState = new Map();   // token -> { entry, armed, lastBar }
+async function maybeGreenTrail(token, ltp) {
+    const s = readGuardSettings();
+    if (s.greenTrail === false) return;
+    const t = Number(token);
+    const entry = actualBuyPriceByToken.get(t);
+    if (!(entry > 0) || !(ltp > 0)) return;
+    if (exitInProgressByToken.has(t) || trailInProgress.has(t)) return;
+    const pct = Number(s.greenTrailPct) > 0 ? Number(s.greenTrailPct) : 5;
+    let g = greenTrailState.get(t);
+    if (!g || g.entry != entry) { g = { entry, armed: false, lastBar: 0 }; greenTrailState.set(t, g); }
+    const inst = instByToken.get(t);
+    const sym = (inst && inst.tradingsymbol) || String(t);
+
+    if (!g.armed) {
+        const lockAt = entry * (1 + pct / 100);
+        if (!(ltp > lockAt)) return;
+        const want = roundDownToTick(lockAt);
+        const bars = minBarsFromSec(t, 1);
+        g.lastBar = bars.length ? bars[bars.length - 1].time : 0;   // the next closed candle is the first to count
+        g.armed = true;
+        trailInProgress.add(t);
+        try {
+            const r = await raiseStopTo(t, want, { ltp, tag: 'GREEN TRAIL', step: { greenTrail: 'lock', pct } });
+            console.log(`\u{1F7E2} GREEN TRAIL ${sym}: +${(((ltp - entry) / entry) * 100).toFixed(1)}% \u2014 stop to entry +${pct}% = ${want}`
+                + (r.ok ? ` (was ${r.prev == null ? '\u2014' : r.prev}, ${r.moved} SL moved)` : ` \u2014 ${r.why}`));
+            if (r.ok) broadcast({ type: 'green_trail', token: t, tradingsymbol: sym, stage: 'lock', stop: want, ltp });
+        } finally { trailInProgress.delete(t); }
+        return;
+    }
+
+    const bars = minBarsFromSec(t, 1);
+    const b = bars[bars.length - 1];
+    if (!b || b.time <= g.lastBar) return;
+    g.lastBar = b.time;
+    if (!(b.close > b.open)) return;                     // only a GREEN candle lifts it
+    const want = roundDownToTick(b.low - TICK);
+    const now = breachLevelByToken.get(t);
+    if (now != null && want <= now) return;              // never down
+    trailInProgress.add(t);
+    try {
+        const r = await raiseStopTo(t, want, { ltp, tag: 'GREEN TRAIL', step: { greenTrail: 'candle', low: b.low } });
+        if (r.ok) {
+            console.log(`\u{1F7E2} GREEN TRAIL ${sym}: green 1m candle low ${b.low} \u2014 stop ${r.prev == null ? '\u2014' : r.prev} \u2192 ${want} (${r.moved} SL moved)`);
+            broadcast({ type: 'green_trail', token: t, tradingsymbol: sym, stage: 'candle', stop: want, ltp });
+        }
+    } finally { trailInProgress.delete(t); }
+}
+
 /*
 PARTIAL FILLS, REMEMBERED.
 
@@ -9053,6 +9113,7 @@ async function guardOnTick(token, ltp) {
     // the breach check, so a stop raised on this tick applies on this tick
     await maybePartial(token, ltp);
     await maybeTrail(token, ltp);
+    await maybeGreenTrail(token, ltp);
 
     // AFTER maybeTrail on purpose: if the ladder has already carried the stop
     // past the rung, there is nothing left to ask and the rung retires silently
@@ -10438,6 +10499,7 @@ async function main() {
             s.slMaxPct = v;
         }
         if (req.body && req.body.lockAsk != null) s.lockAsk = !!req.body.lockAsk;
+        if (req.body && req.body.greenTrail != null) s.greenTrail = !!req.body.greenTrail;
         for (const k of ['lockFrom', 'lockStep', 'lockBehind']) {
             if (!(req.body && req.body[k] != null)) continue;
             const v = Number(req.body[k]);
