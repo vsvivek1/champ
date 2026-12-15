@@ -4201,7 +4201,10 @@ function liveIndicatorTick(slot, c) {
     } else {
       let pv = 0, vv = 0;
       for (const x of arr) { const tp = (x.high + x.low + x.close) / 3; pv += tp * (x.volume || 0); vv += (x.volume || 0); }
-      if (vv > 0) vwapSeries[slot].update({ time: c.time, value: pv / vv });
+      // the live point is the exchange's own VWAP when the tick carried it;
+      // the past points stay the sum of the candles (close to it, not equal)
+      const v = ap > 0 && TF_SEC[slot] < 3600 ? ap : (vv > 0 ? pv / vv : null);
+      if (v) vwapSeries[slot].update({ time: c.time, value: v });
     }
   }
 }
