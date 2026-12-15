@@ -2633,7 +2633,7 @@ for (let i = 0; i < 3; i++) {
   const o = ch.addHistogramSeries({ priceScaleId:'oi', priceFormat:{ type:'volume' }, lastValueVisible:false, priceLineVisible:false, title:'OI' });
   ch.priceScale('oi').applyOptions({ scaleMargins:{ top:0.62, bottom:0.21 } });
   const m = ch.addLineSeries({ color:'#ff9800', lineWidth:1, priceLineVisible:false, title:'MA20' });
-  const w = ch.addLineSeries({ color:'#ab47bc', lineWidth:1, priceLineVisible:false, title:'VWAP' });
+  const w = ch.addLineSeries({ color:'#ab47bc', lineWidth:3, priceLineVisible:false, lastValueVisible:true, title:'VWAP' });
   charts.push(ch); series.push(s); volSeries.push(v); oiSeries.push(o); ma20Series.push(m); vwapSeries.push(w);
   // order-book overlay: resting buys/sells drawn from the left edge rightwards
   const dc = document.createElement('canvas');
