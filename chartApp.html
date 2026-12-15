@@ -1523,9 +1523,9 @@
   </select>
   <label>strikes away <input id="offset" type="number" value="0" step="1" style="width:60px"></label>
   <label title="OTM strike = spot ± 0.6 × spot × IV × √(D/365), rounded to strike step. IV from India VIX. After Load, the message line shows how many strike steps off the ATM the pick landed; the badge on each option chart keeps that count live. On by default, so a fresh page loads the IV strikes straight away — untick it to use &quot;strikes away&quot; by hand."><input id="autoStrike" type="checkbox" checked> auto (IV)</label>
-  <label title="Type a CE strike by hand (e.g. 24500). Wins over auto (IV), strikes away and the strike strip. Leave empty for auto. Press Load."><b>CE strike</b> <input id="ceStrikeIn" type="number" step="1" placeholder="auto" style="width:80px"></label>
-  <label title="Type a PE strike by hand (e.g. 24400). Wins over auto (IV), strikes away and the strike strip. Leave empty for auto. Press Load."><b>PE strike</b> <input id="peStrikeIn" type="number" step="1" placeholder="auto" style="width:80px"></label>
-  <button id="strikeClr" class="sec" title="clear both typed strikes, back to auto">✕ strikes</button>
+  <select id="legSel" title="which leg the typed strike is for"><option value="CE">CE</option><option value="PE">PE</option></select>
+  <label title="Type a strike by hand (e.g. 24500) for the leg picked on the left. Wins over auto (IV), strikes away and the strike strip. Leave empty for auto. Press Enter or Load."><b>strike</b> <input id="strikeIn" type="number" step="1" placeholder="auto" style="width:80px"></label>
+  <button id="strikeClr" class="sec" title="clear the typed strike, back to auto">✕ strike</button>
   <label title="breakout alert level (default: yday high)">brk↑ <input id="brkUp" type="number" step="0.05" style="width:85px"></label>
   <label title="breakdown alert level (default: yday low)">brk↓ <input id="brkDn" type="number" step="0.05" style="width:85px"></label>
   <label title="sets the timeframe on all three charts at once; each chart also has its own tf picker">tf all <select id="tfSel">
@@ -3932,8 +3932,10 @@ async function load() {
     : (document.getElementById('offset').value || 0);
   // empty = auto; a picked strike wins over both offset and auto (IV)
   // a strike TYPED in the header wins over the strip's pick
-  const ceWant = (document.getElementById('ceStrikeIn').value || '').trim() || document.getElementById('ceStrikeSel').value;
-  const peWant = (document.getElementById('peStrikeIn').value || '').trim() || document.getElementById('peStrikeSel').value;
+  const typed = (document.getElementById('strikeIn').value || '').trim();
+  const typedLeg = document.getElementById('legSel').value;
+  const ceWant = typed && typedLeg == 'CE' ? typed : document.getElementById('ceStrikeSel').value;
+  const peWant = typed && typedLeg == 'PE' ? typed : document.getElementById('peStrikeSel').value;
   msg('loading…');
   const r = await fetch(`${BASE}/api/setup?index=${index}&offset=${offset}`
     + (ceWant ? `&ceStrike=${ceWant}` : '') + (peWant ? `&peStrike=${peWant}` : ''));
@@ -9220,12 +9222,10 @@ async function sendOrder(mode) {
 document.getElementById('btnTarget').onclick = () => sendOrder('target');
 document.getElementById('btnSl').onclick = () => sendOrder('sl');
 document.getElementById('strikeClr').onclick = () => {
-  document.getElementById('ceStrikeIn').value = ''; document.getElementById('peStrikeIn').value = '';
+  document.getElementById('strikeIn').value = '';
   load();
 };
-for (const id of ['ceStrikeIn', 'peStrikeIn']) {
-  document.getElementById(id).addEventListener('keydown', e => { if (e.key == 'Enter') load(); });
-}
+document.getElementById('strikeIn').addEventListener('keydown', e => { if (e.key == 'Enter') load(); });
 
 /*
 CANDLE REGIME + 10% CANDLE ALARM (15/12/2026, asked for).
