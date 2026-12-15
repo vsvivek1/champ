@@ -242,7 +242,8 @@
   #noBuyFlash.dock .dfTint { display:none; }
   #noBuyFlash.dock .dfBox { top:auto; left:auto; right:12px; bottom:70px; transform:none;
                             width:min(380px, calc(100% - 24px)); padding:10px 12px; max-height:45vh; overflow:auto; }
-  #noBuyFlash.dock .dfHead { font-size:14px; }
+  #noBuyFlash.dock .dfHead { font-size:14px; cursor:move; user-select:none; }
+  #noBuyFlash.dock .dfHead::after { content:'  \2725 drag'; font-size:10px; color:#b9a0a4; font-weight:600; }
   #noBuyFlash.dock li { font-size:12px; }
   #noBuyFlash.dock .nbOk, #noBuyFlash .nbBig { display:none; }
   #noBuyFlash.dock .nbBig { display:inline-block; }
@@ -11045,11 +11046,63 @@ let nbDocked = false;
 function nbSnooze() {
   nbDocked = true;
   document.getElementById('noBuyFlash').classList.add('dock');
+  nbPlace();
 }
 function nbUndock() {
   nbDocked = false;
   document.getElementById('noBuyFlash').classList.remove('dock');
+  const bx = document.querySelector('#noBuyFlash .dfBox');
+  bx.style.left = bx.style.top = bx.style.right = bx.style.bottom = '';
 }
+/*
+15/12/2026: "make it draggable to any desired position". The docked card
+moves by its heading (mouse or touch). The spot is kept in localStorage,
+so the next dock opens where it was left. Kept inside the window.
+*/
+function nbPlace() {
+  const bx = document.querySelector('#noBuyFlash .dfBox');
+  let pos = null;
+  try { pos = JSON.parse(localStorage.getItem('nbDockPos') || 'null'); } catch (e) { }
+  if (!pos) { bx.style.left = bx.style.top = ''; bx.style.right = ''; bx.style.bottom = ''; return; }
+  const w = bx.offsetWidth || 380, h = bx.offsetHeight || 200;
+  const x = Math.max(0, Math.min(window.innerWidth - w, pos.x));
+  const y = Math.max(0, Math.min(window.innerHeight - 40, pos.y));
+  bx.style.left = x + 'px'; bx.style.top = y + 'px'; bx.style.right = 'auto'; bx.style.bottom = 'auto';
+}
+(function nbDrag() {
+  const box = document.getElementById('noBuyFlash');
+  const bx = box.querySelector('.dfBox');
+  const head = box.querySelector('.dfHead');
+  let drag = null;
+  const pt = e => e.touches ? e.touches[0] : e;
+  const start = e => {
+    if (!box.classList.contains('dock')) return;
+    const r = bx.getBoundingClientRect(), p = pt(e);
+    drag = { dx: p.clientX - r.left, dy: p.clientY - r.top };
+    e.preventDefault();
+  };
+  const move = e => {
+    if (!drag) return;
+    const p = pt(e);
+    const x = Math.max(0, Math.min(window.innerWidth - bx.offsetWidth, p.clientX - drag.dx));
+    const y = Math.max(0, Math.min(window.innerHeight - 40, p.clientY - drag.dy));
+    bx.style.left = x + 'px'; bx.style.top = y + 'px'; bx.style.right = 'auto'; bx.style.bottom = 'auto';
+    e.preventDefault();
+  };
+  const end = () => {
+    if (!drag) return;
+    drag = null;
+    const r = bx.getBoundingClientRect();
+    localStorage.setItem('nbDockPos', JSON.stringify({ x: Math.round(r.left), y: Math.round(r.top) }));
+  };
+  head.addEventListener('mousedown', start);
+  head.addEventListener('touchstart', start, { passive: false });
+  window.addEventListener('mousemove', move);
+  window.addEventListener('touchmove', move, { passive: false });
+  window.addEventListener('mouseup', end);
+  window.addEventListener('touchend', end);
+  window.addEventListener('resize', () => { if (box.classList.contains('dock')) nbPlace(); });
+})();
 function nbScan() {
   const box = document.getElementById('noBuyFlash');
   const holding = (livePositions || []).some(p => p.quantity > 0);
@@ -11081,6 +11134,7 @@ function nbScan() {
       if (Date.now() < nbClearAt) return;
     }
     box.classList.remove('on', 'clear', 'dock'); nbSeen.clear(); nbClearAt = 0; nbDocked = false;
+    { const bx = box.querySelector('.dfBox'); bx.style.left = bx.style.top = bx.style.right = bx.style.bottom = ''; }
     if (holding) nbOnKey = '';
     return;
   }
