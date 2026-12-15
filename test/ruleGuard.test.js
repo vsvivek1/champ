@@ -74,7 +74,8 @@ test('bigger size right after a loss is a breach (outside entry)', () => {
         o('A', 'BUY', 75, 100, '09:20:00'), o('A', 'SELL', 75, 90, '09:25:00'),
         o('B', 'BUY', 150, 50, '09:30:00'),
     ], noPos);
-    const st = evaluate({ day, pnl: -750, capital: 1e5, prevGreen: false, cfg });
+    // the rule is off in ruleGuard.json since 10/12; test the mechanism with it on
+    const st = evaluate({ day, pnl: -750, capital: 1e5, prevGreen: false, cfg: { ...cfg, noBiggerAfterLoss: true } });
     assert.strictEqual(st.breaches.find(b => b.code === 'size').squareOffSymbol, 'B');
     assert.strictEqual(st.maxSizeNow, 75);
 });
