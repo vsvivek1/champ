@@ -5374,6 +5374,8 @@ const BREAK_DOS = [
 ];
 
 function breakLimit() {
+  // 15/12/2026: the line is 10% of starting capital, from the server
+  if (lossLock && lossLock.limit > 0) return lossLock.limit;
   const v = Number(localStorage.getItem('breakLossRs'));
   return v > 0 ? v : BREAK_DEFAULT;
 }
@@ -7533,6 +7535,8 @@ middle of a break picks it straight back up.
 let breakUntilMs = 0, breakWhyTxt = null;
 // the 10-trade hard lock, straight off the server with every lock read
 let capLocked = false, capCountTxt = 'TRADE CAP';
+// the loss break (10% of starting capital), straight off the server
+let lossLock = null;
 /*
 THE BANNER EVERY WINDOW SHOWS. Painted every second from paintLock(), off
 state that /api/lock keeps fresh, so the chart-only tab opened with the
@@ -7544,7 +7548,10 @@ function paintHardBan() {
   if (!el) return;
   const left = breakLeft();
   const lines = [];
-  if (capLocked) lines.push(`\u{1F512} ${capCountTxt} \u2014 TRADES DONE FOR TODAY. `
+  if (lossLock && lossLock.hit) lines.push(`\u{1F512} LOSS BREAK \u2014 \u20b9${fmt(-lossLock.pnl)} DOWN, `
+    + `LIMIT \u20b9${fmt(lossLock.limit)} (${lossLock.pct}% OF \u20b9${fmt(lossLock.capital)}). TRADING OVER FOR TODAY. `
+    + `Nothing opens it. Exits still work. Protect the capital.`);
+  else if (capLocked) lines.push(`\u{1F512} ${capCountTxt} \u2014 TRADES DONE FOR TODAY. `
     + `No entry gets past this: hand, trigger or autopilot. Exits still work.`);
   if (left > 0) lines.push(`\u23F8 PAUSE BETWEEN TRADES \u2014 ${mmss(left)} left`
     + (breakWhyTxt ? ` \u00b7 ${breakWhyTxt}` : '') + '. Hands off the keyboard.');
@@ -7715,6 +7722,10 @@ function applyLock(l) {
     const c = l.count || {};
     const done = c.allDay != null ? c.allDay : c.trades;
     capCountTxt = c.cap ? `${done} OF ${c.cap} TRADES` : 'TRADE CAP';
+  }
+  if ('lossLock' in l) {
+    lossLock = l.lossLock || null;
+    if (lossLock && lossLock.hit) capLocked = true;   // every buy button goes dead
   }
   // canClear/clearWhy arrive from lockInfo(): whether an early clear is
   // even possible, and the net % that decided it

@@ -2480,6 +2480,45 @@ function fmtRs(v) {
     return v == null ? '—' : '₹' + Number(v).toFixed(2);
 }
 
+/*
+THE LOSS BREAK (15/12/2026: "loss break non negotiable is 10 % of starting
+capital"). The starting capital is fixed ONCE a day from Kite's opening
+balance and kept in dayCapital.json, so a restart or a mid-day deposit does
+not move the line. Hit = today's NET realised loss >= lossBreakPct of it.
+*/
+const DAY_CAP_FILE = path.join(__dirname, MOCK ? 'mock-dayCapital.json' : 'dayCapital.json');
+let dayCap = (() => { try { return JSON.parse(fs.readFileSync(DAY_CAP_FILE, 'utf8')) || {}; } catch (e) { return {}; } })();
+
+async function fixDayCapital() {
+    const today = dayjs().format('YYYY-MM-DD');
+    if (dayCap.date == today && dayCap.rs > 0) return;
+    if (!kite) return;
+    try {
+        const m = await kite.getMargins();
+        const eq = (m && m.equity) || {};
+        const ob = Number(eq.available && eq.available.opening_balance) || 0;
+        const net = Number(eq.net) || 0;
+        const rs = ob > 0 ? ob : net;
+        if (!(rs > 0)) return;
+        dayCap = { date: today, rs: +rs.toFixed(2), src: ob > 0 ? 'opening_balance' : 'net', at: new Date().toISOString() };
+        fs.writeFileSync(DAY_CAP_FILE, JSON.stringify(dayCap, null, 2));
+        console.log(`\u{1F9EE} starting capital for ${today}: \u20B9${dayCap.rs} (${dayCap.src})`);
+    } catch (e) { console.log('\u26A0\uFE0F starting capital read failed', e.message || e); }
+}
+
+function lossBreak(nt, stats) {
+    const s = nt || readNoTrade();
+    const st = stats || todayStats();
+    const pct = Number(s.lossBreakPct) > 0 ? Number(s.lossBreakPct) : 10;
+    const today = dayjs().format('YYYY-MM-DD');
+    const fromKite = dayCap.date == today && dayCap.rs > 0;
+    const capital = fromKite ? dayCap.rs : (Number(s.startCapital) || 0);
+    const limit = capital > 0 ? Math.round(capital * pct / 100) : 0;
+    const on = s.lossBreakHard !== false;
+    return { on, pct, capital, src: fromKite ? dayCap.src : (capital ? 'startCapital' : null),
+             limit, pnl: st.pnl, hit: on && limit > 0 && st.pnl <= -limit };
+}
+
 function lockInfo() {
     const left = Math.max(0, lockUntil - Date.now());
     const info = {
@@ -2528,6 +2567,7 @@ function lockInfo() {
         info.capLocked = info.capHard && info.count.cap > 0
             && (info.count.allDay != null ? info.count.allDay : info.count.trades) >= info.count.cap;
     } catch (e) { info.capLocked = false; }
+    try { info.lossLock = lossBreak(); } catch (e) { info.lossLock = null; }
     if (info.breakOn) {
         info.canClear = false;
         info.clearWhy = `compulsory ${BREAK_MIN} min break — ${info.breakSecondsLeft}s left, nothing opens it`;
@@ -3402,6 +3442,18 @@ const NO_TRADE_DEFAULTS = {
     */
     capHard: true,
     /*
+    THE LOSS BREAK (15/12/2026, the user's words: "loss break non
+    negotiable is 10 % of starting capital"). Once the day's NET realised
+    loss reaches lossBreakPct of the day's starting capital, every entry is
+    refused for the rest of the day -- hand, trigger, autopilot, short
+    covering fire. No clear, no skip. Exits still work. Starting capital is
+    Kite's opening balance, fixed once a day in dayCapital.json;
+    startCapital > 0 is used only when Kite cannot be read.
+    */
+    lossBreakHard: true,
+    lossBreakPct: 10,
+    startCapital: 0,
+    /*
     HARD ENFORCEMENT. 20/11/2026: every rule above was skipped by buying
     straight from the Kite app -- this process never had a veto, only its
     own buttons did. So the guard now enforces from the position side:
@@ -3900,7 +3952,7 @@ no resting SELL, the open-position limit, already holding the symbol, and
 the premium and price floors. Those are not opinions about the tape, so a
 setup, a trigger or the autopilot is not allowed to vote on them.
 */
-const NO_BLIND_WAIVE = ['dayloss', 'streak', 'cap', 'guarded',
+const NO_BLIND_WAIVE = ['dayloss', 'streak', 'cap', 'lossbreak', 'guarded',
     'open_count', 'same_symbol', 'premium', 'minprice', 'slwide', 'runup'];
 /*
 'lock' left this list on 10/12/2026 ("that too not hard one overridable
@@ -4024,8 +4076,8 @@ function levelHardBlockers(g) {
     same as it stops a quick button, because a trigger armed before the
     10th trade would otherwise fire as the 11th.
     */
-    const cap = (g && g.settings && g.settings.capHard !== false)
-        ? blk.filter(b => b.code == 'cap') : [];
+    const cap = [...((g && g.settings && g.settings.capHard !== false)
+        ? blk.filter(b => b.code == 'cap') : []), ...blk.filter(b => b.code == 'lossbreak')];
     if (g && g.settings && g.settings.noRefuse !== false) return cap;
     return [...cap, ...blk.filter(b => LEVEL_HARD.includes(b.code))];
 }
@@ -4395,6 +4447,14 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
             : (st.countFrom
                 ? `${st.trades} closed since ${st.countFrom} (${st.tradesAllDay} all day)`
                 : `${st.trades} closed today`)));
+
+    // the loss break: 10% of starting capital, a wall for the rest of the day
+    const lb = lossBreak(s, st);
+    add('lossbreak', `Day loss under ${lb.pct}% of starting capital \u2014 HARD LOCK`,
+        lb.hit,
+        lb.limit > 0
+            ? `today ${st.pnl >= 0 ? '+' : ''}${st.pnl}, limit -\u20B9${lb.limit} (${lb.pct}% of \u20B9${lb.capital})`
+            : 'starting capital not read yet');
 
     /*
     Regime. Reported even when switched off (as a passing soft row) so the
@@ -4851,6 +4911,7 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
         for (const c of chk) {
             if (!c.blocked) continue;
             if (SC_OPEN && !SC_OPEN.includes(c.code)) continue;
+            if (c.code == 'lossbreak') continue;   // the loss break opens for nothing
             c.blocked = false;
             c.waived = true;
             c.scOpen = true;
@@ -5067,6 +5128,24 @@ function entryBlocked(res, opts) {
 
     Set capHard false in noTrade.json to put the cap back to a warning.
     */
+    /*
+    THE LOSS BREAK -- same wall as the cap, checked first (15/12/2026:
+    "loss break non negotiable is 10 % of starting capital").
+    */
+    const lossRow = (g.blockers || []).find(b => b.code == 'lossbreak');
+    if (lossRow) {
+        const ar = autoRunState();
+        console.log(`\u{1F512} LOSS BREAK \u2014 entry refused, nothing gets past it: `
+            + `${lossRow.detail} \u2014 ${o.tradingsymbol || 'entry'} \u2014 ${ar.text}`);
+        res.status(423).json({
+            error: `\u{1F512} LOSS BREAK \u2014 ${lossRow.detail}. Trading is over for today `
+                + `\u2014 no entry from the hand, a trigger or the autopilot. Exits still work. Protect the capital.`,
+            blockers: g.blockers, lock: g.lock, confirm: null, autoRun: ar,
+            lossLock: true, capLock: true, hardLock: true,
+        });
+        return true;
+    }
+
     const capRow = (g.blockers || []).find(b => b.code == 'cap');
     if (capRow && s.capHard !== false) {
         const ar = autoRunState();
@@ -9145,6 +9224,8 @@ async function main() {
     if (ALERTS_ON) initAlerts();
     else console.log('📱 phone alerts off in mock mode (CHART_MOCK_ALERTS=1 to keep them)');
     setInterval(checkNakedPositions, 30000);
+    fixDayCapital();
+    setInterval(fixDayCapital, 5 * 60 * 1000);
 
     ticker.connect();
     ticker.on("connect", () => {
