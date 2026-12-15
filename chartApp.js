@@ -465,7 +465,7 @@ function vwapOf(tok) {
             let pv = 0, vv = 0;
             for (const b of bars || []) { pv += ((b.high + b.low + b.close) / 3) * (b.volume || 0); vv += (b.volume || 0); }
             vwapHist.set(tok, { vw: vv > 0 ? pv / vv : 0, at: Date.now() });
-        }).catch(() => vwapHist.set(tok, { vw: (h && h.vw) || 0, at: Date.now() - 50000 }));
+        }).catch(e => { console.log('\u26A0\uFE0F VWAP bars failed', tok, e.message || e); vwapHist.set(tok, { vw: (h && h.vw) || 0, at: Date.now() - 50000 }); });
     }
     return h && h !== 'busy' ? h.vw : 0;
 }
@@ -4495,10 +4495,11 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
         const vw = vwapOf(stTok);
         const px = lastLtpByToken.get(Number(stTok)) || Number(premium) || 0;
         add('vwap', 'Price above VWAP \u2014 HARD LOCK',
-            vw > 0 && px > 0 && px < vw,
+            px > 0 && !(vw > 0 && px >= vw),
             vw > 0 && px > 0
                 ? `LTP ${px} vs VWAP ${+vw.toFixed(2)} (${((px - vw) / vw * 100).toFixed(1)}%)`
-                : 'n/a \u2014 no VWAP tick yet');
+                : (px > 0 ? 'VWAP not read yet for this strike \u2014 try again in 2 seconds'
+                          : 'n/a \u2014 no price yet'));
     }
 
     /*
