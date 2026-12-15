@@ -2987,6 +2987,8 @@ let clickLine = null;           // { slot, line } temp price line from chart cli
 function fmt(n, d=2) { return n == null ? '—' : Number(n).toFixed(d); }
 function pnlClass(n) { return n >= 0 ? 'pos' : 'neg'; }
 
+// the exchange's own day VWAP per token, off every full tick (15/12/2026)
+const apByToken = {};
 const TF_SECONDS = { '5s': 5, '15s': 15, '30s': 30, '1m': 60, '5m': 300, '15m': 900, '1h': 3600, 'day': 86400 };
 
 /* Timeframe is per chart: slot 0 = spot, 1 = CE, 2 = PE. The header's
@@ -4149,11 +4151,22 @@ function recomputeIndicators(slot) {
   ma20Series[slot].setData(ma);
   const vw = [];
   if (ind.vwap && slot > 0) {
-    let pv = 0, vv = 0;
-    for (const c of arr) {
-      const tp = (c.high + c.low + c.close) / 3;
-      pv += tp * (c.volume || 0); vv += (c.volume || 0);
-      if (vv > 0) vw.push({ time: c.time, value: pv / vv });
+    /*
+    15/12/2026 ("vwap and other parameters are not calculated on present
+    existing chart"): a 5s/15s/30s chart only holds the minutes since the
+    app started, so its own sum is not the day VWAP. Those charts draw the
+    exchange's VWAP that each bucket carries. 1m and up hold the whole
+    session, so their own sum is the day VWAP.
+    */
+    if (TF_SEC[slot] < 60) {
+      for (const c of arr) if (c.ap > 0) vw.push({ time: c.time, value: c.ap });
+    } else {
+      let pv = 0, vv = 0;
+      for (const c of arr) {
+        const tp = (c.high + c.low + c.close) / 3;
+        pv += tp * (c.volume || 0); vv += (c.volume || 0);
+        if (vv > 0) vw.push({ time: c.time, value: pv / vv });
+      }
     }
   }
   vwapSeries[slot].setData(vw);
@@ -4182,9 +4195,14 @@ function liveIndicatorTick(slot, c) {
     ma20Series[slot].update({ time: c.time, value: s / 20 });
   }
   if (ind.vwap && slot > 0) {
-    let pv = 0, vv = 0;
-    for (const x of arr) { const tp = (x.high + x.low + x.close) / 3; pv += tp * (x.volume || 0); vv += (x.volume || 0); }
-    if (vv > 0) vwapSeries[slot].update({ time: c.time, value: pv / vv });
+    const ap = apByToken[Number(slotToken[slot])];
+    if (TF_SEC[slot] < 60) {
+      if (ap > 0) { c.ap = ap; vwapSeries[slot].update({ time: c.time, value: ap }); }
+    } else {
+      let pv = 0, vv = 0;
+      for (const x of arr) { const tp = (x.high + x.low + x.close) / 3; pv += tp * (x.volume || 0); vv += (x.volume || 0); }
+      if (vv > 0) vwapSeries[slot].update({ time: c.time, value: pv / vv });
+    }
   }
 }
 
@@ -5165,6 +5183,7 @@ function connectWs() {
   ws.onmessage = ev => {
     const m = JSON.parse(ev.data);
     if (m.type == 'ticks') for (const t of m.ticks) {
+      if (t.ap > 0) apByToken[Number(t.token)] = t.ap;
       onTick(t.token, t.ltp, t.ts, t.vol, t.oi);
       if (t.depth) {
         depthByToken[t.token] = t.depth;
@@ -10804,7 +10823,7 @@ function dfWarnings(p) {
   const stop = slO ? slO.trigger_price : (b && b.level > 0 ? b.level : null);
 
   const slot = slotForSymbol(p.tradingsymbol);
-  const arr = slot ? (candleData[slot] || []) : [];
+  const arr = slot ? nbBars(slot) : [];                // always 1m bars, any chart timeframe
   const done = arr.slice(0, -1);                       // completed candles only
   const last = done[done.length - 1] || null;
   const rngs = done.slice(-20).map(c => (c.high - c.low) / c.open * 100);
@@ -10851,7 +10870,8 @@ function dfWarnings(p) {
     // VWAP of that leg, from the same candles the chart draws
     let pv = 0, vv = 0;
     for (const c of arr) { const tp = (c.high + c.low + c.close) / 3; pv += tp * (c.volume || 0); vv += (c.volume || 0); }
-    const vwap = vv > 0 ? pv / vv : null;
+    const apx = apByToken[tok];
+    const vwap = apx > 0 ? apx : (vv > 0 ? pv / vv : null);
     if (vwap && last.close < vwap && peakGain >= 5)
       out.push(`closed under VWAP ${fmt(vwap)} — the average holder is in front of you`);
   }
@@ -10946,9 +10966,34 @@ not making meaningful high recently or any chances of going down").
 Read off the same 1m candles the CE / PE chart draws, completed candles
 only. 3 or more on one strike raise the popup for that strike.
 */
+/*
+The chart reasons always read 1-minute bars, whatever timeframe the chart
+shows (15/12/2026: the rules were being read off 5s bars on a 5s chart).
+The page's own 1m candles when the chart is 1m, else a 1m copy fetched
+every 30 s.
+*/
+const nb1m = { 1: null, 2: null };
+async function nbFetch1m() {
+  for (const slot of [1, 2]) {
+    const tok = slotToken[slot];
+    if (tok == null || TF[slot] == '1m') { nb1m[slot] = null; continue; }
+    try {
+      const a = await (await fetch(`${BASE}/api/candles?token=${tok}&tf=1m`)).json();
+      if (Array.isArray(a)) nb1m[slot] = { tok, bars: a };
+    } catch (e) { }
+  }
+}
+setInterval(nbFetch1m, 30000);
+setTimeout(nbFetch1m, 3000);
+function nbBars(slot) {
+  if (TF[slot] == '1m') return candleData[slot] || [];
+  const h = nb1m[slot];
+  return h && h.tok == slotToken[slot] ? h.bars : [];
+}
 function nbTech(slot) {
   const out = [];
-  const done = (candleData[slot] || []).slice(0, -1);
+  const all = nbBars(slot);
+  const done = all.slice(0, -1);
   if (done.length < 10) return out;
   const last = done[done.length - 1];
   const hi = a => Math.max(...a.map(c => c.high));
@@ -10971,9 +11016,11 @@ function nbTech(slot) {
   const low3 = Math.min(...done.slice(-4, -1).map(c => c.low));
   if (last.close < low3) out.push(`last candle closed under the 3-candle low ${fmt(low3)}`);
   let pv = 0, vv = 0;
-  for (const c of candleData[slot]) { const tp = (c.high + c.low + c.close) / 3; pv += tp * (c.volume || 0); vv += (c.volume || 0); }
-  const vwap = vv > 0 ? pv / vv : null;
-  if (vwap && last.close < vwap) out.push(`price under VWAP ${fmt(vwap)}`);
+  for (const c of all) { const tp = (c.high + c.low + c.close) / 3; pv += tp * (c.volume || 0); vv += (c.volume || 0); }
+  // the exchange's own VWAP wins when a tick has carried it
+  const vwap = apByToken[Number(slotToken[slot])] > 0 ? apByToken[Number(slotToken[slot])] : (vv > 0 ? pv / vv : null);
+  const ltpNow = lastLtp[slot] || last.close;
+  if (vwap && ltpNow < vwap) out.push(`price ${fmt(ltpNow)} under VWAP ${fmt(vwap)}`);
   const l10 = done.slice(-10);
   const g = l10.filter(c => c.close > c.open).map(c => (c.close - c.open) / c.open * 100);
   const r = l10.filter(c => c.close < c.open).map(c => (c.open - c.close) / c.open * 100);

@@ -506,11 +506,15 @@ function pushSecTick(tok, ltp, cumVol, oi) {
     let c = arr[arr.length - 1];
     if (!c || bucket > c.time) {
         if (c) secVolBase.set(tok, (secVolBase.get(tok) || 0) + (c.volume || 0));
-        else secVolBase.set(tok, 0);
+        // 15/12/2026: the first bucket after a start used to carry the whole
+        // day's volume, which broke volume bars and VWAP on 5s/15s/30s charts
+        else secVolBase.set(tok, cumVol || 0);
         c = {
             time: bucket, open: ltp, high: ltp, low: ltp, close: ltp,
             volume: Math.max(0, cumVol - (secVolBase.get(tok) || 0)), oi: oi || 0
         };
+        const ap0 = atpByToken.get(Number(tok));
+        if (ap0 > 0) c.ap = ap0;          // the exchange's day VWAP at this bucket
         arr.push(c);
         if (arr.length > SEC_CAP) arr.shift();
     } else {
@@ -519,6 +523,8 @@ function pushSecTick(tok, ltp, cumVol, oi) {
         c.close = ltp;
         if (cumVol) c.volume = Math.max(0, cumVol - (secVolBase.get(tok) || 0));
         if (oi) c.oi = oi;
+        const ap1 = atpByToken.get(Number(tok));
+        if (ap1 > 0) c.ap = ap1;
     }
 }
 /*
@@ -9477,6 +9483,7 @@ async function main() {
                     ts: Date.now(),
                     vol: t.volume_traded != null ? t.volume_traded : (t.volume || 0), // cumulative day volume
                     oi: t.oi || 0,
+                    ...(t.average_traded_price > 0 ? { ap: t.average_traded_price } : {}),
                     ...(d && (d.buy || d.sell) ? {
                         depth: {
                             buy: (d.buy || []).filter(l => l.quantity > 0).map(lvl),
