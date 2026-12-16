@@ -6796,6 +6796,17 @@ function greyBuys() {
   const why = sc ? '' : (gateReasons().join(' | ') || (dead ? 'chart is dead' : ''));
   for (const b of document.querySelectorAll('button.qb')) {
     const slot = Number(b.dataset.slot || 0);
+    /*
+    HIGH PROBABILITY IS NEVER GREYED (16/12/2026: "rejected is shown
+    disabled . these are not to be vetoed by any thing"). The BUY ALERT
+    buttons, and any buy on a HOT slot, stay plain green: no lock, no cap.
+    */
+    const hot = b.dataset.dip ? { why: 'rejected dip' } : (slot ? hotNow(slot) : null);
+    if (hot) {
+      b.classList.remove('locked', 'warnq');
+      b.title = `HIGH PROBABILITY (${hot.why}) — every rule skipped, one click buys`;
+      continue;
+    }
     const rc = (slot && !sc) ? redCandleCheck(slot) : { ok: true };
     // B1 is the one-lot test press: it waives the tape rules server-side,
     // so greying it here would hide a button that in fact still works
@@ -8937,7 +8948,10 @@ slot skips the page gate and tells the server to skip every rule.
 */
 const HOT_MS = 180000;
 const hotSig = { 1: null, 2: null };
-function markHot(slot, why) { hotSig[slot] = { at: Date.now(), why }; }
+function markHot(slot, why) {
+  hotSig[slot] = { at: Date.now(), why };
+  try { greyBuys(); } catch (e) {}
+}
 function hotNow(slot) {
   const h = hotSig[slot];
   return h && Date.now() - h.at <= HOT_MS ? h : null;
@@ -9438,6 +9452,7 @@ function rejScan() {
       for (const [pc, lots] of [[null, 1], [100, null], [50, null]]) {
         const b = document.createElement('button');
         b.className = 'qb'; b.textContent = lots ? 'B' + lots : 'B' + pc;
+        b.dataset.slot = slot; b.dataset.dip = '1';
         b.onclick = () => dipBuy(b, slot, pc, lots);
         box.appendChild(b);
       }
