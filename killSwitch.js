@@ -338,8 +338,10 @@ function pageToggles(arg) {
         let found = null;
         outer: for (const tsel of toggleSels) {
             for (const c of containers) {
+                // only rows on screen: the "Manage segments" tab keeps its own
+                // (always ticked) checkboxes in the DOM while the Kill switch tab shows
                 const rows = [...document.querySelectorAll(c)]
-                    .filter(r => rx.test(r.innerText || ''))
+                    .filter(r => r.offsetParent !== null && rx.test(r.innerText || ''))
                     .sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
                 for (const r of rows.slice(0, 50)) {
                     const ts = r.querySelectorAll(tsel);
@@ -452,8 +454,15 @@ async function run({ action = 'status', segs = [], dryRun = false, debug = false
         states = await readStates(page);
         console.log(`🔌 after: ${fmt(states)}`);
         const bad = segs.filter(s => states[s] !== want);
-        if (bad.length) { await dbg(page, 'verify-failed', true); throw new Error(`verify failed for ${bad.join(', ')}: ${fmt(states)}`); }
-        return { ok: true, states, changed: todo };
+        if (bad.length) {
+            // 16/12 live test: BSE eq WAS deactivated, but the re-read still said ON.
+            // Continue was pressed, so report done-but-unverified; never retry (a
+            // second click could flip things back).
+            await dbg(page, 'verify-unclear', true);
+            console.log(`⚠️ Continue pressed but the page still reads ${fmt(states)}; check Console by hand`);
+            return { ok: true, states, changed: todo, verified: false };
+        }
+        return { ok: true, states, changed: todo, verified: true };
     } catch (e) {
         await dbg(page, 'error', true);
         throw e;

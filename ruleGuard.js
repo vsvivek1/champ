@@ -443,14 +443,16 @@ function createRuleGuard(deps) {
         writeState(state, STATE);
         log(`🔌 ruleGuard: kill switch ${cfg.killSegments.join(' + ')} OFF${cfg.killSwitchDryRun ? ' (DRY RUN)' : ''}, attempt ${day.killAttempts}`);
         try {
-            await deps.killSwitch(cfg.killSegments, cfg.killSwitchDryRun);
+            const res = await deps.killSwitch(cfg.killSegments, cfg.killSwitchDryRun);
             day.killed = true;
+            const unverified = res && res.verified === false;
             day.killError = null;
             writeState(state, STATE);
             safeNotify(cfg.killSwitchDryRun ? '🔌 Kill switch DRY RUN ok' : '🔌 F&O kill switch ON',
                 cfg.killSwitchDryRun
                     ? 'Dry run: the page was reached and toggled, Continue not clicked. Set killSwitchDryRun false in ruleGuard.json to make it real.'
-                    : `${cfg.killSegments.join(', ')} disabled at Zerodha. Re-enable is possible after 12 hours.`);
+                    : `${cfg.killSegments.join(', ')} disabled at Zerodha. Re-enable is possible after 12 hours.`
+                      + (unverified ? ' (Continue pressed, but the page could not be re-read: check Console.)' : ''));
         } catch (e) {
             day.killError = String(e.message || e);
             if (e.noRetry) day.killAttempts = 99;
