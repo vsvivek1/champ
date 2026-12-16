@@ -97,6 +97,10 @@
   .chartbox h3 b { color:var(--text); }
   .chartbox .lp { position:absolute; z-index:5; top:6px; right:8px; font-size:13px; font-weight:700; }
   /* 10/12/2026: the target / sl mode chip, next to the guard switch */
+  /* 16/12/2026: the warning box (#alertPop, z 121) stays for the whole break
+     and sat on top of these, so the mode switch could not be clicked. They
+     now draw above it. */
+  #exitModeTxt, #exitPctBox, #guardTxt { position:relative; z-index:125; box-shadow:0 0 0 2px var(--panel); }
   #exitModeTxt { cursor:pointer; font-weight:700; padding:1px 7px; border-radius:3px; white-space:nowrap; }
   #exitModeTxt.tgt { background:#2e7d32; color:#fff; }
   #exitModeTxt.slm { background:#ef6c00; color:#fff; }
