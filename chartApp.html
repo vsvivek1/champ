@@ -1896,13 +1896,13 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
 
 <!-- 15/12/2026: REJECTION while holding. A drop of 5%+ inside 4 seconds on a
      held option. STAY within 4 seconds or the position is exited. -->
-<div id="rejBox" role="alert" style="display:none;position:fixed;top:90px;left:50%;transform:translateX(-50%);z-index:420;background:#2b0a0e;border:3px solid #ff2d44;border-radius:8px;padding:14px 18px;min-width:320px;box-shadow:0 8px 30px rgba(0,0,0,.6);color:#ffd7db">
-  <div style="font-size:20px;font-weight:900;color:#ff6b78">REJECTION - STAY OR EXIT?</div>
-  <div id="rejTxt" style="margin:6px 0;font-size:14px"></div>
+<div id="rejBox" role="alert" style="display:none;position:fixed;top:90px;left:50%;transform:translateX(-50%);z-index:420;background:#2b0a0e;border:4px solid #ff2d44;border-radius:10px;padding:22px 28px;min-width:520px;box-shadow:0 8px 30px rgba(0,0,0,.6);color:#ffd7db">
+  <div style="font-size:30px;font-weight:900;color:#ff6b78">REJECTION - STAY OR EXIT?</div>
+  <div id="rejTxt" style="margin:10px 0;font-size:18px"></div>
   <div style="display:flex;gap:8px;align-items:center">
-    <button id="rejStay" style="background:#2fbf6a;color:#06210f;font-weight:800;padding:8px 16px;border:none;border-radius:5px;cursor:pointer">STAY</button>
-    <button id="rejExit" style="background:#e51428;color:#fff;font-weight:800;padding:8px 16px;border:none;border-radius:5px;cursor:pointer">EXIT NOW</button>
-    <span id="rejLeft" style="font-weight:800"></span>
+    <button id="rejStay" style="background:#2fbf6a;color:#06210f;font-weight:900;font-size:24px;padding:16px 36px;border:none;border-radius:5px;cursor:pointer">STAY</button>
+    <button id="rejExit" style="background:#e51428;color:#fff;font-weight:900;font-size:24px;padding:16px 36px;border:none;border-radius:5px;cursor:pointer">EXIT NOW</button>
+    <span id="rejLeft" style="font-weight:900;font-size:28px"></span>
   </div>
 </div>
 
@@ -9335,11 +9335,11 @@ function rejOpen(p, high, ltp, dropPct) {
   const tk = Number(p.token);
   rejOn = { tk, sym: p.tradingsymbol, until: Date.now() + sec * 1000 };
   document.getElementById('rejTxt').textContent =
-    `${p.tradingsymbol}: fell ${dropPct.toFixed(1)}% in ${rejNum('rejSec', 4)}s (${fmt(high)} to ${fmt(ltp)}). Press STAY or it exits in ${sec}s.`;
+    `${p.tradingsymbol}: fell ${dropPct.toFixed(1)}% in ${rejNum('rejSec', 4)}s (${fmt(high)} to ${fmt(ltp)}). Press STAY or it exits in ${sec}s. It asks again every 10s while it is still falling.`;
   document.getElementById('rejBox').style.display = 'block';
   beep(520, 5, `rejection: ${p.tradingsymbol} fell ${dropPct.toFixed(1)}% in seconds`, 'hot10');
   phone(`REJECTION ${p.tradingsymbol}`, `fell ${dropPct.toFixed(1)}% in ${rejNum('rejSec', 4)}s - STAY or exit`, 'rej:' + tk);
-  document.getElementById('rejStay').onclick = () => { rejCool[tk] = Date.now() + 60000; msg(`staying in ${p.tradingsymbol}`); rejClose(); };
+  document.getElementById('rejStay').onclick = () => { rejCool[tk] = Date.now() + 10000; msg(`staying in ${p.tradingsymbol} - will ask again in 10s if it is still falling`); rejClose(); };
   document.getElementById('rejExit').onclick = () => { const s = p.tradingsymbol; rejClose(); doExit(s); };
   clearInterval(rejTimer);
   rejTimer = setInterval(() => {
