@@ -57,7 +57,7 @@ const DEFAULTS = {
     refuse all of them. Their vetoes are waived in chartApp.js --
     WAIVED_BY_KIND says exactly which ones and what is never waived.
     */
-    kinds: ['bounce', 'break', 'coil', 'speedgreen', 'holdlow'],
+    kinds: ['bounce', 'break', 'coil', 'speedgreen', 'holdlow', 'shortcover'],
     /*
     minRR and minTouches are measured against a horizontal level, so they
     only mean something for a setup that HAS one. A coil release has no
@@ -213,11 +213,12 @@ function createAutoPilot(deps) {
         };
     }
 
-    function note(reason, msg) {
+    // verb: 'skip' when the row is dropped, 'warn' when it only prints and goes on.
+    function note(reason, msg, verb = 'skip') {
         const now = Date.now();
         if (now - (skipLog.get(reason) || 0) < 60000) return;
         skipLog.set(reason, now);
-        console.log(`🤖 autopilot skip (${reason}): ${msg}`);
+        console.log(`\u{1F916} autopilot ${verb} (${reason}): ${msg}`);
     }
 
     function todayCount(book = taken) {
@@ -261,7 +262,20 @@ function createAutoPilot(deps) {
                 note('kind', `${row.kind} is not in [${cfg.kinds.join(', ')}]`);
                 return { action: 'skip', why: `kind ${row.kind} not enabled` };
             }
-            if (row.verdict != 'TAKE') {
+            /*
+            WARNED is not a skip (10/12/2026, "remobve all blocks all vetos
+            only warnings"). A row whose gate rows only warn carries the
+            verdict WARNED; it goes on, and the live gate re-check below
+            prints every row again on the price actually being paid.
+
+            THIN still skips. That is not a veto -- it is the autopilot's own
+            reward-to-risk floor (minRR in autoTrade.json), the thing that
+            decides whether the setup is worth taking at all.
+            */
+            if (row.verdict == 'WARNED') {
+                note('verdict', `${row.tradingsymbol} ${row.kind} is WARNED, taking it anyway`
+                    + (row.blockers && row.blockers.length ? ` — ${row.blockers.join(' | ')}` : ''), 'warn');
+            } else if (row.verdict != 'TAKE') {
                 note('verdict', `${row.tradingsymbol} ${row.kind} is ${row.verdict}`
                     + (row.blockers && row.blockers.length ? ` — ${row.blockers.join(' | ')}` : ''));
                 return { action: 'skip', why: `verdict ${row.verdict}` };
@@ -345,10 +359,18 @@ function createAutoPilot(deps) {
             by a rule its own kind waives is the worst of both ends.
             */
             const g = noTradeChecks({ premium: ltp, tradingsymbol: row.tradingsymbol, waive: row.waive });
+            /*
+            10/12/2026, the user's words: "remobve all blocks all vetos only
+            warnings". The gate rows are printed in full and the buy goes.
+            Set noRefuse false in noTrade.json to bring the refusal back.
+            */
             if (g.blocked) {
-                const why = g.blockers.map(b => b.label).join(' | ');
-                console.log(`⛔ autopilot BUY ${row.tradingsymbol} refused at the gate — ${why}`);
-                return { action: 'blocked', why };
+                const why = g.blockers.map(b => `${b.label} — ${b.detail}`).join(' | ');
+                if (g.settings && g.settings.noRefuse === false) {
+                    console.log(`⛔ autopilot BUY ${row.tradingsymbol} refused at the gate — ${why}`);
+                    return { action: 'blocked', why };
+                }
+                console.log(`⚠️ autopilot BUY ${row.tradingsymbol}: ${g.blockers.length} rule(s) stood aside — ${why}`);
             }
 
             const lot = lotOf(token) || 1;
@@ -365,24 +387,26 @@ function createAutoPilot(deps) {
                 return { action: 'skip', why: `cash ₹${Math.round(cash)} under one lot` };
             }
 
+            // the risk cap is off (riskPctOfCapital 0); if it is ever turned
+            // back on it still only reports here, it does not refuse
             const rc = riskCappedQty({ price, lot, token, qty, cash });
-            if (rc.capped && rc.qty < lot) {
-                console.log(`⛔ autopilot BUY ${row.tradingsymbol} refused by the risk cap — ${rc.why}`);
-                return { action: 'blocked', why: `risk limit: ${rc.why}` };
+            if (rc.capped && rc.qty >= lot) {
+                console.log(`📐 autopilot ${row.tradingsymbol}: risk cap — ${rc.why}`);
+                qty = rc.qty;
+            } else if (rc.capped) {
+                console.log(`⚠️ autopilot ${row.tradingsymbol}: risk cap says under one lot — ${rc.why} — going with ${qty}`);
+            } else {
+                qty = rc.qty;
             }
-            if (rc.capped) console.log(`📐 autopilot ${row.tradingsymbol}: risk cap — ${rc.why}`);
-            qty = rc.qty;
 
             /*
-            19/11/2026: chop is a warning, not a veto. The gate lets the
-            row through and asks for half size instead (min one lot).
+            19/11/2026: chop is a warning, not a veto. 10/12/2026: it does
+            not cut the size either -- halfQty is kept on the row only so
+            the log and the review still show that chop was on.
             */
+            // 10/12/2026: a warning is printed, the quantity is never cut
             const half = !!g.halfQty;
-            if (half) {
-                const was = qty;
-                qty = Math.max(lot, Math.floor(qty / 2 / lot) * lot);
-                console.log(`⚠️ autopilot ${row.tradingsymbol}: index is chopping — HALF quantity, ${was} → ${qty}`);
-            }
+            if (half) console.log(`⚠️ autopilot ${row.tradingsymbol}: index is chopping — warning only, FULL quantity ${qty}`);
 
             /*
             Disarmed, this is where it stops. Everything above has already

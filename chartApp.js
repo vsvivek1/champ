@@ -94,7 +94,7 @@ if (headless && headlessCfg) {
         + `, autopilot ${headlessCfg.enabled ? 'ARMED' : 'DISARMED (watch only)'}`
         + `, port ${process.env.CHART_PORT}`);
 } else if (!headless) {
-    console.log('🚀 chartApp UI mode — open browser to http://localhost:' + (val('--port', '3456')));
+    console.log('🚀 chartApp UI mode — open browser to http://localhost:' + process.env.CHART_PORT);
 }
 console.log('');
 
@@ -444,7 +444,33 @@ by hand when the disk complains.
 */
 const TICKS_DIR = path.join(__dirname, 'ticks');
 let tickLogBuf = [];
+// the exchange's own day VWAP (average traded price) per token, from full ticks
+const atpByToken = new Map();
+/*
+Not every strike's tick carries the average traded price (seen 15/12/2026:
+most ATM-watch strikes came with none). For those the VWAP is worked out
+from today's Kite 1m bars, refreshed once a minute per token.
+*/
+const vwapHist = new Map();   // token -> { vw, at } or 'busy'
+function vwapOf(tok) {
+    tok = Number(tok);
+    const ap = atpByToken.get(tok);
+    if (ap > 0) return ap;
+    const h = vwapHist.get(tok);
+    const fresh = h && h !== 'busy' && Date.now() - h.at < 60000;
+    if (!fresh && h !== 'busy' && kite) {
+        vwapHist.set(tok, 'busy');
+        const from = dayjs().format('YYYY-MM-DD') + ' 09:15:00', to = dayjs().format('YYYY-MM-DD HH:mm:ss');
+        kiteRetry(() => kite.getHistoricalData(tok, 'minute', from, to)).then(bars => {
+            let pv = 0, vv = 0;
+            for (const b of bars || []) { pv += ((b.high + b.low + b.close) / 3) * (b.volume || 0); vv += (b.volume || 0); }
+            vwapHist.set(tok, { vw: vv > 0 ? pv / vv : 0, at: Date.now() });
+        }).catch(e => { console.log('\u26A0\uFE0F VWAP bars failed', tok, e.message || e); vwapHist.set(tok, { vw: (h && h.vw) || 0, at: Date.now() - 50000 }); });
+    }
+    return h && h !== 'busy' ? h.vw : 0;
+}
 function logTick(tok, t) {
+    if (t.average_traded_price > 0) atpByToken.set(Number(tok), t.average_traded_price);
     const d = t.depth || {};
     const bid = d.buy && d.buy[0] ? d.buy[0].price : null;
     const ask = d.sell && d.sell[0] ? d.sell[0].price : null;
@@ -454,6 +480,7 @@ function logTick(tok, t) {
         p: t.last_price,
         v: t.volume_traded != null ? t.volume_traded : (t.volume || 0),
         oi: t.oi || 0,
+        ...(t.average_traded_price > 0 ? { ap: t.average_traded_price } : {}),
         ...(bid != null ? { b: bid } : {}), ...(ask != null ? { a: ask } : {}),
     }));
 }
@@ -479,11 +506,15 @@ function pushSecTick(tok, ltp, cumVol, oi) {
     let c = arr[arr.length - 1];
     if (!c || bucket > c.time) {
         if (c) secVolBase.set(tok, (secVolBase.get(tok) || 0) + (c.volume || 0));
-        else secVolBase.set(tok, 0);
+        // 15/12/2026: the first bucket after a start used to carry the whole
+        // day's volume, which broke volume bars and VWAP on 5s/15s/30s charts
+        else secVolBase.set(tok, cumVol || 0);
         c = {
             time: bucket, open: ltp, high: ltp, low: ltp, close: ltp,
             volume: Math.max(0, cumVol - (secVolBase.get(tok) || 0)), oi: oi || 0
         };
+        const ap0 = atpByToken.get(Number(tok));
+        if (ap0 > 0) c.ap = ap0;          // the exchange's day VWAP at this bucket
         arr.push(c);
         if (arr.length > SEC_CAP) arr.shift();
     } else {
@@ -492,6 +523,8 @@ function pushSecTick(tok, ltp, cumVol, oi) {
         c.close = ltp;
         if (cumVol) c.volume = Math.max(0, cumVol - (secVolBase.get(tok) || 0));
         if (oi) c.oi = oi;
+        const ap1 = atpByToken.get(Number(tok));
+        if (ap1 > 0) c.ap = ap1;
     }
 }
 /*
@@ -1060,24 +1093,24 @@ async function fireTrigger(trig, spotLtp) {
                     moneyAtFire = true;
                     console.log(`‼️ trigger #${trig.id} ${trig.tradingsymbol}: MONEY BRAKE OVERRULED — `
                         + money.map(b => `${b.label} — ${b.detail}`).join(' | ')
-                        + ` — firing at QUARTER quantity instead of skipping`);
+                        + ` — firing at FULL quantity: the size is yours, not the gate's`);
                 }
             }
             const price = roundToTick(optLtp * 1.02); // marketable LIMIT
-            // chop warning: the trigger still fires, but at half size (min one lot)
-            let buyQty = trig.quantity;
-            if (g.halfQty) {
-                const lot = lotSizeByToken.get(Number(trig.token)) || 1;
-                buyQty = Math.max(lot, Math.floor(buyQty / 2 / lot) * lot);
-                console.log(`⚠️ trigger #${trig.id} ${trig.tradingsymbol}: ${g.halfWhy} — HALF quantity, ${trig.quantity} → ${buyQty}`);
-            }
-            if (trig.quarter || moneyAtFire) {
-                const lot = lotSizeByToken.get(Number(trig.token)) || 1;
-                const was = buyQty;
-                buyQty = Math.max(lot, Math.floor(buyQty / 4 / lot) * lot);
-                console.log(`⚠️ trigger #${trig.id} ${trig.tradingsymbol}: `
-                    + (moneyAtFire ? 'money brake overruled' : 'armed through a veto')
-                    + ` — QUARTER quantity, ${was} → ${buyQty}`);
+            /*
+            10/12/2026 ("when i place a chart order as limit no veto shall
+            over ride it"). A level BUY is a price picked by hand on the
+            chart and sent as a LIMIT order, so it fires at the FULL
+            quantity that was armed. The chop half and the money-brake
+            quarter are gone: cutting the size is the gate overriding the
+            order, only quieter. Every rule is still printed above.
+            */
+            const buyQty = trig.quantity;
+            if (g.halfQty || trig.quarter || moneyAtFire) {
+                console.log(`✋ trigger #${trig.id} ${trig.tradingsymbol}: hand LIMIT order — `
+                    + `size NOT cut, firing full ${buyQty}`
+                    + (g.halfWhy ? ` (${g.halfWhy})` : '')
+                    + (moneyAtFire ? ' (money brake overruled)' : ''));
             }
             // must be on disk before the BUY: the fill can land immediately
             if (trig.firstOrder) setFirstOrderOverride(trig.token, trig.firstOrder);
@@ -1091,7 +1124,7 @@ async function fireTrigger(trig, spotLtp) {
                 product: "NRML",
                 validity: "DAY",
                 tag: "SPOTTRIG"
-            }, lotSizeByToken.get(Number(trig.token)));
+            }, lotSizeByToken.get(Number(trig.token)), { noVeto: true });
             console.log(`⚡ trigger #${trig.id} fired at ${firedAt}: BUY ${buyQty} ${trig.tradingsymbol} @ ${price} → ${orderIds.join(',')}`);
         }
         broadcast({ type: "trigger_fired", id: trig.id, action: trig.action, tradingsymbol: trig.tradingsymbol, level: trig.level, order_ids: orderIds, warn: fireWarn });
@@ -1584,6 +1617,34 @@ const GUARD_DEFAULTS = {
     moment the stop is already at or above what it would offer, which is
     the usual case once maybeTrail has done its job.
     */
+    /*
+    THE GREEN TRAIL (15/12/2026, the user's words: "when the gain is more
+    than 5% we first move SL to 5% and then onwards if its green candles we
+    will raise it to green candles below. this must be an on off switch").
+    Gain over greenTrailPct: the stop goes to entry + greenTrailPct. After
+    that, every closed GREEN 1m candle lifts the stop to that candle's low
+    minus one tick. Only ever up. Switch: greenTrail (the page's G-TRAIL chip).
+    */
+    greenTrail: true,
+    greenTrailPct: 5,
+    /*
+    ROOM (16/12/2026). On 16/12 SENSEX 82500PE (entry 21.10) touched +5.2%,
+    the stop jumped to 22.15 with the price at 22.2, the price fell back
+    under it in the same second and the trade was sold at 21.75 -- a
+    profit trade cut by its own trail. So the first lock waits until the
+    price is this many % ABOVE the lock level (5% + 2% = about +7.1%).
+    0 = the old behaviour.
+    */
+    greenTrailRoomPct: 2,
+    /*
+    CANDLE TRAIL (15/12/2026, asked for: "tailing sl on off shall place the
+    trailing sl below last candles low -1 tick"). Separate from the green
+    trail. ON: the stop sits one tick under the LOW of the last completed 1m
+    candle, whatever its colour, and is moved to each new closed candle's
+    low minus one tick. Only ever up, and only while it stays under the price.
+    Switch: candleTrail (the page's C-TRAIL chip). Needs the guard ON.
+    */
+    candleTrail: false,
     lockAsk: true,        // ask to lock profit as the rungs are reached
     lockFrom: 10,         // first rung, % above entry
     lockStep: 5,          // a rung every this many %
@@ -1883,8 +1944,24 @@ async function sellableQty(tradingsymbol, token) {
     const pos = (positions.net || []).find(p => p.tradingsymbol == tradingsymbol);
     let held = pos && pos.quantity > 0 ? pos.quantity : 0;
 
+    /*
+    10/12/2026 -- WHY THE STOP DID NOT REST.
+
+    This used to read `held = max(Kite, what we think we bought)`. A BUY
+    that goes out in freeze chunks can have some chunks REJECTED (today:
+    "Insufficient funds, margin required 125186, available 119572"), so
+    the intent was 5785 and the real long was smaller. The SL was then
+    sent for 5785, the extra was a NAKED SHORT to the exchange, and
+    Zerodha refused it for 42.7 lakh of margin -- leaving the position
+    with no stop at all.
+
+    The memory now only covers the lag case: Kite shows nothing yet and
+    the fill is seconds old. Once Kite reports a long, that number wins.
+    Asking for less than is held is safe -- the next refresh tops it up.
+    Asking for more gets the whole stop rejected.
+    */
     const buy = buyFilledByToken.get(t);
-    if (buy && Date.now() - buy.at < SELL_MEMORY_MS) held = Math.max(held, buy.qty);
+    if (held <= 0 && buy && Date.now() - buy.at < SELL_MEMORY_MS) held = buy.qty;
     if (held <= 0) return 0;
 
     let covered = 0;
@@ -1904,9 +1981,12 @@ async function sellableQty(tradingsymbol, token) {
 Same signature as the module it wraps. BUY orders pass straight through; an
 option SELL is clamped to what is really sellable first.
 */
-async function placeOrderInFreezeChunks(kiteArg, orderParams, lotSize) {
+async function placeOrderInFreezeChunks(kiteArg, orderParams, lotSize, opts) {
 
     const sym = orderParams.tradingsymbol;
+    // 10/12/2026: set by the hand-placed chart LIMIT order only. The rule
+    // guard below is skipped for it, nothing else changes.
+    const noVeto = !!(opts && opts.noVeto);
     const isOptionSell = orderParams.transaction_type == "SELL" &&
         OPTION_EXCHANGES.includes(orderParams.exchange || 'NFO');
 
@@ -1916,7 +1996,26 @@ async function placeOrderInFreezeChunks(kiteArg, orderParams, lotSize) {
     overlay, no ticket, no waiver: a refused entry throws, a clamped one
     goes at the smaller size. Exits (SELLs) never come this way.
     */
-    if (ruleGuard && orderParams.transaction_type == "BUY" &&
+    if (noVeto && ruleGuard && orderParams.transaction_type == "BUY") {
+        const rg = ruleGuard.entryBlock();
+        console.log(`✋ RULE GUARD SKIPPED for a hand LIMIT order: ${orderParams.quantity} ${sym}`
+            + (rg ? ` — it would have refused: ${rg}` : ' — it was allowing this anyway'));
+    }
+    /*
+    10/12/2026: the same two openings as the checklist -- a clear short
+    covering fire, or a range breakout with volume on this strike. The rule
+    guard is checked here as well as in noTradeChecks, so without this the
+    waiver over there would be undone right at the order.
+    */
+    const openNow = ruleGuard && orderParams.transaction_type == "BUY"
+        ? vetoOpenNow(orderParams.instrument_token || tokenBySymbol.get(sym)) : null;
+    if (openNow) {
+        const rg = ruleGuard.entryBlock();
+        console.log(`\u{1F513} RULE GUARD STANDS ASIDE for ${orderParams.quantity} ${sym}: `
+            + `${openNow.kind} ${openNow.age}m ago (${openNow.why})`
+            + (rg ? ` — it would have refused: ${rg}` : ''));
+    }
+    if (!noVeto && !openNow && ruleGuard && orderParams.transaction_type == "BUY" &&
         OPTION_EXCHANGES.includes(orderParams.exchange || 'NFO')) {
         const lot = lotSize || lotSizeByToken.get(Number(orderParams.instrument_token || tokenBySymbol.get(sym))) || 1;
         const g = ruleGuard.checkEntry({ tradingsymbol: sym, quantity: orderParams.quantity, lotSize: lot });
@@ -1958,9 +2057,33 @@ async function placeOrderInFreezeChunks(kiteArg, orderParams, lotSize) {
         }
     }
 
-    const ids = await placeChunksRaw(kiteArg, orderParams, lotSize);
-    if (token) noteSellSent(token, orderParams.quantity);
-    return ids;
+    /*
+    A SELL refused for funds is the one rejection that must not be left
+    alone: it means the quantity asked for was bigger than the long, so
+    the exchange priced it as a fresh short. Read the real held quantity
+    again -- no memory, no guessing -- and send the stop once more at that
+    size, so the position is never left bare.
+    */
+    try {
+        const ids = await placeChunksRaw(kiteArg, orderParams, lotSize);
+        if (token) noteSellSent(token, orderParams.quantity);
+        return ids;
+    } catch (e) {
+        const why = String(e.message || e);
+        if (!/insufficient funds|margin/i.test(why)) throw e;
+        let real = 0;
+        try {
+            const positions = await kiteRetry(() => kite.getPositions());
+            const pos = (positions.net || []).find(p => p.tradingsymbol == sym);
+            real = pos && pos.quantity > 0 ? pos.quantity : 0;
+        } catch (e2) { /* fall through to the throw below */ }
+        if (!(real > 0) || real >= orderParams.quantity) throw e;
+        console.log(`🛡️ ${sym}: SELL of ${orderParams.quantity} refused for margin `
+            + `(${why.slice(0, 90)}) — the real long is ${real}, re-sending the stop at ${real}`);
+        const ids = await placeChunksRaw(kiteArg, { ...orderParams, quantity: real }, lotSize);
+        if (token) noteSellSent(token, real);
+        return ids;
+    }
 }
 
 // tokens the guard needs ticks for (an open position), so setChartedTokens
@@ -2096,6 +2219,7 @@ const EXIT_REASON_TTL_MS = 5 * 60 * 1000;
 
 const EXIT_LABELS = {
     target_hit: 'target hit',
+    book_target: 'target booked by the app (over break-even)',
     sl_hit: 'SL order triggered',
     guard_breach: 'guard breach (candle low broken)',
     manual_exit: 'manual EXIT button',
@@ -2108,8 +2232,171 @@ const EXIT_LABELS = {
 };
 // the two that mean "you were stopped out" -> lockout
 const STOP_REASONS = ['sl_hit', 'guard_breach'];
+/*
+The two that mean "the target paid": the resting LIMIT target filling at the
+exchange, and the app firing the sell itself once the +% over break-even is
+touched. Counted together because to the day they are the same event --
+the trade ended where it was meant to end (11/12/2026, the user's
+instruction: "need number of sl hit and number of tgt hit also have t be
+shown").
+*/
+const TARGET_REASONS = ['target_hit', 'book_target'];
 
 let lockUntil = 0, lockWhy = null;
+
+/*
+THE COMPULSORY BREAK (11/12/2026, the user's instruction: "compulsary break
+of 5 minute srequired after tarded").
+
+The 5 minute lockout could always be opened early: an ultra positive exit
+cleared it, by hand from the dashboard or by the Claude review. The BREAK
+cannot be opened at all. Every exit -- SL, target, manual, green or red --
+stamps `breakUntil` five minutes ahead, and nothing in this file lifts it:
+unlockTrading() refuses, the dashboard clear button refuses, and the
+review's "no lock" answer is held off until it runs out.
+
+It is a floor under the lock, not a second lock. The lock can still be
+longer than the break; it can never end sooner.
+*/
+const BREAK_MIN = 5;
+let breakUntil = 0, breakWhy = null;
+
+function breakLeftMs() { return Math.max(0, breakUntil - Date.now()); }
+function breakIsOn() { return breakLeftMs() > 0; }
+
+function startBreak(why) {
+    breakUntil = Date.now() + BREAK_MIN * 60000;
+    breakWhy = why;
+    saveLock();
+    console.log(`⏸️ COMPULSORY BREAK ${BREAK_MIN} min — ${why}. Nothing clears this one.`);
+}
+
+/* ================== THE STANDING ALERT (the warning box) ==================
+11/12/2026, the user's instructions: "closed means in alett wqwrning box",
+"also break after closing below buy price or sl , the same warning shall
+come in open in new tab also", "write if there is no trade dont force
+trade".
+
+The post-trade review window is thrown up by the LIVE `trade_closed` push,
+so a tab opened after the event knew nothing about it. This is the same
+warning held on the server instead: it rides on lockInfo(), so /api/lock
+paints it on a fresh tab, on a reload and on the second screen, for as long
+as the break runs.
+
+It only talks. No backdrop, nothing disabled, every EXIT button keeps
+working while it is up -- the same rule as the break reminder.
+========================================================================= */
+let standAlert = null;   // {id, kind, token, head, symbol, why, points[], until}
+
+function alertInfo() {
+    if (!standAlert) return null;
+    if (standAlert.until && standAlert.until <= Date.now()) { standAlert = null; return null; }
+    const left = standAlert.until ? Math.max(0, standAlert.until - Date.now()) : 0;
+    return { ...standAlert, secondsLeft: Math.ceil(left / 1000) };
+}
+
+/*
+Trades done against the day's cap (11/12/2026: "alos show against decison
+of 10 trades how much i traded"). It goes in the box and in the review
+window, because the count is the one number that decides whether the day
+is over.
+*/
+/*
+What a B100 / B50 press pays, as a percent of the LTP (11/12/2026). Kept
+in noTrade.json so it is one number in one file, like every other entry
+setting. Clamped to a sane band: a price under half the LTP or over twice
+it is a typo, not a decision.
+*/
+function quickBuyPct() {
+    const v = Number(readNoTrade().quickBuyPct);
+    if (!(v > 0)) return 99;
+    return Math.min(200, Math.max(50, v));
+}
+
+function tradeCount() {
+    try {
+        const st = todayStats(), cap = readNoTrade().maxTradesPerDay || 0;
+        const trades = st.trades || 0;
+        return { trades, cap, left: Math.max(0, cap - trades), allDay: st.tradesAllDay };
+    } catch (e) { return { trades: 0, cap: 0, left: 0 }; }
+}
+
+function raiseAlert(a) {
+    standAlert = Object.assign({
+        id: Date.now(),
+        at: Date.now(),
+        // it lives as long as the break does; the page gives it one more
+        // minute on screen and then takes it down by itself
+        until: breakIsOn() ? breakUntil : Date.now() + 60000,
+        count: tradeCount()
+    }, a);
+    saveLock();
+    broadcast({ type: 'alert', alert: alertInfo(), lock: lockInfo() });
+    console.log(`⚠️ WARNING BOX — ${a.head}: ${a.why}`);
+}
+
+/* ============ CLOSED BELOW THE BUY PRICE, OR BELOW THE STOP ============
+11/12/2026, the user's instruction: "also break after closing below buy
+price or sl".
+
+Not a tick dipping under -- a 1-minute candle CLOSING under. Two ways,
+both while the position is still open:
+
+  - closed under the buy price: on the minute the trade is under water,
+    not on a wick. The entry has not worked.
+  - closed under the stop: the stop basis itself has broken. The resting
+    exchange SL is the real exit; this only says it out loud.
+
+Both arm the same compulsory 5 minute break and the same warning box.
+
+One candle fires at most one alert: the bar's own timestamp is the key, so
+a hundred ticks inside the minute cannot repeat it, and while the break
+from this position is still running the same reading does not come again.
+======================================================================= */
+const closeBelowBar = new Map();   // token -> the bar time already judged
+
+function checkCloseBelow(token, position) {
+    const tok = Number(token);
+    const ctx = tradeCtxByToken.get(tok);
+    if (!ctx || !(ctx.entry > 0)) return;
+
+    const bars = minBarsFromSec(tok, 1);
+    const bar = bars[bars.length - 1];
+    if (!bar) return;
+    if (closeBelowBar.get(tok) == bar.time) return;
+    closeBelowBar.set(tok, bar.time);
+
+    const stop = breachLevelByToken.get(tok);
+    const underBuy = bar.close < ctx.entry;
+    const underStop = stop != null && bar.close < stop;
+    if (!underBuy && !underStop) return;
+
+    const kind = underStop ? 'below_sl' : 'below_buy';
+    // the same reading on the same position, while its break still runs,
+    // is not news
+    if (breakIsOn() && standAlert && standAlert.token == tok && standAlert.kind == kind) return;
+
+    const sym = position.tradingsymbol || ctx.tradingsymbol;
+    const pct = (bar.close - ctx.entry) / ctx.entry * 100;
+    const why = underStop
+        ? `${hhmmIst(bar.time)} candle CLOSED ${fmtRs(bar.close)} — under the stop ${fmtRs(stop)}. The stop basis itself has broken, not a wick.`
+        : `${hhmmIst(bar.time)} candle CLOSED ${fmtRs(bar.close)} — under your buy ${fmtRs(ctx.entry)} (${pct.toFixed(1)}%). On the minute, the entry has not worked.`;
+
+    startBreak(underStop ? `closed under the stop on ${sym}` : `closed under the buy price on ${sym}`);
+
+    let after = null;
+    try { after = postExitRead(tok, sym, bar.close); }
+    catch (e) { console.log('⚠️ close-below read failed —', e.message || e); }
+
+    raiseAlert({
+        kind, token: tok,
+        head: underStop ? '⚠ CLOSED UNDER THE STOP' : '⚠ CLOSED UNDER YOUR BUY PRICE',
+        symbol: sym,
+        why,
+        points: (after && after.points) || [],
+        after
+    });
+}
 
 /*
 When the last entry actually FILLED. Set in placeFirstOrder(), which every
@@ -2120,6 +2407,179 @@ let lastEntryAt = 0, lastEntrySym = null;
 
 // the review the page re-opens with its "last trade" button
 let lastClosedTrade = null;
+
+/* ================= THE POST-EXIT CHECK (the break window) =================
+11/12/2026, the user's instruction: "need a window after a trade sl or
+target . check the chart structure , check the candle below", with
+"compulsary break of 5 minute srequired after tarded".
+
+What it answers, on the strike that just closed, the moment it closes:
+
+  1. THE CHART STRUCTURE -- the last 10 closed 1-minute candles. Is it
+     making higher highs and higher lows, lower highs and lower lows, or
+     neither; and did the last candle close under the low of the three
+     before it (the same 3-candle low the stop rests on). That one line is
+     the difference between "the trend is still up, I was shaken out" and
+     "the trend turned, re-entry is a donation".
+
+  2. THE CANDLE BELOW -- the nearest closed candle that sits fully under
+     the price now. That is the first shelf price has to lean on: how far
+     under it is, in rupees and in average candles, whether it closed green
+     or red, and where its low is. No candle below means there is no shelf
+     at all in the last 10 minutes.
+
+Everything is read off our own 5-second buckets, so it needs no Kite call
+and cannot slow the SELL fill down. No opinion is faked: a field that is
+not known comes back null and the window says so.
+======================================================================== */
+function minBarsFromSec(tok, count) {
+    const arr = secCandles.get(Number(tok));
+    if (!arr || !arr.length) return [];
+    const cur = Math.floor(Date.now() / 60000) * 60;
+    const byMin = new Map();
+    for (const c of arr) {
+        const m = Math.floor(c.time / 60) * 60;
+        if (m >= cur) continue;                 // the forming minute is not a candle yet
+        const b = byMin.get(m);
+        if (!b) byMin.set(m, { time: m, open: c.open, high: c.high, low: c.low, close: c.close });
+        else {
+            b.high = Math.max(b.high, c.high);
+            b.low = Math.min(b.low, c.low);
+            b.close = c.close;
+        }
+    }
+    return [...byMin.values()].sort((a, b) => a.time - b.time).slice(-count);
+}
+
+function hhmmIst(sec) {
+    return dayjs.unix(sec).format('HH:mm');
+}
+
+function postExitRead(token, sym, exitPrice) {
+    const tok = Number(token);
+    const bars = minBarsFromSec(tok, 10);
+    const ltp = lastLtpByToken.get(tok) || exitPrice || null;
+    const out = {
+        tradingsymbol: sym || null,
+        ltp,
+        bars: bars.map(b => ({ time: b.time, hhmm: hhmmIst(b.time), open: b.open, high: b.high, low: b.low, close: b.close })),
+        avgSize: null,
+        structure: { trend: 'unknown', text: 'not enough candles to read the structure yet', broke3: null },
+        below: null,
+        points: []
+    };
+    if (bars.length < 3 || !(ltp > 0)) return out;
+
+    const sizes = bars.map(b => b.high - b.low).filter(v => v > 0);
+    const avg = sizes.length ? sizes.reduce((a, v) => a + v, 0) / sizes.length : 0;
+    out.avgSize = avg || null;
+    const inCandles = d => (avg > 0 ? d / avg : null);
+
+    // ---- 1. the structure, off the last three closed candles ----
+    const l3 = bars.slice(-3);
+    const upH = l3[2].high > l3[1].high && l3[1].high > l3[0].high;
+    const upL = l3[2].low > l3[1].low && l3[1].low > l3[0].low;
+    const dnH = l3[2].high < l3[1].high && l3[1].high < l3[0].high;
+    const dnL = l3[2].low < l3[1].low && l3[1].low < l3[0].low;
+    let trend = 'sideways', text = '';
+    if (upH && upL) { trend = 'up'; text = 'higher highs and higher lows — the structure is still UP, the stop took you out inside an uptrend'; }
+    else if (dnH && dnL) { trend = 'down'; text = 'lower highs and lower lows — the structure has TURNED DOWN, a fresh long here is against it'; }
+    else if (upH || upL) { trend = 'sideways'; text = 'part higher, part not — the structure is unclear, no trend to lean on'; }
+    else if (dnH || dnL) { trend = 'sideways'; text = 'part lower, part not — the structure is unclear and leaning down'; }
+    else text = 'flat highs and lows — chop, the worst place to pay the spread again';
+
+    // the same 3-candle low the stop rests on: did the last candle close under it
+    let broke3 = null;
+    if (bars.length >= 4) {
+        const prior = bars.slice(-4, -1);
+        const low3 = Math.min(...prior.map(b => b.low));
+        broke3 = bars[bars.length - 1].close < low3;
+        out.structure.low3 = low3;
+    }
+    out.structure = { trend, text, broke3, low3: out.structure.low3 };
+
+    // ---- 2. the candle below: the nearest closed candle fully under the price ----
+    const lastBar = bars[bars.length - 1];
+    out.insideLast = ltp <= lastBar.high && ltp >= lastBar.low;
+    for (let i = bars.length - 1; i >= 0; i--) {
+        const b = bars[i];
+        if (b.high < ltp) {
+            const gap = ltp - b.high;
+            out.below = {
+                hhmm: hhmmIst(b.time), time: b.time,
+                open: b.open, high: b.high, low: b.low, close: b.close,
+                green: b.close >= b.open,
+                gap, gapPct: (gap / ltp) * 100,
+                candles: inCandles(gap),
+                toLow: ltp - b.low,
+                toLowPct: ((ltp - b.low) / ltp) * 100,
+                bars_back: bars.length - 1 - i
+            };
+            break;
+        }
+    }
+
+    // ---- what it all means, in the words the window prints ----
+    out.points.push(`structure: ${text}.`);
+    if (broke3 === true) out.points.push(`the last candle CLOSED under the 3-candle low (${fmtRs(out.structure.low3)}) — that is the stop basis itself breaking, not a wick.`);
+    else if (broke3 === false) out.points.push(`the last candle held above the 3-candle low (${fmtRs(out.structure.low3)}) — the structure is not broken on a closing basis.`);
+    if (out.below) {
+        const b = out.below;
+        const cs = b.candles == null ? '' : ` (${b.candles.toFixed(1)} candles)`;
+        out.points.push(`the candle below is ${b.hhmm}, ${b.green ? 'GREEN' : 'RED'}: its high ${fmtRs(b.high)} is ${b.gapPct.toFixed(1)}% under the price${cs}, its low ${fmtRs(b.low)} is ${b.toLowPct.toFixed(1)}% under.`);
+        out.points.push(b.green
+            ? `a green candle below is the first shelf price can stand on — a re-entry has something to put the stop under.`
+            : `a red candle below is not support, it is the last leg of the fall — the stop under it is wide and it has already failed once.`);
+    } else {
+        out.points.push(`there is NO candle below in the last ${bars.length} minutes — the price is under the whole lot, so there is nothing to put a stop under.`);
+    }
+    if (out.insideLast) out.points.push(`the price is sitting inside the last candle's range — that is the middle of the move, the worst entry in it.`);
+    out.points.push(`break: ${BREAK_MIN} minutes, compulsory. Watch the next candles close before you touch anything.`);
+    return out;
+}
+
+function fmtRs(v) {
+    return v == null ? '—' : '₹' + Number(v).toFixed(2);
+}
+
+/*
+THE LOSS BREAK (15/12/2026: "loss break non negotiable is 10 % of starting
+capital"). The starting capital is fixed ONCE a day from Kite's opening
+balance and kept in dayCapital.json, so a restart or a mid-day deposit does
+not move the line. Hit = today's NET realised loss >= lossBreakPct of it.
+*/
+const DAY_CAP_FILE = path.join(__dirname, MOCK ? 'mock-dayCapital.json' : 'dayCapital.json');
+let dayCap = (() => { try { return JSON.parse(fs.readFileSync(DAY_CAP_FILE, 'utf8')) || {}; } catch (e) { return {}; } })();
+
+async function fixDayCapital() {
+    const today = dayjs().format('YYYY-MM-DD');
+    if (dayCap.date == today && dayCap.rs > 0) return;
+    if (!kite) return;
+    try {
+        const m = await kite.getMargins();
+        const eq = (m && m.equity) || {};
+        const ob = Number(eq.available && eq.available.opening_balance) || 0;
+        const net = Number(eq.net) || 0;
+        const rs = ob > 0 ? ob : net;
+        if (!(rs > 0)) return;
+        dayCap = { date: today, rs: +rs.toFixed(2), src: ob > 0 ? 'opening_balance' : 'net', at: new Date().toISOString() };
+        fs.writeFileSync(DAY_CAP_FILE, JSON.stringify(dayCap, null, 2));
+        console.log(`\u{1F9EE} starting capital for ${today}: \u20B9${dayCap.rs} (${dayCap.src})`);
+    } catch (e) { console.log('\u26A0\uFE0F starting capital read failed', e.message || e); }
+}
+
+function lossBreak(nt, stats) {
+    const s = nt || readNoTrade();
+    const st = stats || todayStats();
+    const pct = Number(s.lossBreakPct) > 0 ? Number(s.lossBreakPct) : 10;
+    const today = dayjs().format('YYYY-MM-DD');
+    const fromKite = dayCap.date == today && dayCap.rs > 0;
+    const capital = fromKite ? dayCap.rs : (Number(s.startCapital) || 0);
+    const limit = capital > 0 ? Math.round(capital * pct / 100) : 0;
+    const on = s.lossBreakHard !== false;
+    return { on, pct, capital, src: fromKite ? dayCap.src : (capital ? 'startCapital' : null),
+             limit, pnl: st.pnl, hit: on && limit > 0 && st.pnl <= -limit };
+}
 
 function lockInfo() {
     const left = Math.max(0, lockUntil - Date.now());
@@ -2147,11 +2607,38 @@ function lockInfo() {
     } else {
         info.canClear = false;
     }
+    // the compulsory break: reported on its own, and it wins over canClear
+    info.breakOn = breakIsOn();
+    info.breakMinutes = BREAK_MIN;
+    info.breakSecondsLeft = Math.ceil(breakLeftMs() / 1000);
+    info.breakWhy = info.breakOn ? breakWhy : null;
+    // the warning box, held here so a tab opened after the event gets it
+    info.alert = alertInfo();
+    /*
+    THE COUNT AND THE HARD LOCK RIDE ALONG (11/12/2026: "lock in the open
+    new tab window also", "pause between trades in open new winow also").
+    Every tab polls /api/lock and gets every lock push, so a chart-only tab
+    opened with the new-tab button holds the same two facts as the main
+    page: how many of the day's trades are gone, and whether the day is
+    shut.
+    */
+    try {
+        const nt = readNoTrade();
+        info.count = tradeCount();
+        info.capHard = nt.capHard !== false;
+        info.capLocked = info.capHard && info.count.cap > 0
+            && (info.count.allDay != null ? info.count.allDay : info.count.trades) >= info.count.cap;
+    } catch (e) { info.capLocked = false; }
+    try { info.lossLock = lossBreak(); } catch (e) { info.lossLock = null; }
+    if (info.breakOn) {
+        info.canClear = false;
+        info.clearWhy = `compulsory ${BREAK_MIN} min break — ${info.breakSecondsLeft}s left, nothing opens it`;
+    }
     return info;
 }
 
 function saveLock() {
-    try { fs.writeFileSync(LOCK_FILE, JSON.stringify({ until: lockUntil, why: lockWhy }, null, 2)); }
+    try { fs.writeFileSync(LOCK_FILE, JSON.stringify({ until: lockUntil, why: lockWhy, breakUntil, breakWhy, alert: standAlert }, null, 2)); }
     catch (e) { console.log('⚠️ lock save failed', e.message || e); }
 }
 
@@ -2161,13 +2648,25 @@ function loadLock() {
         const d = JSON.parse(fs.readFileSync(LOCK_FILE, 'utf8'));
         if (d.until > Date.now()) {
             lockUntil = d.until; lockWhy = d.why;
-            console.log(`🔒 trading still locked for ${lockInfo().secondsLeft}s (${lockWhy})`);
+            console.log(`\u{1F512} trading still locked for ${lockInfo().secondsLeft}s (${lockWhy})`);
         }
+        // a restart in the middle of the break does not hand the break back
+        if (d.breakUntil > Date.now()) {
+            breakUntil = d.breakUntil; breakWhy = d.breakWhy;
+            console.log(`⏸️ compulsory break still running for ${Math.ceil(breakLeftMs() / 1000)}s (${breakWhy})`);
+        }
+        // and so does the warning box that went with it
+        if (d.alert && d.alert.until > Date.now()) standAlert = d.alert;
     } catch (e) { /* no lock file */ }
 }
 
 function lockTrading(minutes, why) {
     lockUntil = Date.now() + minutes * 60000;
+    // the break is a floor: a shorter lock is lifted to it, never under it
+    if (breakIsOn() && lockUntil < breakUntil) {
+        lockUntil = breakUntil;
+        why = `${why} (held to the ${BREAK_MIN} min break)`;
+    }
     lockWhy = why;
     saveLock();
     console.log(`🔒 NEW ENTRIES LOCKED for ${minutes} min — ${why}`);
@@ -2175,6 +2674,10 @@ function lockTrading(minutes, why) {
 }
 
 function unlockTrading(by) {
+    if (breakIsOn()) {
+        console.log(`⏸️ clear refused — compulsory break, ${Math.ceil(breakLeftMs() / 1000)}s left (${breakWhy})`);
+        return false;
+    }
     if (!lockInfo().locked) return false;
     lockUntil = 0; lockWhy = null;
     saveLock();
@@ -2293,6 +2796,21 @@ async function reviewLockout(rec, flatMinutes) {
     const ultra = ultraPositive(rec);
     if (!ultra.ultra && (!out.lock || out.minutes < flatMinutes)) {
         console.log(`🔒 claude wanted ${out.lock ? out.minutes + ' min' : 'no lock'} — refused, ${ultra.why}`);
+        return;
+    }
+
+    /*
+    FIVE MINUTES, NEVER LONGER (10/12/2026, the user's instruction: "also
+    lock time in 5 minutes", "that too not hard one overridable one").
+
+    The review used to be allowed to make the lock longer without any
+    bar -- today it moved a 5 minute lock to 15 and refused four setups
+    while it ran. The flat LOCKOUT_MIN is now the ceiling as well as the
+    opening bid: the review may shorten or clear it on an ultra-positive
+    exit, and nothing else.
+    */
+    if (out.lock && out.minutes > flatMinutes) {
+        console.log(`🔒 claude wanted ${out.minutes} min — capped at the flat ${flatMinutes} min lock — ${out.why}`);
         return;
     }
 
@@ -2483,6 +3001,74 @@ BUILDING, instead of only refusing the click after the fact.
 --------------------------------------------------------------------- */
 
 // filtered, because an index waiting for resolveSpotTokens still has a null here
+/*
+SMC ALERTS (14/12/2026): liquidity sweep, order block test, FVG test.
+Run here off the tick stream, once a minute per token, for every charted
+AND every held token -- so the alert comes with no page open and for a
+strike that is not on screen. Each zone fires once. Sent to open pages
+(type smc_alert) and to the phone. The zones go to the page as smc_zones
+so the chart can draw them. Alerts only: nothing here buys or sells.
+*/
+const { smcScan } = require('./smcAlerts.js');
+const smcLastMin = new Map();       // token -> minute last scanned
+const smcFired = new Set();         // token|event id, fired once
+const smcZonesByTok = new Map();    // token -> latest zones
+const smcLog = [];                  // newest first, all tokens
+/*
+After a restart the tick buckets hold only a few minutes, so today's
+1-minute bars are fetched from Kite once per token and put UNDER the live
+bars (live bars win for any minute both have).
+*/
+const smcHist = new Map();          // token -> today's Kite 1m bars, or 'busy'
+function smcSeed(tok) {
+    if (smcHist.has(tok)) return;
+    smcHist.set(tok, 'busy');
+    const from = dayjs().hour(9).minute(0).second(0).format('YYYY-MM-DD HH:mm:ss');
+    const to = dayjs().format('YYYY-MM-DD HH:mm:ss');
+    kiteRetry(() => kite.getHistoricalData(tok, 'minute', from, to)).then(bars => {
+        smcHist.set(tok, (bars || []).map(b => ({ time: Math.floor(new Date(b.date).getTime() / 1000),
+            open: b.open, high: b.high, low: b.low, close: b.close })));
+    }).catch(e => { smcHist.delete(tok); console.log('⚠️ SMC seed failed', e.message || e); });
+}
+function smcBars(tok) {
+    const live = minBarsFromSec(tok, 120);
+    const hist = smcHist.get(tok);
+    if (!Array.isArray(hist)) { smcSeed(tok); return live; }
+    const first = live.length ? live[0].time : Infinity;
+    const cur = Math.floor(Date.now() / 60000) * 60;
+    return [...hist.filter(b => b.time < first && b.time < cur), ...live].slice(-120);
+}
+function smcName(tok) {
+    const inst = instByToken.get(tok);
+    if (inst) return inst.tradingsymbol;
+    for (const [k, v] of Object.entries(INDICES)) if (Number(v.spotToken) == tok) return k;
+    return String(tok);
+}
+function smcCheck(tok) {
+    tok = Number(tok);
+    if (!(chartedTokens.map(Number).includes(tok) || heldTokens.has(tok))) return;
+    const min = Math.floor(Date.now() / 60000);
+    if (smcLastMin.get(tok) == min) return;
+    smcLastMin.set(tok, min);
+    const bars = smcBars(tok);
+    if (bars.length < 8) { smcLastMin.delete(tok); return; }
+    const res = smcScan(bars);
+    smcZonesByTok.set(tok, res.zones);
+    broadcast({ type: 'smc_zones', token: tok, zones: res.zones });
+    const sym = smcName(tok);
+    for (const e of res.events) {
+        const key = tok + '|' + e.id;
+        if (smcFired.has(key)) continue;
+        smcFired.add(key);
+        const ev = { ...e, token: tok, tradingsymbol: sym, at: dayjs().format('YYYY-MM-DD HH:mm:ss') };
+        smcLog.unshift(ev);
+        if (smcLog.length > 100) smcLog.length = 100;
+        console.log(`\u{1F3AF} SMC ${sym}: ${e.text}`);
+        broadcast({ type: 'smc_alert', ...ev });
+        alertPhone(`🎯 ${sym}`, e.text, { key: 'smc:' + key }).catch(() => { });
+    }
+}
+
 const INDEX_SPOT_TOKENS = new Set(Object.values(INDICES).map(i => Number(i.spotToken)).filter(Boolean));
 const spotSeries = new Map();     // index spot token -> [{ min, px }]
 const SPOT_SERIES_MAX = 400;      // a full session of minutes, plus slack
@@ -2903,12 +3489,33 @@ const NO_TRADE_DEFAULTS = {
     maxLossStreak: 3,         // consecutive losing trades today
     maxTradesPerDay: 10,      // closed trades today
     /*
+    The price a B100 / B50 press sends, as a percent of the LTP
+    (11/12/2026: "when we clik b100 .99% of ltp must be shot"). 99 = a
+    rupee under the last trade, so the fill is better and not certain;
+    102 = the old marketable limit, which always fills. B1 ignores this
+    and stays marketable, because it is the press that tests the path.
+    */
+    quickBuyPct: 99,
+    /*
     THE CAP IS ENFORCED (02/12/2026, user's instruction: "enforce trade
     limits 10 trades"). Like the clock lock, this one is a flat refusal:
     noVeto cannot warn past it and there is no 1/4 button. Set capHard
     false to put it back to a warning.
     */
     capHard: true,
+    /*
+    THE LOSS BREAK (15/12/2026, the user's words: "loss break non
+    negotiable is 10 % of starting capital"). Once the day's NET realised
+    loss reaches lossBreakPct of the day's starting capital, every entry is
+    refused for the rest of the day -- hand, trigger, autopilot, short
+    covering fire. No clear, no skip. Exits still work. Starting capital is
+    Kite's opening balance, fixed once a day in dayCapital.json;
+    startCapital > 0 is used only when Kite cannot be read.
+    */
+    lossBreakHard: true,
+    vwapHard: true,           // 15/12/2026: no buy while the strike's LTP is under its day VWAP
+    lossBreakPct: 10,
+    startCapital: 0,
     /*
     HARD ENFORCEMENT. 20/11/2026: every rule above was skipped by buying
     straight from the Kite app -- this process never had a veto, only its
@@ -3120,6 +3727,14 @@ const NO_TRADE_DEFAULTS = {
     blockNoStop: true,
 
     /*
+    NOTHING IS REFUSED, EVERYTHING IS WARNED (10/12/2026, the user's words:
+    "dont refuse anything just warn me"). Every blocking row is printed
+    with its number and the order goes as asked. false = the old refusals.
+    The autopilot is not covered -- see the note in entryBlocked.
+    */
+    noRefuse: true,
+
+    /*
     RISK-BASED SIZE. Max loss per trade = riskPctOfCapital of the Kite cash
     balance, and the SIZE is what moves to honour it -- never the stop. If
     the 3-candle low is far, the quantity shrinks; the stop stays where the
@@ -3131,7 +3746,7 @@ const NO_TRADE_DEFAULTS = {
     quantity change. i told to stop taking that trade." A far stop is now
     refused by the slwide gate instead of being sized down to fit here.
     */
-    riskPctOfCapital: 25,
+    riskPctOfCapital: 0,      // OFF from 10/12/2026 -- the user never asked for a size cap
 
     /*
     MAX STOP WIDTH -- a hard refusal, not a resize.
@@ -3284,7 +3899,10 @@ function todayStats() {
         wins: rows.filter(t => money(t) > 0).length,
         losses: rows.filter(t => money(t) < 0).length,
         grossPnl: +rows.reduce((s, t) => s + (t.pnl || 0), 0).toFixed(2),
-        charges: +rows.reduce((s, t) => s + (t.charges || 0), 0).toFixed(2)
+        charges: +rows.reduce((s, t) => s + (t.charges || 0), 0).toFixed(2),
+        // how the day's trades ENDED, not whether they paid
+        slHits: rows.filter(t => STOP_REASONS.includes(t.reason)).length,
+        tgtHits: rows.filter(t => TARGET_REASONS.includes(t.reason)).length
     };
 }
 
@@ -3397,8 +4015,13 @@ no resting SELL, the open-position limit, already holding the symbol, and
 the premium and price floors. Those are not opinions about the tape, so a
 setup, a trigger or the autopilot is not allowed to vote on them.
 */
-const NO_BLIND_WAIVE = ['dayloss', 'streak', 'cap', 'lock', 'guarded',
+const NO_BLIND_WAIVE = ['dayloss', 'streak', 'cap', 'lossbreak', 'vwap', 'guarded',
     'open_count', 'same_symbol', 'premium', 'minprice', 'slwide', 'runup'];
+/*
+'lock' left this list on 10/12/2026 ("that too not hard one overridable
+one"). The 5 minute pause after an exit is now a warning on every path,
+not only on a hand click: it is logged and shown, and the entry goes.
+*/
 
 /*
 SHORT COVERING DISABLES EVERY VETO (07/12/2026, user's instruction: "time
@@ -3474,7 +4097,7 @@ WHAT STILL REFUSES, with no button of any kind:
             few lines below, so they must not fall into the general quarter
             ticket as well.
 */
-const NEVER_WAIVED = ['guarded', 'minprice', 'slwide', 'runup', 'window'];
+const NEVER_WAIVED = ['guarded', 'minprice', 'slwide', 'runup'];   // 'window' dropped 10/12/2026
 
 /*
 A LEVEL BUY ONLY WARNS (01/12/2026, user's instruction: "for level buy just
@@ -3504,8 +4127,22 @@ repairing) and the price floor (a one-rupee option is not a trade).
 const LEVEL_HARD = ['guarded', 'minprice'];
 
 // the blockers a level buy must still obey; [] = nothing hard, only warnings
+// 10/12/2026 ("remobve all blocks all vetos only warnings"): under noRefuse
+// even these two only warn, so a level trigger arms and fires whatever the
+// rows say. The naked-SELL guard in placeOrderInFreezeChunks is untouched --
+// that one stops a short, it does not stop a trade.
 function levelHardBlockers(g) {
-    return (g && g.blocked ? g.blockers : []).filter(b => LEVEL_HARD.includes(b.code));
+    const blk = (g && g.blocked ? g.blockers : []);
+    /*
+    The one exception to noRefuse (11/12/2026: "10 trades only hrd lock").
+    The trade cap stops a level trigger from arming and from firing, the
+    same as it stops a quick button, because a trigger armed before the
+    10th trade would otherwise fire as the 11th.
+    */
+    const cap = [...((g && g.settings && g.settings.capHard !== false)
+        ? blk.filter(b => b.code == 'cap') : []), ...blk.filter(b => b.code == 'lossbreak' || b.code == 'vwap')];
+    if (g && g.settings && g.settings.noRefuse !== false) return cap;
+    return [...cap, ...blk.filter(b => LEVEL_HARD.includes(b.code))];
 }
 
 // money brakes on a level buy: not a refusal, a warning at 1/4 quantity
@@ -3516,6 +4153,8 @@ function levelMoneyBlockers(g) {
 const WAIVED_BY_KIND = {
     speedgreen: ['chop', 'wrongway', 'steep', 'redcandle', 'dead', 'thin', 'lunch', 'late', 'open', 'impulse'],
     holdlow:    ['chop', 'wrongway', 'steep', 'redcandle', 'dead', 'thin', 'lunch', 'late', 'open', 'impulse'],
+    // 14/12/2026: short covering fires on OI and price, not off a level
+    shortcover: ['chop', 'wrongway', 'steep', 'redcandle', 'dead', 'thin', 'lunch', 'late', 'open', 'impulse'],
 };
 
 /* ---------------------------------------------------------------------
@@ -3852,11 +4491,50 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
         st.lossStreak >= s.maxLossStreak,
         `current streak ${st.lossStreak}`);
 
-    add('cap', `Max ${s.maxTradesPerDay} trades a day`,
-        st.trades >= s.maxTradesPerDay,
-        st.countFrom
-            ? `${st.trades} closed since ${st.countFrom} (${st.tradesAllDay} all day)`
-            : `${st.trades} closed today`);
+    /*
+    THE 10-TRADE HARD LOCK (11/12/2026, the user's words: "10 trades only
+    hrd lock").
+
+    While capHard is on the cap is counted over the WHOLE day, not from a
+    countFrom reset. A lock that a button on the page can restart is not a
+    lock, so the reset still moves the number in the count box and the
+    review window, and it no longer moves this row. Set capHard false in
+    noTrade.json to go back to a warning that the reset can lift.
+    */
+    const capHardOn = s.capHard !== false;
+    const capUsed = capHardOn ? (st.tradesAllDay != null ? st.tradesAllDay : st.trades) : st.trades;
+    add('cap', `Max ${s.maxTradesPerDay} trades a day${capHardOn ? ' \u2014 HARD LOCK' : ''}`,
+        capUsed >= s.maxTradesPerDay,
+        (capHardOn
+            ? `${capUsed} closed today (hard lock: the whole day is counted)`
+            : (st.countFrom
+                ? `${st.trades} closed since ${st.countFrom} (${st.tradesAllDay} all day)`
+                : `${st.trades} closed today`)));
+
+    // the loss break: 10% of starting capital, a wall for the rest of the day
+    const lb = lossBreak(s, st);
+    add('lossbreak', `Day loss under ${lb.pct}% of starting capital \u2014 HARD LOCK`,
+        lb.hit,
+        lb.limit > 0
+            ? `today ${st.pnl >= 0 ? '+' : ''}${st.pnl}, limit -\u20B9${lb.limit} (${lb.pct}% of \u20B9${lb.capital})`
+            : 'starting capital not read yet');
+
+    /*
+    UNDER VWAP = NO BUY, HARD LOCK (15/12/2026: "price under vwap is non
+    negotiable hard lock"). VWAP is the exchange's own average traded price
+    for this strike today. Price under it: the average holder is in profit
+    over you and sells into your buy.
+    */
+    if (stTok && s.vwapHard !== false) {
+        const vw = vwapOf(stTok);
+        const px = lastLtpByToken.get(Number(stTok)) || Number(premium) || 0;
+        add('vwap', 'Price above VWAP \u2014 HARD LOCK',
+            px > 0 && !(vw > 0 && px >= vw),
+            vw > 0 && px > 0
+                ? `LTP ${px} vs VWAP ${+vw.toFixed(2)} (${((px - vw) / vw * 100).toFixed(1)}%)`
+                : (px > 0 ? 'VWAP not read yet for this strike \u2014 try again in 2 seconds'
+                          : 'n/a \u2014 no price yet'));
+    }
 
     /*
     Regime. Reported even when switched off (as a passing soft row) so the
@@ -4306,8 +4984,23 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
     exactly the bug the user hit: "u still locked trading on short
     covering".
     */
-    const sc = clearShortCoverNow(stTok)
-        || (!tradingsymbol ? clearShortCoverAnyNow() : null);
+    /*
+    The rule guard row goes in BEFORE the opening below (10/12/2026). It used
+    to be pushed after it, so nothing could ever stand it aside -- and that
+    is exactly what refused the 09:21 chart order on a stopped day. The
+    user's instruction, twice now: on a short covering fire or a range
+    breakout with volume, EVERY veto stands aside, the day loss cap with it.
+    The row stays in the checklist, marked OPEN, with the fire's own numbers
+    on it. See ruleGuard.js and SC_OPEN.
+    */
+    if (ruleGuard) {
+        const rg = ruleGuard.entryBlock();
+        chk.push({ code: 'rules', label: 'Rule guard: 2 losing trades / 10 entries / 10% day loss',
+                   ok: !rg, blocked: !!rg, hard: true, detail: rg || 'inside the rules' });
+    }
+
+    const sc = vetoOpenNow(stTok)
+        || (!tradingsymbol ? (clearShortCoverAnyNow() || breakoutOpenAnyNow()) : null);
     if (sc) {
         for (const c of chk) {
             if (!c.blocked) continue;
@@ -4316,19 +5009,9 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
             c.waived = true;
             c.scOpen = true;
             c.detail = (c.detail || '')
-                + ` — OPEN: short covering on ${sc.tradingsymbol || 'this strike'}`
+                + ` — OPEN: ${sc.kind || 'short covering'} on ${sc.tradingsymbol || 'this strike'}`
                 + ` ${sc.age}m ago (${sc.why}) — every veto stands aside`;
         }
-    }
-
-    /*
-    The rule guard row goes in AFTER the waiver and the short covering
-    opening on purpose: nothing can stand it aside. See ruleGuard.js.
-    */
-    if (ruleGuard) {
-        const rg = ruleGuard.entryBlock();
-        chk.push({ code: 'rules', label: 'Rule guard: 2 losing trades / 10 entries / 10% day loss',
-                   ok: !rg, blocked: !!rg, hard: true, detail: rg || 'inside the rules' });
     }
 
     const blockers = chk.filter(c => c.blocked);
@@ -4518,8 +5201,138 @@ function entryBlocked(res, opts) {
     const g = noTradeChecks(o);
     o.gate = g;   // the caller reads halfQty (chop warning) off this
     if (!g.blocked) return false;
+    /*
+    HIGH PROBABILITY = NEVER BLOCKED (16/12/2026: "high probability trade
+    shall not be blocked simple"). A live clear short covering fire or a
+    range breakout with volume on this strike opens EVERY wall, the VWAP
+    lock, the loss break and the 10-trade lock included. Logged.
+    */
+    const hot = vetoOpenNow(o.token || (o.tradingsymbol ? tokenBySymbol.get(o.tradingsymbol) : null));
+    if (hot) {
+        const rows = (g.blockers || []).map(b => `${b.label} — ${b.detail}`).join(' | ');
+        console.log(`🟢 HIGH PROBABILITY (${hot.kind}, ${hot.age}m ago) — BYPASS ALL: ${o.tradingsymbol || 'entry'}`
+            + ` — ${(g.blockers || []).length} rule(s) skipped${rows ? ': ' + rows : ''}`);
+        g.hotOpen = hot;
+        return false;
+    }
 
     const s = g.settings;
+
+    /*
+    THE 10-TRADE HARD LOCK -- ABOVE EVERY OTHER RULE (11/12/2026, the
+    user's words: "10 trades only hrd lock").
+
+    This sits at the very top of the gate, above noRefuse and above the
+    hand-placed LIMIT order, because those two are what made the cap a
+    note in the log instead of a wall. Once the day's trades are done
+    NOTHING sends a buy: not a quick button, not a chart LIMIT order, not
+    an armed trigger, not the OI auto-buy, not the autopilot. There is no
+    ticket, no overlay, no 1/4 button and no second click that gets past
+    it.
+
+    EXITS ARE UNTOUCHED. This is an entry gate only -- a position already
+    open is still stopped, still targeted, still sold by hand.
+
+    Set capHard false in noTrade.json to put the cap back to a warning.
+    */
+    /*
+    THE LOSS BREAK -- same wall as the cap, checked first (15/12/2026:
+    "loss break non negotiable is 10 % of starting capital").
+    */
+    const vwRow = (g.blockers || []).find(b => b.code == 'vwap');
+    if (vwRow) {
+        console.log(`\u{1F512} UNDER VWAP \u2014 entry refused: ${o.tradingsymbol || 'entry'} \u2014 ${vwRow.detail}`);
+        res.status(423).json({
+            error: `\u{1F512} UNDER VWAP \u2014 ${o.tradingsymbol || ''} ${vwRow.detail}. No buy under VWAP, `
+                + `from the hand, a trigger or the autopilot. Wait for price to close back over VWAP.`,
+            blockers: g.blockers, lock: g.lock, confirm: null, autoRun: autoRunState(),
+            vwapLock: true, hardLock: true,
+        });
+        return true;
+    }
+    const lossRow = (g.blockers || []).find(b => b.code == 'lossbreak');
+    if (lossRow) {
+        const ar = autoRunState();
+        console.log(`\u{1F512} LOSS BREAK \u2014 entry refused, nothing gets past it: `
+            + `${lossRow.detail} \u2014 ${o.tradingsymbol || 'entry'} \u2014 ${ar.text}`);
+        res.status(423).json({
+            error: `\u{1F512} LOSS BREAK \u2014 ${lossRow.detail}. Trading is over for today `
+                + `\u2014 no entry from the hand, a trigger or the autopilot. Exits still work. Protect the capital.`,
+            blockers: g.blockers, lock: g.lock, confirm: null, autoRun: ar,
+            lossLock: true, capLock: true, hardLock: true,
+        });
+        return true;
+    }
+
+    const capRow = (g.blockers || []).find(b => b.code == 'cap');
+    if (capRow && s.capHard !== false) {
+        const ar = autoRunState();
+        console.log(`\u{1F512} 10-TRADE HARD LOCK \u2014 entry refused, nothing gets past it: `
+            + `${capRow.label} \u2014 ${capRow.detail}`
+            + ` \u2014 ${o.tradingsymbol || 'entry'}${o.premium > 0 ? ` @ \u20B9${o.premium}` : ''}`
+            + ` \u2014 ${ar.text}`);
+        res.status(423).json({
+            error: `\u{1F512} ${capRow.label} \u2014 ${capRow.detail}. The day is over `
+                + `\u2014 no entry from the hand, a trigger or the autopilot. Exits still work.`,
+            blockers: g.blockers, lock: g.lock, confirm: null, autoRun: ar,
+            capLock: true, hardLock: true,
+        });
+        return true;
+    }
+
+    /*
+    NOTHING IS REFUSED, EVERYTHING IS WARNED (10/12/2026, the user's words:
+    "dont refuse anything just warn me").
+
+    This is the top of the gate, before the hand block, the clock lock and
+    the warning overlay, so it covers EVERY path that calls entryBlocked:
+    the quick buttons, a chart LIMIT order, an armed trigger, the OI
+    auto-buy. Every blocking row is printed with its real number and the
+    order goes as asked, at the asked size.
+
+    Set noRefuse false in noTrade.json to bring the old refusals back.
+
+    The autopilot is NOT covered here -- it reads noTradeChecks() itself
+    and still obeys it, because nobody is at the screen to read a warning
+    when it fires.
+    */
+    if (s.noRefuse !== false) {
+        const rows = (g.blockers || []).map(b => `[${b.word || 'NOTE'}] ${b.label} — ${b.detail}`).join(' | ');
+        console.log(`⚠️ WARNING ONLY, NOTHING REFUSED — ${o.tradingsymbol || 'entry'}`
+            + (o.premium > 0 ? ` @ ₹${o.premium}` : '')
+            + `: ${(g.blockers || []).length} rule(s) stood aside — ${rows}`);
+        g.warnedOnly = true;
+        g.warnedRows = (g.blockers || []).map(b => b.label);
+        return false;
+    }
+
+    /*
+    A CHART LIMIT ORDER PLACED BY HAND IS NEVER VETOED (10/12/2026, the
+    user's instruction: "when i place a chart order as limit no veto shall
+    over ride it").
+
+    Everything under this block -- the clock window, the capital cap, the
+    rule guard row, the warning overlay with its 1/4 and 1/2 buttons -- is
+    for the machines and for the quick buttons. A price typed or dragged on
+    the chart and sent as a LIMIT order is the user's own decision, taken
+    with the chart in front of them, so it goes to the exchange as asked.
+
+    Every blocker is still printed, with its numbers, so the record of what
+    was standing in the way is complete. The rule guard is skipped in
+    placeOrderInFreezeChunks too (see noVeto there) -- it is a second,
+    independent check and blocking there would make this block a lie.
+
+    MY CONCERN, STATED ONCE: the day loss cap is the one rule that is about
+    the account and not the tape, and today it is already past. The user
+    knows the number and wants the order to go anyway. It goes.
+    */
+    if (o.hand) {
+        const rows = (g.blockers || []).map(b => `${b.label} — ${b.detail}`).join(' | ');
+        console.log(`✋ HAND LIMIT ORDER — NO VETO: ${o.tradingsymbol} @ ₹${o.premium}`
+            + ` — ${(g.blockers || []).length} rule(s) stood aside: ${rows}`);
+        g.handOpen = true;
+        return false;
+    }
 
     /*
     NO VETO FOR A HAND CLICK (02/12/2026). While noVeto is on, nothing
@@ -4537,12 +5350,17 @@ function entryBlocked(res, opts) {
     a yes given at one premium is not a yes at another.
     */
     /*
-    THE CLOCK LOCK IS NOT A WARNING (02/12/2026). noVeto lets a hand click
-    past every other rule; this one it cannot pass. No ticket, no overlay,
-    no 1/4 -- the entry is refused until the window ends.
+    NOTHING REFUSES A HAND CLICK ANY MORE (10/12/2026, the user's words:
+    "why are u preventing me from trading did i ask"). The clock lock and
+    the rule guard used to refuse with no ticket, no overlay and no way
+    past. Now every row -- the clock window included -- comes back as a
+    warning with the real number on it, and the second click takes the
+    trade at the size the user picks. The machines (armed trigger, OI
+    auto-buy, autopilot) still read noTradeChecks() and still obey it.
     */
-    const hardCodes = ['window', 'rules'];   // 'rules' = ruleGuard.js, never a warning
-    if (s.capHard !== false) hardCodes.push('cap');
+    // the trade cap is refused at the TOP of this function now (the
+    // 10-trade hard lock), so it is not listed here any more
+    const hardCodes = [];
     const winBlock = (g.blockers || []).find(b => hardCodes.includes(b.code));
     if (winBlock) {
         const ar = autoRunState();
@@ -5165,10 +5983,51 @@ async function joinRestingStop(tradingsymbol, token) {
 
     const want = stopCoverQty(pos, resting);
     await mergeStops(token, pos, resting, 'new leg');
-    const live = (guardRestingByToken.get(Number(token)) || resting)
+    /*
+    Read the book again, do not trust the plan. mergeStops can top up or
+    cancel chunks, and a refusal must be SAID -- a claim that the leg is
+    covered when it is not is how a position ends up bare (10/12/2026).
+    */
+    let live = (guardRestingByToken.get(Number(token)) || resting)
         .filter(o => !o.gone && o.order_type == 'SL');
+    try {
+        const fresh = await kiteRetry(() => kite.getOrders());
+        const mine = fresh.filter(o => o.tradingsymbol == tradingsymbol &&
+            o.transaction_type == 'SELL' && RESTING_ORDER_STATUSES.includes(o.status));
+        if (mine.some(o => o.order_type == 'SL')) live = mine.filter(o => o.order_type == 'SL');
+    } catch (e) {}
+    const covered = live.reduce((a, o) => a + Math.max(0, (o.quantity || 0) - (o.filled_quantity || 0)), 0);
+    if (covered < want) {
+        /*
+        Place ONLY the missing units, at the trigger already being watched.
+        Letting placeFirstOrderInner run instead would send a stop for this
+        leg's whole quantity on top of what is already resting, and for a
+        moment the resting SELL would be more than is held -- a spike in
+        that moment sells short.
+        */
+        const miss = want - covered;
+        const lvl = breachLevelByToken.get(Number(token))
+            ?? Math.min(...live.map(o => Number(o.trigger_price)).filter(p => p > 0));
+        const trigger = roundDownToTick(Number(lvl));
+        if (trigger > 0) {
+            try {
+                const ids = await placeOrderInFreezeChunks(kite, {
+                    exchange: pos.exchange || 'NFO', tradingsymbol, instrument_token: Number(token),
+                    transaction_type: 'SELL', order_type: 'SL', quantity: miss,
+                    product: pos.product || 'NRML', price: roundDownToTick(trigger * 0.99),
+                    trigger_price: trigger, validity: 'DAY'
+                }, lotSizeByToken.get(Number(token)) || 1);
+                console.log(`\ud83c\udfaf ${tradingsymbol}: the resting stop covered ${covered} of ${want} held \u2014 the missing ${miss} rested at ${trigger}, one price, one line`);
+                return live.map(o => o.order_id).concat(ids || []);
+            } catch (err) {
+                console.log(err, `\u274c ${tradingsymbol}: could not rest the missing ${miss} \u2014 those units have NO stop`);
+            }
+        }
+        console.log(`\u26a0\ufe0f ${tradingsymbol}: the resting stop covers ${covered} of ${want} held \u2014 placing a fresh stop`);
+        return null;
+    }
     console.log(`\ud83d\udccf ${tradingsymbol}: a stop is already resting \u2014 this leg joined it`
-        + `, one stop for ${want} (${live.length} order${live.length == 1 ? '' : 's'}), no second SL placed`);
+        + `, one stop for ${covered} (${live.length} order${live.length == 1 ? '' : 's'}), no second SL placed`);
     return live.map(o => o.order_id);
 }
 
@@ -5753,6 +6612,56 @@ function clearShortCoverAnyNow() {
     return best;
 }
 
+/*
+A LIVE RANGE BREAKOUT WITH VOLUME, per token -- the twin of
+markClearShortCover above, and read the same way by every entry path. Only
+checkSetups writes it, and only when its own numbers clear
+breakOpenVolMult. Newest fire per token wins and restarts the clock.
+*/
+const breakFire = new Map();   // token -> { min, why }
+
+function markBreakoutOpen(token, why) {
+    breakFire.set(Number(token), { min: Math.floor(Date.now() / 60000), why });
+}
+
+function breakoutOpenNow(token) {
+    const t = Number(token);
+    if (!(t > 0)) return null;
+    const f = breakFire.get(t);
+    if (!f) return null;
+    const open = readSetupCfg().breakOpenMin || 10;
+    const age = Math.floor(Date.now() / 60000) - f.min;
+    if (age < 0 || age > open) return null;
+    return { ...f, age, kind: 'range breakout with volume' };
+}
+
+function breakoutOpenAnyNow() {
+    let best = null;
+    for (const tok of breakFire.keys()) {
+        const f = breakoutOpenNow(tok);
+        if (!f) continue;
+        if (!best || f.min > best.min) {
+            const inst = instByToken.get(Number(tok));
+            best = { ...f, token: Number(tok),
+                     tradingsymbol: inst ? inst.tradingsymbol : String(tok) };
+        }
+    }
+    return best;
+}
+
+/*
+IS EVERY VETO OPEN ON THIS STRIKE RIGHT NOW?
+
+The two moves the user says must never be argued with: a clear short
+covering fire, and a range breakout with volume. Both answer here, so an
+entry path asks one question instead of two.
+*/
+function vetoOpenNow(token) {
+    const sc = clearShortCoverNow(token);
+    if (sc) return { ...sc, kind: sc.kind || 'short covering' };
+    return breakoutOpenNow(token);
+}
+
 function clearShortCoverNow(token) {
     const t = Number(token);
     if (!(t > 0)) return null;
@@ -5926,11 +6835,41 @@ const SETUP_DEFAULTS = {
     // data yet -> does not block.
     bounceOiMult: 0.25,
     breakClearPct: 0.5,  // how far past the level the close must be
+    /*
+    THE RANGE BREAKOUT THAT OPENS EVERY VETO (10/12/2026, the user's
+    instruction: "when ... range break out with voulume is happening no veto
+    shall over ride that").
+
+    A break hit alone is a level crossed. With volume behind it, it is size
+    leaving the range -- the same argument as a clear short covering fire, so
+    it gets the same waiver: every rule stands aside on THIS strike for
+    breakOpenMin minutes, the rule guard included. The bar's volume must beat
+    breakOpenVolMult times the average of the completed bars before it.
+    */
+    breakOpenVolMult: 1.5,
+    breakOpenMin: 10,
     wickPct: 0.2,        // how deep into the support the low may poke
 
     // speedgreen: the option moving this many times its own recent pace
     // while the minute in progress is green
     speedMult: 2,
+    /*
+    VOLUME AND OI CONFIRMATION (14/12/2026, asked for: "break should have
+    volume confirmation, speed green must have oi falling, hold low has oi
+    falling and volume rising, now need for short covering also").
+      breakVolMult   break: the breaking candle's volume >= this x the average
+      oiFallMin      speedgreen / holdlow: OI is compared with this many
+                     minutes back
+      oiFallPct      ... and must be down by at least this %
+    No OI data yet (restart, spot) = not confirmed = no setup.
+    */
+    breakVolMult: 1.5,
+    oiFallMin: 3,
+    // 14/12/2026: "oi fall must be 5% at least" for speedgreen, holdlow
+    // and short cover. scOiDropPct is the short cover setup's own floor, so
+    // the OI signal alert (oiSignals.json oiDropPct) is not changed.
+    oiFallPct: 5,
+    scOiDropPct: 5,
 
     // holdlow: this many red candles in a row, whose lowest low then holds
     // for this many completed minutes
@@ -6195,7 +7134,58 @@ async function checkSetups(token, ltp) {
     const c = lv.candles;
     const last = c[c.length - 1], prev = c[c.length - 2];
 
+    /*
+    EVERY GREEN CANDLE GETS THE ANALYSIS (10/12/2026, the user's
+    instruction: "when each green candle comes need an analysis like is
+    volume high, is oi falling , is it breaking any resistance").
+
+    The seven-tick checklist existed already, but it only ever ran on the
+    candle that FIRED a setup -- so on a minute with no setup, the green
+    candle in front of the user was never read at all. Now every completed
+    green minute on a charted strike is read, logged and pushed to the page
+    (type: green_candle), whether a setup fired on it or not.
+
+    Still ticks only: nothing here blocks or places an order. See greenTicks
+    for why vol and oi are shown but never enforced.
+    */
+    if (newMinute && last.close > last.open) {
+        try {
+            const gt = greenTicks(Number(token), last, c.slice(0, -1), lv, cfg);
+            if (gt) {
+                const yes = gt.ticks.filter(t => t.ok).map(t => t.label);
+                const no = gt.ticks.filter(t => !t.ok).map(t => t.label);
+                console.log(`\u{1F7E9} GREEN CANDLE ${inst.tradingsymbol} ${last.open} → ${last.close}`
+                    + ` — ${gt.score}/${gt.of}: YES ${yes.join(', ') || 'nothing'}`
+                    + ` | no ${no.join(', ') || 'nothing'}`);
+                broadcast({
+                    type: 'green_candle', token: Number(token),
+                    tradingsymbol: inst.tradingsymbol,
+                    at: dayjs().format('YYYY-MM-DD HH:mm:ss'), min,
+                    bar: { open: last.open, high: last.high, low: last.low, close: last.close,
+                           volume: last.volume || 0 },
+                    pct: last.open > 0 ? +(((last.close - last.open) / last.open) * 100).toFixed(1) : 0,
+                    greens: gt,
+                });
+            }
+        } catch (e) {
+            // the analysis is a readout: a broken one must not stop the scan
+            console.log('green candle analysis failed --', e.message || e);
+        }
+    }
+
     const hits = [];
+    /*
+    OI change in % from `back` minutes before minute `atMin` up to atMin.
+    null = not enough OI data, which counts as NOT confirmed.
+    */
+    const oiRows = oiSeries.get(Number(token)) || [];
+    const oiAt = m => { const r = [...oiRows].reverse().find(x => x.min <= m); return r && r.oi > 0 ? r : null; };
+    const oiChg = (atMin, back) => {
+        const a = oiAt(atMin), b = oiAt(atMin - back);
+        if (!a || !b || a.min == b.min) return null;
+        return +(((a.oi - b.oi) / b.oi) * 100).toFixed(2);
+    };
+    const oiFalling = (atMin, back) => { const d = oiChg(atMin, back); return d != null && d <= -cfg.oiFallPct; };
     const sup = speedOnly ? null : pickSupport(lv, last.close);
     // average volume of every completed bar before the signal bar
     const avgVol = c.length > 1
@@ -6230,11 +7220,40 @@ async function checkSetups(token, ltp) {
     }
     const below = speedOnly ? [] : lv.resistances.filter(L => L.price < last.close);
     const R = below[below.length - 1];
+    const breakVolOk = avgVol > 0 && (last.volume || 0) >= cfg.breakVolMult * avgVol;
     if (R && R.touches >= cfg.minTouches
         && last.close >= R.price * (1 + cfg.breakClearPct / 100)
-        && prev.close < R.price) {
+        && prev.close < R.price && breakVolOk) {
         hits.push({ kind: 'break', level: R.price, touches: R.touches,
-            what: `closed ${last.close} — ${cfg.breakClearPct}% clear of ${R.price} (${R.touches}t)` });
+            what: `closed ${last.close} — ${cfg.breakClearPct}% clear of ${R.price} (${R.touches}t)`
+                + ` on volume ${(last.volume / avgVol).toFixed(1)}x the average` });
+    }
+
+    /*
+    RANGE BREAKOUT WITH VOLUME -> EVERY VETO OPENS (10/12/2026, the user's
+    instruction). Two ways to be out of the range, and either counts:
+    closing clear of a clustered resistance, or closing over the high of the
+    last tickRangeBars completed bars. The volume behind it is what turns a
+    level crossed into size leaving the box, so breakOpenVolMult decides.
+
+    This only ever turns vetoes OFF on this strike, for breakOpenMin
+    minutes -- it never places an order and never arms anything. See
+    markBreakoutOpen / vetoOpenNow.
+    */
+    if (!speedOnly && (last.volume || 0) >= cfg.breakOpenVolMult * avgVol && avgVol > 0) {
+        const rb = c.slice(-1 - (cfg.tickRangeBars || 20), -1);
+        const rangeHi = rb.length ? Math.max(...rb.map(b => b.high)) : null;
+        const overLevel = R && last.close >= R.price * (1 + cfg.breakClearPct / 100) && prev.close < R.price;
+        const overRange = rangeHi != null && last.close > rangeHi && prev.close <= rangeHi;
+        if (overLevel || overRange) {
+            const why = (overLevel
+                ? `closed ${last.close} clear of ${R.price} (${R.touches}t)`
+                : `closed ${last.close} over the ${rb.length}-bar high ${+rangeHi.toFixed(2)}`)
+                + ` on ${Math.round(last.volume)} volume, ${(last.volume / avgVol).toFixed(1)}x the average`;
+            markBreakoutOpen(Number(token), why);
+            console.log(`\u{1F513} RANGE BREAKOUT WITH VOLUME ${inst.tradingsymbol} — ${why}`
+                + ` — EVERY veto is off on this strike for ${cfg.breakOpenMin}m`);
+        }
     }
     /*
     SPEEDGREEN -- the option is moving more than speedMult times its own
@@ -6248,10 +7267,12 @@ async function checkSetups(token, ltp) {
     time a 2x minute has closed the move it was reporting is already paid
     for.
     */
-    if (burst) {
+    const spOi = burst ? oiChg(min, cfg.oiFallMin) : null;
+    if (burst && oiFalling(min, cfg.oiFallMin)) {
         const pct = liveBar.open > 0 ? +(((liveBar.close - liveBar.open) / liveBar.open) * 100).toFixed(1) : 0;
         hits.push({ kind: 'speedgreen', level: liveBar.open, touches: null,
-            what: `moving ${sp}x its own pace and this minute is green: ${liveBar.open} → ${liveBar.close} (+${pct}%)` });
+            what: `moving ${sp}x its own pace and this minute is green: ${liveBar.open} → ${liveBar.close} (+${pct}%)`
+                + `, OI ${spOi}% in ${cfg.oiFallMin}m` });
     }
 
     /*
@@ -6278,12 +7299,39 @@ async function checkSetups(token, ltp) {
         const redBars = before.slice(before.length - n);
         const low = +Math.min(...redBars.map(b => b.low)).toFixed(2);
         if (holdBars.some(b => b.low < low)) return null;      // it broke
-        return { n, low, holdBars };
+        // OI falling across the hold, last completed minute vs before the hold
+        const d = oiChg(min - 1, Math.max(cfg.holdMin, cfg.oiFallMin));
+        if (!(d != null && d <= -cfg.oiFallPct)) return null;
+        // volume rising: the last hold bar trades more than the hold bars before it
+        const lastV = holdBars[holdBars.length - 1].volume || 0;
+        const restV = holdBars.slice(0, -1).reduce((a, b) => a + (b.volume || 0), 0) / Math.max(1, holdBars.length - 1);
+        if (!(lastV > restV)) return null;
+        return { n, low, holdBars, d, vx: restV > 0 ? +(lastV / restV).toFixed(1) : null };
     })();
     if (run) {
         hits.push({ kind: 'holdlow', level: run.low, touches: run.n,
             what: `${run.n} red candles down to ${run.low}, held for ${cfg.holdMin} min`
-                + ` (lows ${run.holdBars.map(b => b.low).join(', ')})` });
+                + ` (lows ${run.holdBars.map(b => b.low).join(', ')})`
+                + `, OI ${run.d}%, volume rising${run.vx ? ` ${run.vx}x` : ''}` });
+    }
+
+    /*
+    SHORT COVERING (14/12/2026): price up and OI down over the last
+    lookMin minutes, the same thresholds as the OI signal (oiSignals.json:
+    oiDropPct, pxUpPct, lookMin), on the last completed minute. Writers
+    buying back their shorts. Goes to the autopilot as kind 'shortcover'.
+    */
+    if (!speedOnly) {
+        const oc = readOiCfg();
+        const a = oiAt(min - 1), b = oiAt(min - 1 - oc.lookMin);
+        if (a && b && a.min != b.min && b.ltp > 0 && last.close > last.open) {
+            const dOi = +(((a.oi - b.oi) / b.oi) * 100).toFixed(2);
+            const dPx = +(((a.ltp - b.ltp) / b.ltp) * 100).toFixed(2);
+            if (dOi <= -Math.max(oc.oiDropPct, cfg.scOiDropPct || 0) && dPx >= oc.pxUpPct) {
+                hits.push({ kind: 'shortcover', level: null, touches: null,
+                    what: `short covering: price +${dPx}% while OI ${dOi}% over ${oc.lookMin}m` });
+            }
+        }
     }
 
     if (!hits.length) return;
@@ -6337,7 +7385,14 @@ async function checkSetups(token, ltp) {
         */
         const rrFloor = rrFloorFor(h.kind, cfg);
         const thin = rr == null ? !waive : (rr < rrFloor);
-        const verdict = g.blocked ? 'BLOCKED' : (thin ? 'THIN' : 'TAKE');
+        /*
+        'BLOCKED' was a lie from 10/12/2026 on: with noRefuse the rows are
+        warnings, a hand click goes anyway, and only the autopilot obeys
+        them. The card says WARNED so the word matches what happens.
+        */
+        const verdict = g.blocked
+            ? (readNoTrade().noRefuse !== false ? 'WARNED' : 'BLOCKED')
+            : (thin ? 'THIN' : 'TAKE');
 
         const row = {
             at: dayjs().format('YYYY-MM-DD HH:mm:ss'), date: dayjs().format('YYYY-MM-DD'),
@@ -6579,7 +7634,12 @@ async function checkOiSignal(token, ltp, oi) {
         row.skipped = 'not clear — auto-buy takes clear fires only';
     } else if (cfg.autoBuy && !thin) {
         const g = noTradeChecks({ premium: ltp, tradingsymbol: inst.tradingsymbol });
-        if (g.blocked) {
+        // 10/12/2026: nothing refuses. The rows are printed and the buy goes.
+        const oiRefuse = g.blocked && g.settings && g.settings.noRefuse === false;
+        if (g.blocked && !oiRefuse)
+            console.log(`⚠️ OI signal ${inst.tradingsymbol}: ${g.blockers.length} rule(s) stood aside — `
+                + g.blockers.map(b => `${b.label} — ${b.detail}`).join(' | '));
+        if (oiRefuse) {
             row.skipped = 'NO TRADE: ' + g.blockers.map(b => b.label).join(' | ');
             console.log(`⛔ OI signal ${inst.tradingsymbol} not taken — ${row.skipped}`);
         } else {
@@ -6592,6 +7652,7 @@ async function checkOiSignal(token, ltp, oi) {
                 the same riskCappedQty cap a hand click gets. quantity > 0
                 still means that fixed size.
                 */
+                const price = roundToTick(ltp * 1.02);
                 let qty = cfg.quantity > 0 ? cfg.quantity : lot;
                 if (!(cfg.quantity > 0)) {
                     const m = await kite.getMargins();
@@ -6605,18 +7666,16 @@ async function checkOiSignal(token, ltp, oi) {
                     if (!(qty >= lot)) throw new Error(`cash ₹${Math.round(cash)} does not buy one lot at ${px}`);
                     console.log(`💰 OI signal ${inst.tradingsymbol}: cash ₹${Math.round(cash)} → ${qty} qty (${qty / lot} lots)`);
                 }
-                // chop warning: the signal still buys, but at half size (min one lot)
-                if (g.halfQty) {
-                    const was = qty;
-                    qty = Math.max(lot, Math.floor(qty / 2 / lot) * lot);
-                    console.log(`⚠️ OI signal ${inst.tradingsymbol}: ${g.halfWhy} — HALF quantity, ${was} → ${qty}`);
-                }
+                // warning only, never a cut (10/12/2026)
+                if (g.halfQty)
+                    console.log(`⚠️ OI signal ${inst.tradingsymbol}: ${g.halfWhy} - warning only, FULL quantity ${qty}`);
+                console.log(`\u{1F4CF} OI signal ${inst.tradingsymbol}: quantity ${qty} (${Math.round(qty / lot)} lot(s) of ${lot})`);
                 // on disk before the BUY: the fill can land before the next line runs
                 setFirstOrderOverride(token, 'sl');
                 row.orderIds = await placeOrderInFreezeChunks(kite, {
                     exchange: inst.exchange, tradingsymbol: inst.tradingsymbol,
                     transaction_type: "BUY", quantity: qty, order_type: "LIMIT",
-                    price: roundToTick(ltp * 1.02), product: "NRML", validity: "DAY", tag: "OISIG"
+                    price, product: "NRML", validity: "DAY", tag: "OISIG"
                 }, lot);
                 row.bought = true; row.quantity = qty;
                 console.log(`🟩 OI SIGNAL BUY ${qty} ${inst.tradingsymbol} @ ~${ltp} → ${row.orderIds.join(',')}`);
@@ -6884,6 +7943,88 @@ down, and a manual drag still wins until the next level is cleared.
 const trailByToken = new Map();     // token -> { tradingsymbol, entry, ladder, stop, partial, support, steps }
 const trailInProgress = new Set();
 
+/* THE CANDLE TRAIL -- see candleTrail in GUARD_DEFAULTS. */
+const candleTrailState = new Map();   // token -> { entry, lastBar }
+async function maybeCandleTrail(token, ltp) {
+    const s = readGuardSettings();
+    if (s.candleTrail !== true) return;
+    const t = Number(token);
+    const entry = actualBuyPriceByToken.get(t);
+    if (!(entry > 0) || !(ltp > 0)) return;
+    if (exitInProgressByToken.has(t) || trailInProgress.has(t)) return;
+    let g = candleTrailState.get(t);
+    if (!g || g.entry != entry) { g = { entry, lastBar: 0 }; candleTrailState.set(t, g); }
+    const bars = minBarsFromSec(t, 1);
+    const b = bars[bars.length - 1];
+    if (!b || b.time <= g.lastBar) return;
+    const want = roundDownToTick(b.low - TICK);
+    const now = breachLevelByToken.get(t);
+    if (now != null && want <= now) { g.lastBar = b.time; return; }   // never down
+    if (!(want < ltp)) return;                                         // retry on a later tick, same bar
+    g.lastBar = b.time;
+    const inst = instByToken.get(t);
+    const sym = (inst && inst.tradingsymbol) || String(t);
+    trailInProgress.add(t);
+    try {
+        const r = await raiseStopTo(t, want, { ltp, tag: 'CANDLE TRAIL', step: { candleTrail: true, low: b.low } });
+        if (r.ok) {
+            console.log(`\u{1F7E0} CANDLE TRAIL ${sym}: last 1m candle low ${b.low} \u2014 stop ${r.prev == null ? '\u2014' : r.prev} \u2192 ${want} (${r.moved} SL moved)`);
+            broadcast({ type: 'green_trail', token: t, tradingsymbol: sym, stage: 'candle', stop: want, ltp });
+        }
+    } finally { trailInProgress.delete(t); }
+}
+
+/* THE GREEN TRAIL -- see greenTrail in GUARD_DEFAULTS. */
+const greenTrailState = new Map();   // token -> { entry, armed, lastBar }
+async function maybeGreenTrail(token, ltp) {
+    const s = readGuardSettings();
+    if (s.greenTrail === false) return;
+    const t = Number(token);
+    const entry = actualBuyPriceByToken.get(t);
+    if (!(entry > 0) || !(ltp > 0)) return;
+    if (exitInProgressByToken.has(t) || trailInProgress.has(t)) return;
+    const pct = Number(s.greenTrailPct) > 0 ? Number(s.greenTrailPct) : 5;
+    let g = greenTrailState.get(t);
+    if (!g || g.entry != entry) { g = { entry, armed: false, lastBar: 0 }; greenTrailState.set(t, g); }
+    const inst = instByToken.get(t);
+    const sym = (inst && inst.tradingsymbol) || String(t);
+
+    if (!g.armed) {
+        const lockAt = entry * (1 + pct / 100);
+        const room = Number(s.greenTrailRoomPct) >= 0 ? Number(s.greenTrailRoomPct) : 2;
+        if (!(ltp > lockAt * (1 + room / 100))) return;   // stop must sit with room under the price
+        const want = roundDownToTick(lockAt);
+        const bars = minBarsFromSec(t, 1);
+        g.lastBar = bars.length ? bars[bars.length - 1].time : 0;   // the next closed candle is the first to count
+        g.armed = true;
+        trailInProgress.add(t);
+        try {
+            const r = await raiseStopTo(t, want, { ltp, tag: 'GREEN TRAIL', step: { greenTrail: 'lock', pct } });
+            console.log(`\u{1F7E2} GREEN TRAIL ${sym}: +${(((ltp - entry) / entry) * 100).toFixed(1)}% \u2014 stop to entry +${pct}% = ${want}`
+                + (r.ok ? ` (was ${r.prev == null ? '\u2014' : r.prev}, ${r.moved} SL moved)` : ` \u2014 ${r.why}`));
+            if (r.ok) broadcast({ type: 'green_trail', token: t, tradingsymbol: sym, stage: 'lock', stop: want, ltp });
+        } finally { trailInProgress.delete(t); }
+        return;
+    }
+
+    const bars = minBarsFromSec(t, 1);
+    const b = bars[bars.length - 1];
+    if (!b || b.time <= g.lastBar) return;
+    g.lastBar = b.time;
+    if (!(b.close > b.open)) return;                     // only a GREEN candle lifts it
+    const want = roundDownToTick(b.low - TICK);
+    const now = breachLevelByToken.get(t);
+    if (now != null && want <= now) return;              // never down
+    trailInProgress.add(t);
+    try {
+        const r = await raiseStopTo(t, want, { ltp, tag: 'GREEN TRAIL', step: { greenTrail: 'candle', low: b.low } });
+        if (r.ok) {
+            console.log(`\u{1F7E2} GREEN TRAIL ${sym}: green 1m candle low ${b.low} \u2014 stop ${r.prev == null ? '\u2014' : r.prev} \u2192 ${want} (${r.moved} SL moved)`);
+            broadcast({ type: 'green_trail', token: t, tradingsymbol: sym, stage: 'candle', stop: want, ltp });
+        }
+    } finally { trailInProgress.delete(t); }
+}
+
 /*
 PARTIAL FILLS, REMEMBERED.
 
@@ -7018,6 +8159,70 @@ function stopCoverQty(position, resting) {
 to be placed. Without it the sum is read off the book, which is right for
 every guard pass.
 */
+/*
+THE CHUNKED STOP MUST COVER EVERYTHING HELD.
+
+Over the exchange freeze limit a stop cannot be one order. So the chunks
+are reconciled instead: short of the held quantity, another chunk is
+rested at the SAME trigger; over it, the smallest extras are cancelled.
+All chunks sit on one price, so the chart still draws one line.
+*/
+async function coverChunkedStop(token, position, sls, want, have, cap, tag) {
+    const t = Number(token);
+    const sym = position.tradingsymbol;
+    const left = o => Math.max(0, (o.quantity || 0) - (o.filled_quantity || 0));
+    if (have == want) {
+        if (sls.length > 1)
+            console.log(`\u2139\ufe0f ${sym}: ${sls.length} SL orders kept \u2014 ${want} is over the ${cap} freeze limit, so the exchange forces chunks (one price, one line)`);
+        return 0;
+    }
+    // every chunk rests on the tightest trigger -- the one that fires first
+    const trigger = roundDownToTick(Math.min(...sls.map(o => Number(o.trigger_price)).filter(p => p > 0)));
+    const limit = roundDownToTick(trigger * 0.99);
+    if (!(trigger > 0)) return 0;
+
+    if (have < want) {
+        const add = want - have;
+        try {
+            const ids = await placeOrderInFreezeChunks(kite, {
+                exchange: position.exchange || 'NFO',
+                tradingsymbol: sym,
+                instrument_token: t,
+                transaction_type: 'SELL',
+                order_type: 'SL',
+                quantity: add,
+                product: position.product || 'NRML',
+                price: limit,
+                trigger_price: trigger,
+                validity: 'DAY'
+            }, lotSizeByToken.get(t) || 1);
+            console.log(`\ud83c\udfaf ${sym}: the stop covered only ${have} of ${want} held \u2014 ${add} more rested at ${trigger}`
+                + ` (${(ids || []).length} chunk${(ids || []).length == 1 ? '' : 's'})`
+                + (tag ? ` [${tag}]` : ''));
+        } catch (err) {
+            console.log(err, `\u274c ${sym}: could not top the stop up from ${have} to ${want} \u2014 ${want - have} units are UNPROTECTED`);
+        }
+        return 0;
+    }
+
+    // more resting than held: drop the smallest chunks until the sum fits
+    let over = have - want;
+    const smallestFirst = sls.slice().sort((a, b) => left(a) - left(b));
+    for (const o of smallestFirst) {
+        if (over <= 0) break;
+        if (left(o) > over) continue;              // cancelling this one would under-cover
+        try {
+            await kite.cancelOrder('regular', o.order_id);
+            over -= left(o); o.gone = true;
+            console.log(`\ud83d\udccf ${sym}: resting stop was ${have} against ${want} held \u2014 chunk ${o.order_id} of ${left(o)} cancelled`);
+        } catch (err) {
+            console.log(err, `\u274c ${sym}: could not cancel the extra SL chunk ${o.order_id}`);
+        }
+    }
+    guardRestingByToken.set(t, (sls || []).filter(o => !o.gone));
+    return 0;
+}
+
 async function mergeStops(token, position, resting, tag, wantOverride) {
     const t = Number(token);
     if (exitInProgressByToken.has(t) || trailInProgress.has(t)) return 0;
@@ -7031,9 +8236,15 @@ async function mergeStops(token, position, resting, tag, wantOverride) {
 
     const cap = freezeCap(position.tradingsymbol);
     if (cap && want > cap) {
-        if (sls.length > 1)
-            console.log(`\u2139\ufe0f ${position.tradingsymbol}: ${sls.length} SL orders kept \u2014 ${want} is over the ${cap} freeze limit, so the exchange forces chunks (one price, one line)`);
-        return 0;
+        /*
+        OVER THE FREEZE LIMIT, THE CHUNKS MUST STILL ADD UP (10/12/2026).
+        One order is impossible over the freeze limit, so chunks stay. But
+        until today this branch just returned: a second leg that pushed the
+        position over the limit was told "the leg joined the stop" and
+        nothing was actually placed, so that leg had NO stop. Now the
+        chunks are topped up to cover every unit held.
+        */
+        return await coverChunkedStop(t, position, sls, want, have, cap, tag);
     }
 
     // keep the biggest, drop the rest
@@ -7245,15 +8456,26 @@ async function maybeBookTarget(token, ltp) {
     if (!ctx || ctx.booked || !(ctx.entry > 0) || !(ltp > 0)) return;
     const gs = readGuardSettings();
     if (!gs.bookTarget) return;
-    const gainPct = (ltp - ctx.entry) / ctx.entry * 100;
-    const gainRs = ctx.qty > 0 ? (ltp - ctx.entry) * ctx.qty : 0;
+    /*
+    10/12/2026, asked for: "target % shall cover cost also".
+
+    The gain is counted from the BREAK-EVEN, not from the fill. Both legs'
+    charges are already inside the break-even, so +5% here means 5% in the
+    hand, not 5% minus brokerage and taxes. On one lot of a 100 premium
+    that is the difference between booking at 105.00 and at 105.86.
+    */
+    const trip = roundTrip({ buy: ctx.entry, quantity: ctx.qty, exchange: exchangeOf(t) });
+    const be = trip && trip.breakEven > 0 ? trip.breakEven : ctx.entry;
+    const gainPct = (ltp - be) / be * 100;
+    const gainRs = ctx.qty > 0 ? (ltp - be) * ctx.qty : 0;
     const pctHit = gs.bookTargetPct > 0 && gainPct >= gs.bookTargetPct;
     const rsHit = gs.bookTargetRs > 0 && gainRs >= gs.bookTargetRs;
     if (!pctHit && !rsHit) return;
     ctx.booked = true;                       // set before any await: one book, once
-    const why = pctHit ? `+${gainPct.toFixed(1)}% ≥ book target ${gs.bookTargetPct}%`
-                       : `+₹${Math.round(gainRs)} ≥ book target ₹${gs.bookTargetRs}`;
-    console.log(`🎯 BOOK TARGET ${ctx.tradingsymbol}: LTP ${ltp} vs entry ${ctx.entry} — ${why} — booking the lot`);
+    const why = pctHit ? `+${gainPct.toFixed(1)}% net of charges ≥ book target ${gs.bookTargetPct}%`
+                       : `+₹${Math.round(gainRs)} net of charges ≥ book target ₹${gs.bookTargetRs}`;
+    console.log(`🎯 BOOK TARGET ${ctx.tradingsymbol}: LTP ${ltp} vs break-even ${be.toFixed(2)}`
+        + ` (fill ${ctx.entry}) — ${why} — booking the lot`);
     try {
         noteExitReason(t, 'book_target', why);
         await exitAllLongs(ctx.tradingsymbol, 'book_target');
@@ -7767,6 +8989,11 @@ async function hardEnforceCheck(netLong) {
     const st = todayStats();
     const dayLossHit = st.pnl <= -Math.abs(s.maxDayLoss);
     const locked = Date.now() < lockUntil;
+    // the 10-trade hard lock counts here too: a buy from the Kite app past
+    // the day's cap is the one entry this process cannot refuse, so it is
+    // sold instead (only while hardEnforce is on)
+    const capHit = s.capHard !== false && s.maxTradesPerDay > 0
+        && (st.tradesAllDay != null ? st.tradesAllDay : st.trades) >= s.maxTradesPerDay;
 
     const seen = new Set();
     for (const p of netLong) {
@@ -7777,7 +9004,7 @@ async function hardEnforceCheck(netLong) {
         enforceQtyByToken.set(token, p.quantity);
 
         if (!grew || s.hardEnforce === false) continue;
-        if (!dayLossHit && !locked) continue;
+        if (!dayLossHit && !locked && !capHit) continue;
 
         // one dump per position; the exit takes a few passes to fill
         const last = enforceFiredByToken.get(token) || 0;
@@ -7786,6 +9013,8 @@ async function hardEnforceCheck(netLong) {
 
         const why = dayLossHit
             ? `day loss is past ₹${Math.abs(s.maxDayLoss)} (net ${st.pnl.toFixed(0)})`
+            : capHit
+            ? `the ${s.maxTradesPerDay}-trade hard lock is on (${st.tradesAllDay} closed today)`
             : `an entry lock is running (${lockWhy || 'lockout'})`;
         console.log(`⛔ HARD ENFORCE: new ${p.tradingsymbol} quantity while ${why} -- squaring off`);
 
@@ -7930,6 +9159,11 @@ async function guardOnTick(token, ltp) {
     const position = guardPositionByToken.get(token);
     if (!position) return;
 
+    // a 1-minute candle closing under the buy price or under the stop arms
+    // the compulsory break and the warning box. Above the guard-off return
+    // on purpose: it is a reading, not an exit (11/12/2026)
+    try { checkCloseBelow(token, position); } catch (e) { /* never break the tick */ }
+
     /*
     GUARD OFF: nothing below this line runs -- no breach exit, no trail, no
     partial, no lock question, no time stop, no book target. The resting
@@ -7942,6 +9176,8 @@ async function guardOnTick(token, ltp) {
     // the breach check, so a stop raised on this tick applies on this tick
     await maybePartial(token, ltp);
     await maybeTrail(token, ltp);
+    await maybeGreenTrail(token, ltp);
+    await maybeCandleTrail(token, ltp);
 
     // AFTER maybeTrail on purpose: if the ladder has already carried the stop
     // past the rung, there is nothing left to ask and the rung retires silently
@@ -8122,6 +9358,17 @@ async function guardOnOrderUpdate(u) {
             only decides the words. The way out early is the trade being
             ultra positive -- see ultraPositive().
             */
+            /*
+            THE BREAK AND THE CHECK (11/12/2026). The break is armed before
+            anything else that can fail, so no error path can skip it, and
+            the structure read is taken here while the strike is still
+            subscribed and its candles are still in memory.
+            */
+            startBreak(`${EXIT_LABELS[reason] || 'exit'} on ${tradingsymbol}`);
+            let after = null;
+            try { after = postExitRead(token, tradingsymbol, u.average_price); }
+            catch (e) { console.log('⏸️ post-exit check failed —', e.message || e); }
+
             const lockAll = readNoTrade().lockAllExits;
             if (lockAll || STOP_REASONS.includes(reason)) {
                 lockTrading(LOCKOUT_MIN, `${EXIT_LABELS[reason] || 'exit'} on ${tradingsymbol}`);
@@ -8132,8 +9379,23 @@ async function guardOnOrderUpdate(u) {
                     .catch(e => console.log('🔒 lockout review failed —', e.message || e));
             }
             if (rec) {
+                rec.after = after;              // the window reads this, the log file does not carry it
                 lastClosedTrade = rec;
-                broadcast({ type: 'trade_closed', trade: rec, lock: lockInfo() });
+                broadcast({ type: 'trade_closed', trade: rec, lock: lockInfo(), after });
+                /*
+                The same warning, held on the server (11/12/2026: "the same
+                warning shall come in open in new tab also"). The review
+                window only reaches the tabs that were open; this reaches
+                the next one too.
+                */
+                raiseAlert({
+                    kind: 'closed', token,
+                    head: '⚠ TRADE CLOSED — COMPULSORY BREAK',
+                    symbol: tradingsymbol,
+                    why: `${EXIT_LABELS[reason] || 'closed'} · P&L ${(rec.pnl || 0) >= 0 ? '+' : '-'}₹${Math.abs(rec.pnl || 0).toFixed(0)} · ${fmtRs(rec.buy)} → ${fmtRs(rec.sell)}`,
+                    points: (after && after.points) || [],
+                    after
+                });
             }
 
             tradeCtxByToken.delete(token);
@@ -8287,7 +9549,10 @@ async function main() {
     if (ALERTS_ON) initAlerts();
     else console.log('📱 phone alerts off in mock mode (CHART_MOCK_ALERTS=1 to keep them)');
     setInterval(checkNakedPositions, 30000);
-    setInterval(refreshAtmWatch, 60000);   // OI detector: NIFTY ATM +- N, no chart needed
+    fixDayCapital();
+    setInterval(fixDayCapital, 5 * 60 * 1000);
+    setInterval(refreshAtmWatch, 60000);
+    setInterval(() => { for (const t of [...chartedTokens, ...atmWatchTokens]) vwapOf(t); }, 30000);   // OI detector: NIFTY ATM +- N, no chart needed
 
     ticker.connect();
     ticker.on("connect", () => {
@@ -8318,6 +9583,7 @@ async function main() {
             }
             checkOiSignal(tok, t.last_price, t.oi || 0).catch(e =>
                 console.log('⚠️ OI signal check failed', e.message || e));
+            try { smcCheck(tok); } catch (e) { console.log('⚠️ SMC scan failed', e.message || e); }
             checkSetups(tok, t.last_price).catch(e =>
                 console.log('⚠️ setup scan failed', e.message || e));
             /*
@@ -8342,6 +9608,7 @@ async function main() {
                     ts: Date.now(),
                     vol: t.volume_traded != null ? t.volume_traded : (t.volume || 0), // cumulative day volume
                     oi: t.oi || 0,
+                    ...(t.average_traded_price > 0 ? { ap: t.average_traded_price } : {}),
                     ...(d && (d.buy || d.sell) ? {
                         depth: {
                             buy: (d.buy || []).filter(l => l.quantity > 0).map(lvl),
@@ -8550,6 +9817,93 @@ async function main() {
             });
         } catch (e) {
             console.log(e, "❌ /api/strikes");
+            res.status(500).json({ error: String(e.message || e) });
+        }
+    });
+
+    /*
+    MARKET VIEW (15/12/2026, asked for): from the option chain's open interest,
+    the put-call ratio and what it says (bullish / sideways / bearish), the
+    OI support and resistance, the max pain strike, and an expected range.
+
+      PCR        = total PUT OI / total CALL OI over the strikes read.
+                   above 1.2 bullish (puts are written, support below),
+                   under 0.8 bearish (calls are written, a cap above),
+                   in between sideways.
+      MAX PAIN   = the strike at which option BUYERS lose the most, i.e. the
+                   one minimising  sum(CE OI x max(K-strike,0)) +
+                   sum(PE OI x max(strike-K,0)).
+      RANGE (OI) = highest PUT OI strike (support) to highest CALL OI strike
+                   (resistance).
+      RANGE (EM) = spot +/- the ATM straddle (expected move to expiry), and
+                   the same scaled to one day by sqrt(1/days to expiry).
+    Reads +/- 40 strike steps round the ATM, so the numbers are for that band.
+    */
+    app.get('/api/marketView', async (req, res) => {
+        try {
+            const indexKey = String(req.query.index || 'NIFTY').toUpperCase();
+            const idx = INDICES[indexKey];
+            if (!idx) return res.status(400).json({ error: "index must be one of " + indexKeys().join(', ') });
+            const ltpData = await kite.getLTP([idx.spotKey]);
+            const spot = ltpData[idx.spotKey].last_price;
+            const today = dayjs().startOf('day');
+            const chain = optionInstruments.filter(i =>
+                i.exchange == idx.optExchange && i.name == idx.optName &&
+                dayjs(i.expiry).isAfter(today.subtract(1, 'day')));
+            if (!chain.length) return res.status(400).json({ error: "no option chain for " + indexKey });
+            const expiry = chain.map(i => dayjs(i.expiry).format('YYYY-MM-DD')).sort()[0];
+            const atm = Math.round(spot / idx.strikeStep) * idx.strikeStep;
+            const near = chain.filter(i => dayjs(i.expiry).format('YYYY-MM-DD') == expiry
+                && Math.abs(Number(i.strike) - atm) <= 40 * idx.strikeStep);
+            const keys = near.map(i => `${i.exchange}:${i.tradingsymbol}`);
+            const q = {};
+            for (let i = 0; i < keys.length; i += 100) {
+                Object.assign(q, await kiteRetry(() => kite.getQuote(keys.slice(i, i + 100))));
+            }
+            const rows = new Map();
+            for (const i of near) {
+                const r = q[`${i.exchange}:${i.tradingsymbol}`];
+                if (!r) continue;
+                const k = Number(i.strike);
+                const row = rows.get(k) || { strike: k, ceOi: 0, peOi: 0, ceLtp: 0, peLtp: 0 };
+                if (i.instrument_type == 'CE') { row.ceOi = Number(r.oi) || 0; row.ceLtp = Number(r.last_price) || 0; }
+                if (i.instrument_type == 'PE') { row.peOi = Number(r.oi) || 0; row.peLtp = Number(r.last_price) || 0; }
+                rows.set(k, row);
+            }
+            const list = [...rows.values()].sort((a, b) => a.strike - b.strike);
+            const ceTot = list.reduce((a, r) => a + r.ceOi, 0);
+            const peTot = list.reduce((a, r) => a + r.peOi, 0);
+            if (!(ceTot > 0) || !(peTot > 0)) return res.status(503).json({ error: 'no open interest read yet (market closed or quotes empty)' });
+            const pcr = peTot / ceTot;
+            let bias = 'SIDEWAYS', why = 'PCR between 0.8 and 1.2: puts and calls are balanced';
+            if (pcr > 1.2) { bias = 'BULLISH'; why = 'PCR above 1.2: more puts than calls are open, put writers are defending the downside'; }
+            else if (pcr < 0.8) { bias = 'BEARISH'; why = 'PCR under 0.8: more calls than puts are open, call writers are capping the upside'; }
+
+            let pain = null, painVal = Infinity;
+            for (const c of list) {
+                let tot = 0;
+                for (const r of list) tot += r.ceOi * Math.max(c.strike - r.strike, 0) + r.peOi * Math.max(r.strike - c.strike, 0);
+                if (tot < painVal) { painVal = tot; pain = c.strike; }
+            }
+            const sup = list.reduce((a, r) => r.peOi > a.peOi ? r : a, list[0]);
+            const res_ = list.reduce((a, r) => r.ceOi > a.ceOi ? r : a, list[0]);
+            const atmRow = list.reduce((a, r) => Math.abs(r.strike - atm) < Math.abs(a.strike - atm) ? r : a, list[0]);
+            const straddle = (atmRow.ceLtp || 0) + (atmRow.peLtp || 0);
+            const D = Math.max(daysToExpiry(expiry), 1);
+            const day = straddle > 0 ? straddle * Math.sqrt(1 / D) : null;
+            res.json({
+                index: indexKey, expiry, spot, atm, band: '+/-40 strikes',
+                pcr: +pcr.toFixed(2), ceOi: ceTot, peOi: peTot, bias, why,
+                maxPain: pain, maxPainDist: pain != null ? +(pain - spot).toFixed(0) : null,
+                support: sup.strike, supportOi: sup.peOi, resistance: res_.strike, resistanceOi: res_.ceOi,
+                oiRange: [Math.min(sup.strike, res_.strike), Math.max(sup.strike, res_.strike)],
+                straddle: +straddle.toFixed(1),
+                emExpiry: straddle > 0 ? [Math.round(spot - straddle), Math.round(spot + straddle)] : null,
+                emDay: day ? [Math.round(spot - day), Math.round(spot + day)] : null,
+                daysToExpiry: D,
+            });
+        } catch (e) {
+            console.log(e, "❌ /api/marketView");
             res.status(500).json({ error: String(e.message || e) });
         }
     });
@@ -8852,6 +10206,41 @@ async function main() {
     Available cash, for the max-quantity-by-margin display. Long options
     are premium-paid: max qty = cash / premium, lot-aligned (client-side).
     */
+    /*
+    SAVE A WHOLE DAY (15/12/2026: "log todays whole tick, i want to trade
+    this type of market"). Ticks are already on disk in ticks/; this adds
+    Kite's 1-minute bars WITH OI from 09:15 for the spot and ATM +-10 CE/PE,
+    so the minutes before the app came up are not lost.
+    */
+    app.get('/api/saveDayBars', async (req, res) => {
+        try {
+            const key = String(req.query.index || 'NIFTY');
+            const idx = INDICES[key];
+            const spot = lastLtpByToken.get(Number(idx && idx.spotToken));
+            if (!idx || !(spot > 0)) return res.status(400).json({ error: 'no spot price yet' });
+            const day = dayjs().format('YYYY-MM-DD');
+            const from = `${day} 09:15:00`, to = dayjs().format('YYYY-MM-DD HH:mm:ss');
+            const toks = [{ sym: key + '_SPOT', tok: Number(idx.spotToken) }];
+            for (let k = -10; k <= 10; k++) {
+                const r = resolveOptions(key, spot, k);
+                if (r && r.ce) toks.push({ sym: r.ce.tradingsymbol, tok: Number(r.ce.instrument_token) });
+                if (r && r.pe) toks.push({ sym: r.pe.tradingsymbol, tok: Number(r.pe.instrument_token) });
+            }
+            const out = { day, index: key, spotAtSave: spot, savedAt: new Date().toISOString(), bars: {} };
+            for (const t of toks) {
+                try {
+                    const bars = await kiteRetry(() => kite.getHistoricalData(t.tok, 'minute', from, to, false, true));
+                    out.bars[t.sym] = (bars || []).map(b => [dayjs(b.date).format('HH:mm'), b.open, b.high, b.low, b.close, b.volume, b.oi || 0]);
+                } catch (e) { out.bars[t.sym] = { error: String(e.message || e) }; }
+                await new Promise(r => setTimeout(r, 350));   // Kite: 3 historical calls a second
+            }
+            fs.mkdirSync(TICKS_DIR, { recursive: true });
+            const file = path.join(TICKS_DIR, `${day}-bars.json`);
+            fs.writeFileSync(file, JSON.stringify(out));
+            res.json({ ok: true, file, symbols: toks.length });
+        } catch (e) { res.status(500).json({ error: String(e.message || e) }); }
+    });
+
     app.get('/api/margin', async (req, res) => {
         try {
             const m = await kite.getMargins();
@@ -8878,7 +10267,9 @@ async function main() {
             }
             // confirmable: a hand click, so a wide stop may be confirmed twice
             // quantity goes in too: a warning that cannot say the rupees is only a mood
-            const gateOpts = { premium: px, tradingsymbol, quantity: qty, confirmable: true, confirm: confirmSlwide, sizeFrac };
+            // hand: true -- a price picked on the chart and sent as a LIMIT
+            // order. entryBlocked() prints every rule and blocks none of them.
+            const gateOpts = { premium: px, tradingsymbol, quantity: qty, confirmable: true, confirm: confirmSlwide, sizeFrac, hand: true };
             if (entryBlocked(res, gateOpts)) return;
             /*
             The clicked quantity is a request, not a licence. Cap it at the
@@ -8890,26 +10281,28 @@ async function main() {
                     ? m.equity.available.live_balance : (m.equity ? m.equity.net : 0);
                 const lot = lotSizeByToken.get(Number(token)) || qty;
                 const rc = riskCappedQty({ price: roundToTick(px), lot, token, qty, cash });
-                if (rc.capped && rc.qty < lot) return res.status(400).json({ error: `risk limit: ${rc.why}` });
-                if (rc.capped) console.log(`📐 ${tradingsymbol}: risk cap — ${rc.why}`);
-                qty = rc.qty;
+                /*
+                10/12/2026: the risk cap may make this order SMALLER, it may
+                not refuse it. It used to answer 400 when the capped size came
+                under one lot, which is a veto -- and a hand LIMIT order is
+                never vetoed. One lot goes instead.
+                */
+                if (rc.capped) console.log(`📐 ${tradingsymbol}: risk cap — ${rc.why}`
+                    + (rc.qty < lot ? ` — under one lot, sending one lot (${lot})` : ''));
+                qty = Math.max(lot, rc.qty);
             } catch (e) {
                 // a margin call that fails must not silently drop the cap
                 console.log(`⚠️ ${tradingsymbol}: risk cap skipped — ${e.message || e}`);
             }
-            // chop warning: the trade goes, but at half size (min one lot)
-            if (gateOpts.gate && gateOpts.gate.halfQty) {
-                const lot = lotSizeByToken.get(Number(token)) || 1;
-                const was = qty;
-                qty = Math.max(lot, Math.floor(qty / 2 / lot) * lot);
-                console.log(`⚠️ ${tradingsymbol}: ${gateOpts.gate.halfWhy} — HALF quantity, ${was} → ${qty}`);
-            }
-            // run-up confirmed by hand: the trade goes, at ONE QUARTER size
-            if (gateOpts.gate && gateOpts.gate.quarterQty) {
-                const lot = lotSizeByToken.get(Number(token)) || 1;
-                const was = qty;
-                qty = Math.max(lot, Math.floor(qty / 4 / lot) * lot);
-                console.log(`⚠️ ${tradingsymbol}: ${gateOpts.gate.quarterWhy} — ${was} → ${qty}`);
+            /*
+            10/12/2026: the chop half and the run-up quarter are gone from
+            this path. They are the gate cutting the size the user asked for,
+            which is a veto wearing a smaller hat. A size picked by hand on
+            the overlay (sizeFrac, just below) still works.
+            */
+            if (gateOpts.gate && (gateOpts.gate.halfQty || gateOpts.gate.quarterQty)) {
+                console.log(`✋ ${tradingsymbol}: hand LIMIT order — size NOT cut`
+                    + (gateOpts.gate.halfWhy ? ` (${gateOpts.gate.halfWhy})` : ''));
             }
             /*
             The size picked on the overlay: 1/4, 1/2 or full. Read off the
@@ -8939,7 +10332,7 @@ async function main() {
                 product: "NRML",
                 validity: "DAY",
                 tag: "CHARTAPP"
-            }, lotSizeByToken.get(Number(token)));
+            }, lotSizeByToken.get(Number(token)), { noVeto: true });
             const risk = await riskPreview({ price: roundToTick(px), quantity: qty, firstOrder, token });
             console.log(`🛒 chartApp BUY ${qty} ${tradingsymbol} LIMIT @ ${roundToTick(px)}: ${orderIds.join(',')}`
                 + (risk.risk != null ? ` — risk ₹${risk.risk} (stop ${risk.stop})` : ` — NO stop: ₹${risk.premium} premium at risk`));
@@ -8967,7 +10360,7 @@ async function main() {
     */
     app.post('/api/quick', async (req, res) => {
         try {
-            const { tradingsymbol, exchange, token, side, pct, lots, firstOrder, confirmSlwide, confirmVolOi, sizeFrac } = req.body;
+            const { tradingsymbol, exchange, token, side, pct, lots, firstOrder, confirmSlwide, confirmVolOi, sizeFrac, dipBypass } = req.body;
             const p = Number(pct);
             // lot-sized buys only: there is no "sell N lots" button to serve
             const nLots = parseInt(lots, 10);
@@ -8989,7 +10382,10 @@ async function main() {
 
             if (side == 'buy') {
                 // confirmable: a hand click, so a wide stop may be confirmed twice
-                const gateOpts = { premium: ltp, tradingsymbol, confirmable: true, confirm: confirmSlwide, sizeFrac };
+                // hand: true (10/12/2026) -- a button pressed on the chart that
+                // sends a LIMIT order. Same rule as a dragged level: every
+                // blocker is printed, none of them stops it.
+                const gateOpts = { premium: ltp, tradingsymbol, confirmable: true, confirm: confirmSlwide, sizeFrac, hand: true };
                 /*
                 B1 is a test of the path, not an opinion about the tape, so
                 it waives every tape-opinion rule. The money rules
@@ -8999,22 +10395,48 @@ async function main() {
                 reason to stop counting the day's losses.
                 */
                 if (byLots) gateOpts.waive = '*';
-                if (entryBlocked(res, gateOpts)) return;
+                /*
+                REJECTED DIP BYPASSES EVERYTHING (16/12/2026, the user's
+                words: "rejected dip shall bypass every thing"). A buy sent
+                from the green BUY ALERT box skips the whole gate: the VWAP
+                lock, the 10-trade hard lock, the loss break, the 5 min
+                break, every warning and the vol/OI caution. Only the margin
+                check stays, because the exchange would refuse it anyway.
+                MY CONCERN, SAID ONCE: this is the one door past the loss
+                break and the 10-trade lock. Every bypass is logged.
+                */
+                const dip = !!dipBypass;
+                if (dip) {
+                    const g = noTradeChecks(gateOpts);
+                    const rows = (g.blockers || []).map(b => `${b.label} — ${b.detail}`).join(' | ');
+                    console.log(`🟢 HIGH PROBABILITY (${typeof dipBypass == 'string' ? dipBypass : 'rejected dip'}) — BYPASS ALL: ${tradingsymbol} @ ₹${ltp}`
+                        + ` — ${(g.blockers || []).length} rule(s) skipped${rows ? ': ' + rows : ''}`);
+                } else if (entryBlocked(res, gateOpts)) return;
                 /*
                 Volume + OI agreement (19/11/2026). A caution, not a gate
                 rule: answered 423 ONCE with the numbers, and the page's
                 PROCEED ANYWAY resends the same order with confirmVolOi.
                 */
-                if (!confirmVolOi && !byLots) {
+                if (!confirmVolOi && !byLots && !dip) {
                     const vo = volOiAgree(token);
                     if (vo.caution) {
-                        console.log(`⚠️ QUICK ${sizeLabel} ${tradingsymbol}: CAUTION — ${vo.why}`);
-                        return res.status(423).json({
-                            error: `⚠️ CAUTION on ${tradingsymbol}: volume/OI not confirming`,
-                            blockers: [{ code: 'voloi', label: 'Volume + OI not confirming the move', detail: vo.why }],
-                            confirm: { kind: 'voloi', why: vo.why },
-                            autoRun: autoRunState(),
-                        });
+                        /*
+                        10/12/2026: this used to answer 423 and ask for a
+                        second click. Under noRefuse it only prints. One
+                        press, one order -- the caution is still said out
+                        loud, it just does not hold the order back.
+                        */
+                        if (readNoTrade().noRefuse !== false) {
+                            console.log(`⚠️ QUICK ${sizeLabel} ${tradingsymbol}: CAUTION, warning only, order going — ${vo.why}`);
+                        } else {
+                            console.log(`⚠️ QUICK ${sizeLabel} ${tradingsymbol}: CAUTION — ${vo.why}`);
+                            return res.status(423).json({
+                                error: `⚠️ CAUTION on ${tradingsymbol}: volume/OI not confirming`,
+                                blockers: [{ code: 'voloi', label: 'Volume + OI not confirming the move', detail: vo.why }],
+                                confirm: { kind: 'voloi', why: vo.why },
+                                autoRun: autoRunState(),
+                            });
+                        }
                     }
                     console.log(`✅ QUICK ${sizeLabel} ${tradingsymbol}: ${vo.why}`);
                 } else if (byLots) {
@@ -9026,7 +10448,31 @@ async function main() {
                 const m = await kite.getMargins();
                 const cash = (m.equity && m.equity.available && m.equity.available.live_balance != null)
                     ? m.equity.available.live_balance : (m.equity ? m.equity.net : 0);
-                const price = roundToTick(ltp * 1.02);
+                /*
+                THE QUICK BUY PRICE IS A SETTING NOW (11/12/2026, the
+                user's words: "btw when we clik b100 .99% of ltp must be
+                shot . this is settble").
+
+                B100 / B50 go in at quickBuyPct percent of the LTP --- 99
+                by default, so the order is a rupee under the last trade
+                instead of 2% over it. Change quickBuyPct in noTrade.json:
+                102 is the old marketable limit, 100 is at the LTP.
+
+                MY CONCERN, SAID ONCE: under 100 the order is a BID, not a
+                marketable limit. It can sit unfilled, and in a fast move
+                it can miss the entry altogether. That is the trade-off the
+                number buys --- a better price, not a sure fill. The order
+                book shows it resting, and nothing in the guard chases it.
+
+                B1 is untouched: it is the press that tests the whole path
+                (order, fill, guard, resting SELL), so it stays marketable
+                at LTP + 2%, where it fills.
+                */
+                const qbPct = byLots ? 102 : quickBuyPct();
+                const price = roundToTick(ltp * qbPct / 100);
+                console.log(`\u{1F4B0} QUICK ${sizeLabel} ${tradingsymbol}: LIMIT ${price} `
+                    + `= ${qbPct}% of LTP ${ltp}`
+                    + (qbPct < 100 ? ` \u2014 a BID under the market, it may not fill` : ''));
                 let qty;
                 if (byLots) {
                     // an exact lot count: no margin maths, just check it fits
@@ -9038,25 +10484,20 @@ async function main() {
                     if (qty < lot) return res.status(400).json({ error: `margin too low for 1 lot (cash ${Math.round(cash)}, lot ~${Math.round(price * lot)})` });
                 }
                 /*
-                The margin buttons say how much you CAN buy; the risk cap says
-                how much you may LOSE. The smaller of the two wins.
+                The margin buttons say how much you CAN buy. The risk cap is
+                OFF (riskPctOfCapital 0), so the button quantity stands as asked.
                 */
                 const rc = riskCappedQty({ price, lot, token, qty, cash });
-                if (rc.capped && rc.qty < lot) return res.status(400).json({ error: `risk limit: ${rc.why}` });
+                // the risk cap sizes a hand press, it does not refuse it
+                if (rc.capped && rc.qty < lot) console.log(`📐 ${tradingsymbol}: risk cap under one lot — sending one lot (${lot})`);
                 if (rc.capped) console.log(`📐 ${tradingsymbol}: risk cap — ${rc.why}`);
                 qty = rc.qty;
-                // chop warning: the trade goes, but at half size (min one lot)
-                if (gateOpts.gate && gateOpts.gate.halfQty) {
-                    const was = qty;
-                    qty = Math.max(lot, Math.floor(qty / 2 / lot) * lot);
-                    console.log(`⚠️ ${tradingsymbol}: ${gateOpts.gate.halfWhy} — HALF quantity, ${was} → ${qty}`);
-                }
-                // run-up confirmed by hand: the trade goes, at ONE QUARTER size
-                if (gateOpts.gate && gateOpts.gate.quarterQty) {
-                    const was = qty;
-                    qty = Math.max(lot, Math.floor(qty / 4 / lot) * lot);
-                    console.log(`⚠️ ${tradingsymbol}: ${gateOpts.gate.quarterWhy} — ${was} → ${qty}`);
-                }
+                // 10/12/2026: the size is the user's. A warning is PRINTED,
+                // the quantity is never cut. The user never asked for a size rule.
+                if (gateOpts.gate && gateOpts.gate.halfQty)
+                    console.log(`⚠️ ${tradingsymbol}: ${gateOpts.gate.halfWhy} — warning only, FULL quantity ${qty}`);
+                if (gateOpts.gate && gateOpts.gate.quarterQty)
+                    console.log(`⚠️ ${tradingsymbol}: ${gateOpts.gate.quarterWhy} — warning only, FULL quantity ${qty}`);
                 // the size picked on the overlay or on a PROCEED ANYWAY button
                 {
                     const frac = (gateOpts.gate && gateOpts.gate.sizeFrac) || sizeFracOf(sizeFrac);
@@ -9077,11 +10518,11 @@ async function main() {
                 const ids = await placeOrderInFreezeChunks(kite, {
                     exchange, tradingsymbol, transaction_type: "BUY", quantity: qty,
                     order_type: "LIMIT", price, product: "NRML", validity: "DAY", tag: "QUICKB"
-                }, lot);
+                }, lot, { noVeto: true });
                 const risk = await riskPreview({ price, quantity: qty, firstOrder: effFirst, token });
                 console.log(`⚡ QUICK ${sizeLabel}: BUY ${qty} ${tradingsymbol} @ ${price} → ${ids.join(',')}`
                     + (risk.risk != null ? ` — risk ₹${risk.risk} (stop ${risk.stop})` : ` — NO stop: ₹${risk.premium} premium at risk`));
-                return res.json({ side, pct: byLots ? null : p, lots: byLots ? nLots : null, label: sizeLabel, qty, price, order_ids: ids, risk });
+                return res.json({ side, pct: byLots ? null : p, lots: byLots ? nLots : null, label: sizeLabel, qty, price, ltp, pctOfLtp: qbPct, order_ids: ids, risk });
             }
 
             if (p == 100) {
@@ -9119,9 +10560,28 @@ async function main() {
             res.json({ side, pct: p, qty, price, order_ids: ids });
         } catch (e) {
             console.log(e, "❌ /api/quick");
-            res.status(500).json({ error: String(e.message || e) });
+            res.status(500).json({ error: brokerSaid(e) });
         }
     });
+
+    /*
+    WHOSE REFUSAL IS IT (10/12/2026). When an order dies it matters whether
+    this app stopped it or the broker did, and Zerodha's own wording is not
+    always plain. This app blocks nothing -- so anything arriving here came
+    back from Kite, and the message says so in words.
+    */
+    function brokerSaid(e) {
+        const raw = String((e && e.message) || e);
+        if (/disabled for your account/i.test(raw)) {
+            return 'Zerodha refused the order, not champ: the BSE F&O segment (BFO) is not active on your account. '
+                + 'SENSEX and BANKEX options need it. Activate it in Kite console, or trade NIFTY (NFO) meanwhile. '
+                + '[Kite said: ' + raw + ']';
+        }
+        if (/Insufficient funds/i.test(raw)) {
+            return 'Zerodha refused the order, not champ: not enough margin for this quantity. [Kite said: ' + raw + ']';
+        }
+        return raw;
+    }
 
     /*
     The built-in guard's on-fill behavior (guardSettings.json): which SELL
@@ -9206,6 +10666,8 @@ async function main() {
             s.slMaxPct = v;
         }
         if (req.body && req.body.lockAsk != null) s.lockAsk = !!req.body.lockAsk;
+        if (req.body && req.body.greenTrail != null) s.greenTrail = !!req.body.greenTrail;
+        if (req.body && req.body.candleTrail != null) s.candleTrail = !!req.body.candleTrail;
         for (const k of ['lockFrom', 'lockStep', 'lockBehind']) {
             if (!(req.body && req.body[k] != null)) continue;
             const v = Number(req.body[k]);
@@ -9259,6 +10721,74 @@ async function main() {
             + `, time stop ${s.timeStop ? `${s.timeStop1On !== false ? `half at ${s.timeStop1Sec}s under +${s.timeStop1Pct}%, ` : 'half off, '}all at ${s.timeStop2Sec}s if not green` : 'off'}`
             + `, book target ${s.bookTarget ? `at +${s.bookTargetPct}%${s.bookTargetRs > 0 ? ` or +₹${s.bookTargetRs}` : ''}` : 'off'}`);
         res.json({ ...s, basisLabel: breachLabel(s) });
+    });
+
+    /*
+    TARGET MODE or SL MODE (10/12/2026, asked for: "need a settings as
+    target mode or sl mode . in target mode first sl is placed and when
+    entered target comes it fires").
+
+    One switch with two names, sitting on top of settings that already
+    exist. It adds nothing new to the engine.
+
+      target mode -> the STOP is still the order that goes to the exchange
+                     on the fill (firstOrder 'sl'), because that is the only
+                     exit that survives this app dying. The target is then
+                     watched here tick by tick and the sell FIRES the moment
+                     price touches it (bookTarget). The guard has to be ON
+                     for that -- nothing else is reading the ticks -- so this
+                     switch turns it on and says so.
+      sl mode     -> the resting stop and nothing else. No target is fired;
+                     the trade runs until the stop, a trail, or your click.
+
+    The target % is counted from the break-even, so it is money in hand.
+    */
+    function exitModeOf(s) {
+        return (s.bookTarget === true && (s.bookTargetPct > 0 || s.bookTargetRs > 0)) ? 'target' : 'sl';
+    }
+    app.get('/api/exitMode', (req, res) => {
+        const s = readGuardSettings();
+        res.json({
+            mode: exitModeOf(s), pct: s.bookTargetPct, rs: s.bookTargetRs,
+            firstOrder: s.firstOrder, guardOn: s.guardOn !== false, netOfCharges: true
+        });
+    });
+    app.post('/api/exitMode', (req, res) => {
+        const { mode, pct } = req.body || {};
+        // 10/12/2026, asked for: "need option to enter target %". The % can
+        // be sent on its own, and it is kept even in sl mode, so the number
+        // is ready the moment target mode is switched back on.
+        if (mode != null && !['target', 'sl'].includes(mode)) {
+            return res.status(400).json({ error: "mode must be 'target' or 'sl'" });
+        }
+        if (mode == null && pct == null) {
+            return res.status(400).json({ error: 'send a mode, a pct, or both' });
+        }
+        const s = readGuardSettings();
+        s.firstOrder = 'sl';                 // the stop is always the order that rests
+        if (pct != null) {
+            const v = Number(pct);
+            if (!(v > 0 && v <= 200)) return res.status(400).json({ error: 'pct must be 1 to 200' });
+            s.bookTargetPct = v;
+        }
+        const want = mode == null ? exitModeOf(s) : mode;
+        if (want == 'target') {
+            if (!(s.bookTargetPct > 0)) s.bookTargetPct = 10;
+            s.bookTarget = true;
+            s.guardOn = true;                // without the guard nothing fires the target
+        } else {
+            s.bookTarget = false;
+        }
+        try { fs.writeFileSync(GUARD_SETTINGS_FILE, JSON.stringify(s, null, 2)); }
+        catch (e) { return res.status(500).json({ error: String(e.message || e) }); }
+        console.log(want == 'target'
+            ? `🎯 TARGET MODE: the stop rests at the exchange on every fill, and the app fires the sell at`
+              + ` +${s.bookTargetPct}% over the BREAK-EVEN, so the charges are covered. Guard switched on.`
+            : `🛡 SL MODE: resting stop only. No target is fired; the trade runs until the stop,`
+              + ` a trail or your own click.`);
+        broadcast({ type: 'exit_mode', mode: want, pct: s.bookTargetPct, guardOn: s.guardOn !== false });
+        res.json({ mode: exitModeOf(s), pct: s.bookTargetPct, rs: s.bookTargetRs,
+            firstOrder: s.firstOrder, guardOn: s.guardOn !== false });
     });
 
     /*
@@ -9562,6 +11092,9 @@ async function main() {
             bySymbol,
             wins: todays.filter(t => (t.pnl || 0) > 0).length,
             losses: todays.filter(t => (t.pnl || 0) < 0).length,
+            // trades done against the day's cap (11/12/2026: "alos show
+            // against decison of 10 trades how much i traded")
+            count: tradeCount(),
             lock: lockInfo()
         });
     });
@@ -9950,6 +11483,11 @@ async function main() {
         */
         if (action == 'clear') {
             if (!lockInfo().locked) return res.json(lockInfo());
+            if (breakIsOn()) {
+                const why = `compulsory ${BREAK_MIN} min break — ${Math.ceil(breakLeftMs() / 1000)}s left`;
+                console.log(`⏸️ dashboard tried to clear the lock — refused, ${why}`);
+                return res.status(423).json({ ...lockInfo(), error: why });
+            }
             const ultra = ultraPositive(lastClosedTrade);
             if (!ultra.ultra) {
                 console.log(`🔒 dashboard tried to clear the lock — refused, ${ultra.why}`);
@@ -10042,7 +11580,7 @@ async function main() {
                     quarterArmed = true;
                     console.log(`‼️ level BUY trigger: MONEY BRAKE OVERRULED — `
                         + money.map(b => b.label).join(' | ')
-                        + ` — arming at QUARTER quantity`);
+                        + ` — arming at FULL quantity: the size is yours, not the gate's`);
                 }
             }
         }
@@ -10059,7 +11597,7 @@ async function main() {
             token: act == 'exitall' ? 0 : Number(token),
             quantity: qty, // sell/exitall use live position qty at fire time
             firstOrder: fo, // null = whatever guardSettings.json says at fill time
-            quarter: quarterArmed, // true = a money brake was overruled: fires at 1/4
+            quarter: quarterArmed, // true = a money brake was overruled; size is NOT cut, only logged
             warn: armWarn, // rules that said no at arm time -- warning only, it still armed
             created: new Date().toISOString()
         };
@@ -10069,7 +11607,7 @@ async function main() {
         const onWhat = wat == 'option' ? `${trig.tradingsymbol} price` : `${index} spot`;
         console.log(`🎯 trigger #${trig.id}: ${act.toUpperCase()} ${act == 'buy' ? qty + ' ' : ''}${trig.tradingsymbol} if ${onWhat} ${direction} ${lvl}` +
             (fo ? ` → ${fo.toUpperCase()} first on fill` : '') +
-            (trig.quarter ? ' — veto overruled at arm: fires at QUARTER quantity' : '')
+            (trig.quarter ? ' — veto overruled at arm: fires at FULL quantity, nothing is cut' : '')
             + (armWarn ? ` — ⚠ over a warning: ${armWarn}` : ''));
         res.json({ id: trig.id, trigger: trig, warn: armWarn });
     });
@@ -10331,6 +11869,12 @@ async function main() {
     gate, so a running headless session can be retuned or switched off
     without a restart.
     */
+    // the SMC zones for one token (for the chart) and the recent SMC alerts
+    app.get('/api/smc', (req, res) => {
+        const tok = Number(req.query.token);
+        res.json({ zones: smcZonesByTok.get(tok) || { fvg: [], ob: [] },
+            events: tok ? smcLog.filter(e => e.token == tok) : smcLog });
+    });
     app.get('/api/autopilot', (req, res) => {
         res.json({
             headless: HEADLESS, mock: MOCK,
@@ -10579,7 +12123,7 @@ async function startHeadless() {
     const s = ap.readCfg();
     console.log(`🤖 AUTOPILOT ${s.enabled ? 'ARMED' : 'DISARMED'}${MOCK ? ' (MOCK — nothing reaches the exchange)' : ' ⚠️  LIVE — REAL ORDERS'}: `
         + `${s.kinds.join('/')} setups, ≥${s.minRR}R, ≥${s.minTouches} touch(es), `
-        + `max ${s.maxLots} lots asked (risk cap decides), ${s.maxOpen} open, `
+        + `max ${s.maxLots} lots asked (${Number(readNoTrade().riskPctOfCapital) > 0 ? 'risk cap decides' : 'no risk cap, full size'}), ${s.maxOpen} open, `
         + `${s.maxTradesPerDay}/day, ${s.minGapMin} min between entries. Edit autoTrade.json or POST /api/autopilot.`);
 
     setInterval(() => {

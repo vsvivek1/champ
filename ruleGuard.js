@@ -53,11 +53,11 @@ const DEFAULTS = {
     maxEntries: 10,
     dayLossPctOfCapital: 10,
     capitalOverride: 0,          // > 0 uses this instead of Kite's opening balance
-    noBiggerAfterLoss: true,
-    halfSizeAfterGreenDay: true,
-    unknownPrevDayIsGreen: true, // no record of yesterday -> play safe, half size
-    squareOffOnDayLoss: true,
-    squareOffOutsideBreach: true,
+    noBiggerAfterLoss: false,       // OFF 10/12/2026 -- the size is the user's
+    halfSizeAfterGreenDay: false,   // OFF 10/12/2026 -- no size cut, ever
+    unknownPrevDayIsGreen: true,
+    squareOffOnDayLoss: false,      // OFF -- nothing closes the user's position
+    squareOffOutsideBreach: false,  // OFF -- nothing closes the user's position
     killSwitch: true,
     killSwitchDryRun: true,      // set false once `node killSwitch.js --status` reads the page right
     killSegments: ['nse_fo', 'bse_fo'],
@@ -508,8 +508,19 @@ function createRuleGuard(deps) {
         if (timer) return;
         refresh();
         timer = setInterval(refresh, Math.max(5, cfg.pollSec) * 1000);
+        // the banner prints the flags as they are, not as they were written:
+        // on 10/12/2026 it still said "no bigger after a loss" after that
+        // rule had been switched off, which is worse than saying nothing
+        if (!cfg.enabled) {
+            log('🛡️ ruleGuard OFF (enabled: false in ruleGuard.json) — it refuses nothing and clamps nothing. It still watches and logs.');
+            return;
+        }
         log(`🛡️ ruleGuard on: ${cfg.maxLosingTrades} losses / ${cfg.maxEntries} entries / ${cfg.dayLossPctOfCapital}% day loss`
-            + ` / no bigger after a loss / half size after a green day; kill switch ${cfg.killSwitch ? (cfg.killSwitchDryRun ? 'DRY RUN' : 'LIVE') : 'off'}`);
+            + (cfg.noBiggerAfterLoss ? ' / no bigger after a loss' : '')
+            + (cfg.halfSizeAfterGreenDay ? ' / half size after a green day' : '')
+            + ` / square-off on day loss ${cfg.squareOffOnDayLoss ? 'ON' : 'OFF'}`
+            + ` / square-off outside breach ${cfg.squareOffOutsideBreach ? 'ON' : 'OFF'}`
+            + `; kill switch ${cfg.killSwitch ? (cfg.killSwitchDryRun ? 'DRY RUN' : 'LIVE') : 'off'}`);
     }
 
     return { start, refresh, checkEntry, entryBlock, status };

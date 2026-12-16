@@ -6,7 +6,7 @@
   "minVolumePct": 60,
   "minPrice": 1,
   "blockLunch": false,
-  "blockWindow": true,
+  "blockWindow": false,
   "windowFrom": "10:30",
   "windowTo": "14:15",
   "maxDayLoss": 3000,
@@ -49,7 +49,7 @@
   "revScanBars": 60,
   "minGapSec": 60,
   "blockNoStop": true,
-  "riskPctOfCapital": 25,
+  "riskPctOfCapital": 0,
   "maxStopPct": 15,
   "maxStopAsk": true,
   "maxStopAskSec": 90,
@@ -70,6 +70,12 @@
   "runupBars": 3,
   "runupPct": 15,
   "speedThreshold": 1.2,
-  "countFrom": "16:06:32",
-  "countFromDate": "2026-12-02"
+  "countFrom": "12:17:40",
+  "countFromDate": "2026-12-08",
+  "noRefuse": true,
+  "quickBuyPct": 99,
+  "lossBreakHard": true,
+  "lossBreakPct": 10,
+  "startCapital": 0,
+  "vwapHard": true
 }
