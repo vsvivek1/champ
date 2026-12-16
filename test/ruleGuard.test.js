@@ -117,3 +117,15 @@ test('a win breaks the streak', () => {
     assert.ok(!st.breaches.some(x => x.code === 'streak'));
     assert.strictEqual(st.lossStreak, 2);
 });
+
+test('give-back from peak: +30.2k peak, fires at 10k below, not before or if never armed', () => {
+    const day = buildDay([], noPos);
+    const c = { ...cfg, maxLosingTrades: 99, givebackFromPeak: 10000, givebackArmAt: 5000 };
+    const at = (pnl, peak) => evaluate({ day, pnl, peak, capital: 1e7, prevGreen: false, cfg: c }).breaches.find(x => x.code === 'giveback');
+    assert.ok(!at(20300, 30200));            // 9.9k below: not yet
+    const b = at(20200, 30200);              // 10k below
+    assert.ok(b && b.squareOffAll);
+    assert.ok(at(-15000, 30200));
+    assert.ok(!at(-6000, 4000));             // peak under 5k: never armed (day-loss rule covers it)
+    assert.ok(!evaluate({ day, pnl: 0, peak: 30200, capital: 1e7, prevGreen: false, cfg: { ...c, givebackFromPeak: 0 } }).breaches.some(x => x.code === 'giveback'));
+});

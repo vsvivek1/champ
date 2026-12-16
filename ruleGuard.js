@@ -52,6 +52,8 @@ const DEFAULTS = {
     maxLossStreak: 3,            // 3 losing trades IN A ROW: square off everything, kill F&O now
     maxEntries: 10,
     dayLossPctOfCapital: 10,
+    givebackFromPeak: 10000,     // 16/12/2026: once the day peaked >= givebackArmAt, kill when P&L falls this far below the peak (0 = off)
+    givebackArmAt: 5000,
     capitalOverride: 0,          // > 0 uses this instead of Kite's opening balance
     noBiggerAfterLoss: false,       // OFF 10/12/2026 -- the size is the user's
     halfSizeAfterGreenDay: false,   // OFF 10/12/2026 -- no size cut, ever
@@ -211,7 +213,7 @@ function dayPnl(positions) {
 Pure. Everything the gate and the monitor need, from one snapshot.
 `prevGreen`: true/false/null (null = unknown).
 */
-function evaluate({ day, pnl, capital, prevGreen, cfg }) {
+function evaluate({ day, pnl, capital, prevGreen, cfg, peak = null }) {
     const losses = day.trades.filter(t => t.pnl < 0);
     const limit = capital > 0 ? +(capital * cfg.dayLossPctOfCapital / 100).toFixed(0) : null;
     const lastTrade = day.trades[day.trades.length - 1] || null;
@@ -240,6 +242,9 @@ function evaluate({ day, pnl, capital, prevGreen, cfg }) {
         breaches.push({ code: 'losses', text: `${losses.length} losing trades today (limit ${cfg.maxLosingTrades})` });
     if (limit != null && pnl <= -limit)
         breaches.push({ code: 'dayloss', text: `day P&L ₹${pnl} is past -₹${limit} (${cfg.dayLossPctOfCapital}% of ₹${capital})`, squareOffAll: true });
+    // GIVE-BACK FROM PEAK (16/12/2026: +30.2k at 09:53, ended -15.0k)
+    if (cfg.givebackFromPeak > 0 && peak != null && peak >= cfg.givebackArmAt && pnl <= peak - cfg.givebackFromPeak)
+        breaches.push({ code: 'giveback', text: `day P&L ₹${pnl} is ₹${Math.round(peak - pnl)} below today's peak ₹${Math.round(peak)} (limit ₹${cfg.givebackFromPeak})`, squareOffAll: true });
     if (day.entries.length >= cfg.maxEntries)
         breaches.push({ code: 'entries', text: `${day.entries.length} entries today (limit ${cfg.maxEntries})` });
 
@@ -261,7 +266,7 @@ function evaluate({ day, pnl, capital, prevGreen, cfg }) {
 
     return {
         trades: day.trades.length, losses: losses.length, lossStreak: streak, worstStreak, entries: day.entries.length,
-        pnl, capital, limit, halfSize, prevGreen,
+        pnl, peak, capital, limit, halfSize, prevGreen,
         maxSizeNow: cfg.noBiggerAfterLoss && lastLoss ? lastLoss.size : null,
         breaches,
     };
@@ -388,7 +393,8 @@ function createRuleGuard(deps) {
             const capital = await ensureCapital(kite).catch(e => { log('⚠️ ruleGuard: margins failed', e.message); return day.capital; });
             const built = buildDay(orders, positions, cfg);
             const pnl = dayPnl(positions);
-            const status = evaluate({ day: built, pnl, capital, prevGreen: prevGreen(), cfg });
+            if (day.peakPnl == null || pnl > day.peakPnl) { day.peakPnl = pnl; day.peakAt = new Date().toISOString(); }
+            const status = evaluate({ day: built, pnl, capital, prevGreen: prevGreen(), cfg, peak: day.peakPnl });
             const at = Date.now();
             snap = { at, status, pos: built.pos, entries: built.entries };
             // entries champ sent that the order book now shows
@@ -403,7 +409,7 @@ function createRuleGuard(deps) {
 
             // square-offs
             for (const b of status.breaches) {
-                const target = b.squareOffAll ? ((b.code === 'streak' || cfg.squareOffOnDayLoss) ? null : undefined)
+                const target = b.squareOffAll ? ((b.code !== 'dayloss' || cfg.squareOffOnDayLoss) ? null : undefined)
                     : (b.squareOffSymbol && cfg.squareOffOutsideBreach ? b.squareOffSymbol : undefined);
                 if (target === undefined) continue;
                 const key = `${b.code}:${target || 'ALL'}`;

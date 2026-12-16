@@ -4,6 +4,8 @@
   "maxLossStreak": 3,
   "maxEntries": 99,
   "dayLossPctOfCapital": 10,
+  "givebackFromPeak": 10000,
+  "givebackArmAt": 5000,
   "capitalOverride": 0,
   "noBiggerAfterLoss": false,
   "halfSizeAfterGreenDay": false,
