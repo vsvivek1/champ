@@ -1897,7 +1897,7 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
 <!-- 15/12/2026: REJECTION while holding. A drop of 5%+ inside 4 seconds on a
      held option. STAY within 4 seconds or the position is exited. -->
 <div id="rejBox" role="alert" style="display:none;position:fixed;top:90px;left:50%;transform:translateX(-50%);z-index:420;background:#2b0a0e;border:4px solid #ff2d44;border-radius:10px;padding:22px 28px;min-width:520px;box-shadow:0 8px 30px rgba(0,0,0,.6);color:#ffd7db">
-  <div style="font-size:30px;font-weight:900;color:#ff6b78">REJECTION - STAY OR EXIT?</div>
+  <div id="rejHead" style="font-size:30px;font-weight:900;color:#ff6b78">REJECTION - STAY OR EXIT?</div>
   <div id="rejTxt" style="margin:10px 0;font-size:18px"></div>
   <div style="display:flex;gap:8px;align-items:center">
     <button id="rejStay" style="background:#2fbf6a;color:#06210f;font-weight:900;font-size:24px;padding:16px 36px;border:none;border-radius:5px;cursor:pointer">STAY</button>
@@ -9389,16 +9389,21 @@ function rejClose() {
   document.getElementById('rejBox').style.display = 'none';
   clearInterval(rejTimer); rejTimer = null; rejOn = null;
 }
-function rejOpen(p, high, ltp, dropPct) {
+function rejOpen(p, high, ltp, dropPct, red) {
   const sec = rejNum('rejStaySec', 4);
   const tk = Number(p.token);
   rejOn = { tk, sym: p.tradingsymbol, until: Date.now() + sec * 1000 };
-  document.getElementById('rejTxt').textContent =
-    `${p.tradingsymbol}: fell ${dropPct.toFixed(1)}% in ${rejNum('rejSec', 4)}s (${fmt(high)} to ${fmt(ltp)}). Press STAY or it exits in ${sec}s. It asks again every 10s until the price recovers.`;
+  document.getElementById('rejHead').textContent = red ? 'RED START - STAY OR EXIT?' : 'REJECTION - STAY OR EXIT?';
+  document.getElementById('rejTxt').textContent = red
+    ? `${p.tradingsymbol}: still red ${Math.round(red.age)}s after entry (entry ${fmt(p.entry)}, now ${fmt(ltp)}, ${dropPct.toFixed(1)}% down) and not recovering. Press STAY or it exits in ${sec}s. It asks again every 10s while it stays red.`
+    : `${p.tradingsymbol}: fell ${dropPct.toFixed(1)}% in ${rejNum('rejSec', 4)}s (${fmt(high)} to ${fmt(ltp)}). Press STAY or it exits in ${sec}s. It asks again every 10s until the price recovers.`;
   document.getElementById('rejBox').style.display = 'block';
-  beep(520, 5, `rejection: ${p.tradingsymbol} fell ${dropPct.toFixed(1)}% in seconds`, 'hot10');
-  phone(`REJECTION ${p.tradingsymbol}`, `fell ${dropPct.toFixed(1)}% in ${rejNum('rejSec', 4)}s - STAY or exit`, 'rej:' + tk);
-  document.getElementById('rejStay').onclick = () => { rejCool[tk] = Date.now() + 10000; rejHold[tk] = high; msg(`staying in ${p.tradingsymbol} - will ask again in 10s if it is still falling`); rejClose(); };
+  beep(520, 5, red ? `red start: ${p.tradingsymbol} still under entry` : `rejection: ${p.tradingsymbol} fell ${dropPct.toFixed(1)}% in seconds`, 'hot10');
+  phone(red ? `RED START ${p.tradingsymbol}` : `REJECTION ${p.tradingsymbol}`,
+    red ? `still under entry after ${Math.round(red.age)}s - STAY or exit` : `fell ${dropPct.toFixed(1)}% in ${rejNum('rejSec', 4)}s - STAY or exit`, 'rej:' + tk);
+  document.getElementById('rejStay').onclick = red
+    ? () => { redNext[tk] = Date.now() + 10000; msg(`staying in ${p.tradingsymbol} - will ask again in 10s if it is still red`); rejClose(); }
+    : () => { rejCool[tk] = Date.now() + 10000; rejHold[tk] = high; msg(`staying in ${p.tradingsymbol} - will ask again in 10s if it is still falling`); rejClose(); };
   document.getElementById('rejExit').onclick = () => { const s = p.tradingsymbol; rejClose(); doExit(s); };
   clearInterval(rejTimer);
   rejTimer = setInterval(() => {
@@ -9408,10 +9413,50 @@ function rejOpen(p, high, ltp, dropPct) {
     if (left <= 0) { const s = rejOn.sym; msg(`no STAY in time: exiting ${s}`); rejClose(); doExit(s); }
   }, 250);
 }
+/*
+RED START (16/12/2026, asked for). A new position that is still under its
+entry 10 seconds after the fill, and not rising, opens the same STAY / EXIT
+box. STAY: wait 10s, ask again if it is still red. No STAY in 4s: exit.
+The first time it goes green the watch ends for that position.
+Only positions filled in the last 60s are watched, so a page reload does not
+start it on an old trade. Tune: localStorage.redSec (10).
+*/
+const redSeen = {};     // token -> fill time (ms) of the position being watched
+const redNext = {};     // token -> when to check / ask next
+const redDone = {};     // token -> true once it went green (or was too old)
+function redScan(now) {
+  const wait = rejNum('redSec', 10);
+  for (const p of (livePositions || [])) {
+    if (!(p.quantity > 0) || !(p.entry > 0)) continue;
+    const tk = Number(p.token);
+    if (redDone[tk]) continue;
+    if (redSeen[tk] == null) {
+      let at = Date.parse(p.entryAt || '');
+      if (!isFinite(at) || at > now) at = now;
+      if (now - at > 60000) { redDone[tk] = true; continue; }
+      redSeen[tk] = at; redNext[tk] = at + wait * 1000;
+    }
+    const ltp = ltpByToken[tk] > 0 ? ltpByToken[tk] : p.ltp;
+    if (!(ltp > 0)) continue;
+    if (ltp >= p.entry) {                      // green: the watch is over
+      if (now >= redSeen[tk] + wait * 1000) { redDone[tk] = true; delete redNext[tk]; }
+      continue;
+    }
+    if (now < redNext[tk]) continue;
+    // not recovering: no higher than 3s ago
+    const a = (tkBuf[tk] || []).filter(x => now - x[0] <= 3000);
+    if (a.length >= 2 && ltp > a[0][1]) { redNext[tk] = now + 1000; continue; }
+    rejOpen(p, p.entry, ltp, (p.entry - ltp) / p.entry * 100, { age: (now - redSeen[tk]) / 1000 });
+    return true;
+  }
+  return false;
+}
 function rejScan() {
   const pct = rejNum('rejPct', 5), sec = rejNum('rejSec', 4);
   const now = Date.now();
   for (const k of Object.keys(rejHold)) if (!(livePositions || []).some(p => Number(p.token) == Number(k) && p.quantity > 0)) delete rejHold[k];
+  for (const k of Object.keys(redSeen)) if (!(livePositions || []).some(p => Number(p.token) == Number(k) && p.quantity > 0)) { delete redSeen[k]; delete redNext[k]; delete redDone[k]; }
+  if (!rejOn) redScan(now);
   // 1. a held position that has been rejected
   if (!rejOn) {
     for (const p of (livePositions || [])) {
