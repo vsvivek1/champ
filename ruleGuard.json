@@ -1,18 +1,18 @@
 {
-  "enabled": false,
-  "maxLosingTrades": 2,
+  "enabled": true,
+  "maxLosingTrades": 99,
   "maxLossStreak": 3,
-  "maxEntries": 10,
+  "maxEntries": 99,
   "dayLossPctOfCapital": 10,
   "capitalOverride": 0,
   "noBiggerAfterLoss": false,
   "halfSizeAfterGreenDay": false,
   "unknownPrevDayIsGreen": true,
   "prevDayGreenOverride": null,
-  "squareOffOnDayLoss": false,
+  "squareOffOnDayLoss": true,
   "squareOffOutsideBreach": false,
   "killSwitch": true,
-  "killSwitchDryRun": true,
+  "killSwitchDryRun": false,
   "killSegments": [
     "nse_fo",
     "bse_fo"
