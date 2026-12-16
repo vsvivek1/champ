@@ -1139,12 +1139,12 @@
   the break reminder it has no backdrop and traps no clicks: every button
   under it, EXIT included, keeps working while it sits there.
   */
-  #alertPop { position:fixed; top:8px; left:50%; transform:translateX(-50%); z-index:121;
+  #alertPop { position:fixed; top:70px; left:50%; transform:translateX(-50%); z-index:121;
               display:none; width:min(560px, calc(100% - 16px)); }
   #alertPop.open { display:block; }
   #alertPop .apBox { background:var(--panel); border:1px solid #6b4a22; border-top:4px solid var(--amber,#ffc857);
                      border-radius:10px; padding:12px 15px; box-shadow:0 14px 40px rgba(0,0,0,.65);
-                     max-height:72vh; overflow:auto; }
+                     max-height:calc(100vh - 90px); overflow:auto; }
   #alertPop .apHead { font-size:19px; font-weight:800; color:var(--amber,#ffc857); letter-spacing:.3px; }
   #alertPop .apSym { font-size:15px; font-weight:800; color:#e8ebf0; margin-top:3px; }
   #alertPop .apWhy { font-size:13.5px; color:#dfe3ea; margin-top:5px; line-height:1.5; }
