@@ -6,6 +6,8 @@
   "partialPct": 0,
   "partialMode": "app",
   "trail": false,
+  "greenTrail": true,
+  "greenTrailPct": 5,
   "lockAsk": true,
   "lockFrom": 10,
   "lockStep": 5,
