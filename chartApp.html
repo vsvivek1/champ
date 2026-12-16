@@ -9326,6 +9326,7 @@ function tkBufPush(tok, ltp) {
 const rejNum = (k, d) => { const v = Number(localStorage.getItem(k)); return v > 0 ? v : d; };
 let rejOn = null, rejTimer = null;
 const rejCool = {}, baCool = {};
+const rejHold = {};     // token -> the high the price was rejected from; asked again until it recovers
 function rejClose() {
   document.getElementById('rejBox').style.display = 'none';
   clearInterval(rejTimer); rejTimer = null; rejOn = null;
@@ -9335,11 +9336,11 @@ function rejOpen(p, high, ltp, dropPct) {
   const tk = Number(p.token);
   rejOn = { tk, sym: p.tradingsymbol, until: Date.now() + sec * 1000 };
   document.getElementById('rejTxt').textContent =
-    `${p.tradingsymbol}: fell ${dropPct.toFixed(1)}% in ${rejNum('rejSec', 4)}s (${fmt(high)} to ${fmt(ltp)}). Press STAY or it exits in ${sec}s. It asks again every 10s while it is still falling.`;
+    `${p.tradingsymbol}: fell ${dropPct.toFixed(1)}% in ${rejNum('rejSec', 4)}s (${fmt(high)} to ${fmt(ltp)}). Press STAY or it exits in ${sec}s. It asks again every 10s until the price recovers.`;
   document.getElementById('rejBox').style.display = 'block';
   beep(520, 5, `rejection: ${p.tradingsymbol} fell ${dropPct.toFixed(1)}% in seconds`, 'hot10');
   phone(`REJECTION ${p.tradingsymbol}`, `fell ${dropPct.toFixed(1)}% in ${rejNum('rejSec', 4)}s - STAY or exit`, 'rej:' + tk);
-  document.getElementById('rejStay').onclick = () => { rejCool[tk] = Date.now() + 10000; msg(`staying in ${p.tradingsymbol} - will ask again in 10s if it is still falling`); rejClose(); };
+  document.getElementById('rejStay').onclick = () => { rejCool[tk] = Date.now() + 10000; rejHold[tk] = high; msg(`staying in ${p.tradingsymbol} - will ask again in 10s if it is still falling`); rejClose(); };
   document.getElementById('rejExit').onclick = () => { const s = p.tradingsymbol; rejClose(); doExit(s); };
   clearInterval(rejTimer);
   rejTimer = setInterval(() => {
@@ -9352,12 +9353,21 @@ function rejOpen(p, high, ltp, dropPct) {
 function rejScan() {
   const pct = rejNum('rejPct', 5), sec = rejNum('rejSec', 4);
   const now = Date.now();
+  for (const k of Object.keys(rejHold)) if (!(livePositions || []).some(p => Number(p.token) == Number(k) && p.quantity > 0)) delete rejHold[k];
   // 1. a held position that has been rejected
   if (!rejOn) {
     for (const p of (livePositions || [])) {
       if (!(p.quantity > 0)) continue;
       const tk = Number(p.token);
       if ((rejCool[tk] || 0) > now) continue;
+      // already rejected and answered STAY: keep asking every 10s while the
+      // price is still pct% or more under that high, i.e. not cleared
+      if (rejHold[tk] != null) {
+        const last = ltpByToken[tk];
+        const dropHold = rejHold[tk] > 0 && last > 0 ? (rejHold[tk] - last) / rejHold[tk] * 100 : 0;
+        if (dropHold >= pct) { rejOpen(p, rejHold[tk], last, dropHold); break; }
+        delete rejHold[tk];            // recovered: the rejection has cleared
+      }
       const a = (tkBuf[tk] || []).filter(x => now - x[0] <= sec * 1000);
       if (a.length < 2) continue;
       const high = Math.max(...a.map(x => x[1])), ltp = a[a.length - 1][1];
