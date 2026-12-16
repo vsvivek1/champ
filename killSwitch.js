@@ -234,9 +234,16 @@ async function login(page, dbg) {
     let why = await rejected();
     if (why && why !== stale) throw Object.assign(new Error(`Zerodha rejected the login: "${why}"`), { noRetry: true });
 
+    // Kite sometimes skips 2FA and lands straight on console: that IS a login
+    const onConsole = async () => /console\.zerodha\.com/.test(page.url()) && !(await page.$('#userid'));
     const start = Date.now();
     let done = false;
     while (Date.now() - start < 35000 && !done) {
+        if (await onConsole()) {
+            await page.waitForNetworkIdle({ idleTime: 800, timeout: 20000 }).catch(() => {});
+            console.log('🔑 console: logged in (Kite asked no TOTP)');
+            return;
+        }
         // don't use a code about to expire
         if (30 - (Date.now() / 1000) % 30 < 5) await sleep(6000);
         done = await typeTotp(page, totp.generate(c.secret)).catch(() => false);
