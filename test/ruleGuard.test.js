@@ -117,3 +117,26 @@ test('a win breaks the streak', () => {
     assert.ok(!st.breaches.some(x => x.code === 'streak'));
     assert.strictEqual(st.lossStreak, 2);
 });
+
+test('give-back from peak: +30.2k peak, fires at 10k below, not before or if never armed', () => {
+    const day = buildDay([], noPos);
+    const c = { ...cfg, maxLosingTrades: 99, givebackFromPeak: 10000, givebackArmAt: 5000 };
+    const at = (pnl, peak) => evaluate({ day, pnl, peak, capital: 1e7, prevGreen: false, cfg: c }).breaches.find(x => x.code === 'giveback');
+    assert.ok(!at(20300, 30200));            // 9.9k below: not yet
+    const b = at(20200, 30200);              // 10k below
+    assert.ok(b && b.squareOffAll);
+    assert.ok(at(-15000, 30200));
+    assert.ok(!at(-6000, 4000));             // peak under 5k: never armed (day-loss rule covers it)
+    assert.ok(!evaluate({ day, pnl: 0, peak: 30200, capital: 1e7, prevGreen: false, cfg: { ...c, givebackFromPeak: 0 } }).breaches.some(x => x.code === 'giveback'));
+});
+
+test('max trades kill: fires on the 10th closed round trip, not the 9th', () => {
+    const mk = n => buildDay(Array.from({ length: n }, (_, i) => {
+        const m = String(10 + i).padStart(2, '0');
+        return [o('S' + i, 'BUY', 75, 100, `11:${m}:00`), o('S' + i, 'SELL', 75, 101, `11:${m}:30`)];
+    }).flat(), noPos);
+    const c = { ...cfg, maxLosingTrades: 99, maxEntries: 99, maxTradesKill: 10 };
+    const hit = n => evaluate({ day: mk(n), pnl: 0, capital: 1e7, prevGreen: false, cfg: c }).breaches.find(x => x.code === 'trades');
+    assert.ok(!hit(9));
+    assert.ok(hit(10) && hit(10).squareOffAll);
+});
