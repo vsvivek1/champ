@@ -4996,7 +4996,6 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
         for (const c of chk) {
             if (!c.blocked) continue;
             if (SC_OPEN && !SC_OPEN.includes(c.code)) continue;
-            if (c.code == 'lossbreak' || c.code == 'vwap') continue;   // hard walls open for nothing
             c.blocked = false;
             c.waived = true;
             c.scOpen = true;
@@ -5193,6 +5192,20 @@ function entryBlocked(res, opts) {
     const g = noTradeChecks(o);
     o.gate = g;   // the caller reads halfQty (chop warning) off this
     if (!g.blocked) return false;
+    /*
+    HIGH PROBABILITY = NEVER BLOCKED (16/12/2026: "high probability trade
+    shall not be blocked simple"). A live clear short covering fire or a
+    range breakout with volume on this strike opens EVERY wall, the VWAP
+    lock, the loss break and the 10-trade lock included. Logged.
+    */
+    const hot = vetoOpenNow(o.token || (o.tradingsymbol ? tokenBySymbol.get(o.tradingsymbol) : null));
+    if (hot) {
+        const rows = (g.blockers || []).map(b => `${b.label} — ${b.detail}`).join(' | ');
+        console.log(`🟢 HIGH PROBABILITY (${hot.kind}, ${hot.age}m ago) — BYPASS ALL: ${o.tradingsymbol || 'entry'}`
+            + ` — ${(g.blockers || []).length} rule(s) skipped${rows ? ': ' + rows : ''}`);
+        g.hotOpen = hot;
+        return false;
+    }
 
     const s = g.settings;
 
@@ -10337,7 +10350,7 @@ async function main() {
     */
     app.post('/api/quick', async (req, res) => {
         try {
-            const { tradingsymbol, exchange, token, side, pct, lots, firstOrder, confirmSlwide, confirmVolOi, sizeFrac } = req.body;
+            const { tradingsymbol, exchange, token, side, pct, lots, firstOrder, confirmSlwide, confirmVolOi, sizeFrac, dipBypass } = req.body;
             const p = Number(pct);
             // lot-sized buys only: there is no "sell N lots" button to serve
             const nLots = parseInt(lots, 10);
@@ -10372,13 +10385,29 @@ async function main() {
                 reason to stop counting the day's losses.
                 */
                 if (byLots) gateOpts.waive = '*';
-                if (entryBlocked(res, gateOpts)) return;
+                /*
+                REJECTED DIP BYPASSES EVERYTHING (16/12/2026, the user's
+                words: "rejected dip shall bypass every thing"). A buy sent
+                from the green BUY ALERT box skips the whole gate: the VWAP
+                lock, the 10-trade hard lock, the loss break, the 5 min
+                break, every warning and the vol/OI caution. Only the margin
+                check stays, because the exchange would refuse it anyway.
+                MY CONCERN, SAID ONCE: this is the one door past the loss
+                break and the 10-trade lock. Every bypass is logged.
+                */
+                const dip = !!dipBypass;
+                if (dip) {
+                    const g = noTradeChecks(gateOpts);
+                    const rows = (g.blockers || []).map(b => `${b.label} — ${b.detail}`).join(' | ');
+                    console.log(`🟢 HIGH PROBABILITY (${typeof dipBypass == 'string' ? dipBypass : 'rejected dip'}) — BYPASS ALL: ${tradingsymbol} @ ₹${ltp}`
+                        + ` — ${(g.blockers || []).length} rule(s) skipped${rows ? ': ' + rows : ''}`);
+                } else if (entryBlocked(res, gateOpts)) return;
                 /*
                 Volume + OI agreement (19/11/2026). A caution, not a gate
                 rule: answered 423 ONCE with the numbers, and the page's
                 PROCEED ANYWAY resends the same order with confirmVolOi.
                 */
-                if (!confirmVolOi && !byLots) {
+                if (!confirmVolOi && !byLots && !dip) {
                     const vo = volOiAgree(token);
                     if (vo.caution) {
                         /*

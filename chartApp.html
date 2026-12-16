@@ -1913,7 +1913,7 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
   <div style="font-size:18px;font-weight:900;color:#5be08f">BUY ALERT - REJECTED DIP</div>
   <div id="baTxt" style="margin:6px 0;font-size:13px"></div>
   <div id="baBtns" style="display:flex;gap:6px;align-items:center"></div>
-  <div style="font-size:11px;margin-top:6px;opacity:.8">Alert only. Vetoes still apply to the order itself.</div>
+  <div style="font-size:11px;margin-top:6px;opacity:.8">One click buys. Bypasses every rule (VWAP, 10-trade lock, loss break, break). Only margin is checked.</div>
   <button onclick="document.getElementById('buyAlert').style.display='none'" style="margin-top:6px" class="sec">close</button>
 </div>
 
@@ -5001,6 +5001,7 @@ function renderCommentary() {
     el.classList.toggle('sc', sc);
     el.classList.toggle('fast', fast && !sc);
     const ltpTxt = lastLtp[s] != null ? ` · ltp ${fmt(lastLtp[s])}` : '';
+    if (sc) markHot(s, html.includes('covering rally likely') ? 'covering rally' : 'short covering');
     if (sc && !scBefore[s]) {                       // 880Hz single
       beep(880, 1, `short covering on ${slotName(s)} — price up, OI down`, 'sc');
       const crash = html.includes('covering rally likely');
@@ -5212,6 +5213,7 @@ function checkLlReversal(slot, c) {
   }
 }
 function llRevFire(slot, c, p1, again) {
+  markHot(slot, 'rejected from bottom');
   const tag = again ? ' (still holding)' : '';
   msg(`🟢 BUY ALERT ${slotName(slot)} @ ${fmt(c.close)}: lower-low run ended — green candle closed ${fmt(p1.close)}, its low ${fmt(p1.low)} is holding${tag}`);
   beep(1480, 2, `buy alert on ${slotName(slot)} — lower-low run ended`);
@@ -8926,6 +8928,45 @@ function disarmQuick() {
 it keeps the two units apart on the page the same way the server does, so
 the armed line, the risk box and the order all agree on one quantity.
 */
+/*
+HIGH PROBABILITY = NEVER BLOCKED (16/12/2026: "high probability trade shall
+not be blocked simple. like short covering rejected from bottom etc").
+Short covering / covering rally, a lower-low run that ended (rejected from
+the bottom) and a rejected dip mark the slot HOT for 3 min. Any buy on a hot
+slot skips the page gate and tells the server to skip every rule.
+*/
+const HOT_MS = 180000;
+const hotSig = { 1: null, 2: null };
+function markHot(slot, why) { hotSig[slot] = { at: Date.now(), why }; }
+function hotNow(slot) {
+  const h = hotSig[slot];
+  return h && Date.now() - h.at <= HOT_MS ? h : null;
+}
+/*
+REJECTED DIP BUY (16/12/2026: "rejected dip shall bypass every thing").
+One click, no SURE?, no page gate: the server skips every rule for it
+(dipBypass) and only checks margin.
+*/
+async function dipBuy(btn, slot, pct, lots) {
+  const o = cfg && (slot == 1 ? cfg.ce : cfg.pe);
+  if (!o) { msg('❌ load charts first'); return; }
+  const tag = lots ? `B${lots}LOT` : 'B' + pct;
+  btn.disabled = true;
+  msg(`🟢 DIP ${tag} ${o.tradingsymbol} — bypass all, sending…`);
+  try {
+    const r = await fetch(BASE+'/api/quick', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ tradingsymbol: o.tradingsymbol, exchange: o.exchange, token: o.token, side: 'buy',
+        ...(lots ? { lots } : { pct }), dipBypass: 'rejected dip' })
+    });
+    const j = await r.json();
+    if (!r.ok) { msg('❌ DIP ' + tag + ': ' + (j.error || ('HTTP ' + r.status))); return; }
+    msg(`✅ DIP ${tag}: BUY ${j.qty} ${o.tradingsymbol} @ ${j.price}` + (j.ltp ? ` (LTP ${j.ltp})` : ''));
+    document.getElementById('buyAlert').style.display = 'none';
+    refreshPosition();
+  } catch (e) { msg('❌ ' + e); }
+  finally { btn.disabled = false; }
+}
 async function quickAction(btn, slot, side, pct, lots) {
   const o = cfg && (slot == 1 ? cfg.ce : cfg.pe);
   if (!o) { msg('❌ load charts first'); return; }
@@ -8970,7 +9011,9 @@ async function quickAction(btn, slot, side, pct, lots) {
   disarmQuick();
   // the B1 test press skips the page's own pre-check: the server waives the
   // tape rules for it, so refusing here would block an order it would take
-  if (side == 'buy' && !lots && blockedByGate(tag, slot)) return;
+  const hot = side == 'buy' ? hotNow(slot) : null;
+  if (hot) msg(`🟢 HIGH PROBABILITY (${hot.why}) — every rule skipped`);
+  if (side == 'buy' && !lots && !hot && blockedByGate(tag, slot)) return;
   /*
   One send function, re-called at most once per question. Two questions can
   come back 423: the wide-stop ticket and the vol/OI caution (19/11/2026).
@@ -8995,7 +9038,8 @@ async function quickAction(btn, slot, side, pct, lots) {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ tradingsymbol: o.tradingsymbol, exchange: o.exchange, token: o.token, side,
           ...(lots ? { lots } : { pct }),
-          confirmSlwide: okWide, confirmVolOi: okVolOi, sizeFrac: okFrac })
+          confirmSlwide: okWide, confirmVolOi: okVolOi, sizeFrac: okFrac,
+          ...(hot ? { dipBypass: hot.why } : {}) })
       });
       const j = await r.json();
       const retry = (ans, frac) => {
@@ -9394,9 +9438,10 @@ function rejScan() {
       for (const [pc, lots] of [[null, 1], [100, null], [50, null]]) {
         const b = document.createElement('button');
         b.className = 'qb'; b.textContent = lots ? 'B' + lots : 'B' + pc;
-        b.onclick = () => quickAction(b, slot, 'buy', pc, lots);
+        b.onclick = () => dipBuy(b, slot, pc, lots);
         box.appendChild(b);
       }
+      markHot(slot, 'rejected dip');
       document.getElementById('buyAlert').style.display = 'block';
       beep(1480, 4, `buy alert: ${o.tradingsymbol} dip snapped back`, 'hot10');
       phone(`BUY ALERT ${o.tradingsymbol}`, `fell ${fall.toFixed(1)}% and snapped back`, 'ba:' + slot);
