@@ -6,6 +6,7 @@ The rules (from the FY26 tradebook), enforced by `ruleGuard.js`. Every number is
 |---|---|---|
 | Losing trades **in a row** (across all symbols, from Kite's order book) | 3 | everything open squared off at once, then NSE + BSE F&O kill switch |
 | Give-back from peak: day P&L (Kite positions) falls `givebackFromPeak` below the day's peak, once the peak reached `givebackArmAt` | ₹10,000 below a peak of ₹5,000+ | everything open squared off, then NSE + BSE F&O kill switch |
+| Trades closed in a day (round trips, Kite-app trades included) | 10 (`maxTradesKill`) | everything open squared off, then NSE + BSE F&O kill switch |
 | Losing trades in a day (any, not only in a row) | 2 | day stops |
 | Entry orders a day (freeze chunks of one click = 1) | 10 | day stops at 10; an 11th from the Kite app is squared off |
 | Daily loss | 10% of capital | day stops, open F&O longs squared off |

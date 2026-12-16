@@ -54,6 +54,7 @@ const DEFAULTS = {
     dayLossPctOfCapital: 10,
     givebackFromPeak: 10000,     // 16/12/2026: once the day peaked >= givebackArmAt, kill when P&L falls this far below the peak (0 = off)
     givebackArmAt: 5000,
+    maxTradesKill: 10,           // 16/12/2026: 10th closed round trip of the day -> square off + kill F&O (0 = off)
     capitalOverride: 0,          // > 0 uses this instead of Kite's opening balance
     noBiggerAfterLoss: false,       // OFF 10/12/2026 -- the size is the user's
     halfSizeAfterGreenDay: false,   // OFF 10/12/2026 -- no size cut, ever
@@ -242,6 +243,9 @@ function evaluate({ day, pnl, capital, prevGreen, cfg, peak = null }) {
         breaches.push({ code: 'losses', text: `${losses.length} losing trades today (limit ${cfg.maxLosingTrades})` });
     if (limit != null && pnl <= -limit)
         breaches.push({ code: 'dayloss', text: `day P&L ₹${pnl} is past -₹${limit} (${cfg.dayLossPctOfCapital}% of ₹${capital})`, squareOffAll: true });
+    // MAX TRADES (16/12/2026: "max 10 trades"): closed round trips, Kite-app trades included
+    if (cfg.maxTradesKill > 0 && day.trades.length >= cfg.maxTradesKill)
+        breaches.push({ code: 'trades', text: `${day.trades.length} trades closed today (limit ${cfg.maxTradesKill})`, squareOffAll: true });
     // GIVE-BACK FROM PEAK (16/12/2026: +30.2k at 09:53, ended -15.0k)
     if (cfg.givebackFromPeak > 0 && peak != null && peak >= cfg.givebackArmAt && pnl <= peak - cfg.givebackFromPeak)
         breaches.push({ code: 'giveback', text: `day P&L ₹${pnl} is ₹${Math.round(peak - pnl)} below today's peak ₹${Math.round(peak)} (limit ₹${cfg.givebackFromPeak})`, squareOffAll: true });
