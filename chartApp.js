@@ -1628,6 +1628,15 @@ const GUARD_DEFAULTS = {
     greenTrail: true,
     greenTrailPct: 5,
     /*
+    ROOM (16/12/2026). On 16/12 SENSEX 82500PE (entry 21.10) touched +5.2%,
+    the stop jumped to 22.15 with the price at 22.2, the price fell back
+    under it in the same second and the trade was sold at 21.75 -- a
+    profit trade cut by its own trail. So the first lock waits until the
+    price is this many % ABOVE the lock level (5% + 2% = about +7.1%).
+    0 = the old behaviour.
+    */
+    greenTrailRoomPct: 2,
+    /*
     CANDLE TRAIL (15/12/2026, asked for: "tailing sl on off shall place the
     trailing sl below last candles low -1 tick"). Separate from the green
     trail. ON: the stop sits one tick under the LOW of the last completed 1m
@@ -7982,7 +7991,8 @@ async function maybeGreenTrail(token, ltp) {
 
     if (!g.armed) {
         const lockAt = entry * (1 + pct / 100);
-        if (!(ltp > lockAt)) return;
+        const room = Number(s.greenTrailRoomPct) >= 0 ? Number(s.greenTrailRoomPct) : 2;
+        if (!(ltp > lockAt * (1 + room / 100))) return;   // stop must sit with room under the price
         const want = roundDownToTick(lockAt);
         const bars = minBarsFromSec(t, 1);
         g.lastBar = bars.length ? bars[bars.length - 1].time : 0;   // the next closed candle is the first to count
