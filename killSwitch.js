@@ -342,6 +342,9 @@ function pageToggles(arg) {
                 // (always ticked) checkboxes in the DOM while the Kill switch tab shows
                 const rows = [...document.querySelectorAll(c)]
                     .filter(r => r.offsetParent !== null && rx.test(r.innerText || ''))
+                    // one segment per row: a box around several rows could hold the
+                    // label of a killed (toggle-less) segment plus one other toggle
+                    .filter(r => ((r.innerText || '').match(/\b(NSE|BSE)\b/g) || []).length <= 1)
                     .sort((a, b) => (a.innerText || '').length - (b.innerText || '').length);
                 for (const r of rows.slice(0, 50)) {
                     const ts = r.querySelectorAll(tsel);
@@ -349,7 +352,14 @@ function pageToggles(arg) {
                 }
             }
         }
-        if (!found) { out[seg] = null; continue; }
+        if (!found) {
+            // 16/12 live: once a segment is killed, its row stays on the Kill switch
+            // tab but the toggle is gone (re-enable locked for 12h) -> 'gone' = OFF
+            const labelled = [...document.querySelectorAll('div, li, tr, label, p, span')]
+                .some(e => e.offsetParent !== null && e.children.length < 8 && rx.test(e.innerText || ''));
+            out[seg] = labelled ? 'gone' : null;
+            continue;
+        }
         if (seg === clickSeg) {
             // a hidden checkbox inside a styled switch: click its label/parent
             const target = found.offsetParent === null && found.parentElement ? found.parentElement : found;
@@ -365,7 +375,7 @@ async function readStates(page) {
         segs: SEGMENTS, toggleSels: TOGGLE_SELECTORS, containers: ROW_CONTAINERS, clickSeg: null,
     });
     const out = {};
-    for (const [k, v] of Object.entries(raw)) out[k] = v == null ? null : (CHECKED_MEANS_ACTIVE ? v : !v);
+    for (const [k, v] of Object.entries(raw)) out[k] = v == null ? null : v === 'gone' ? false : (CHECKED_MEANS_ACTIVE ? v : !v);
     return out;
 }
 
