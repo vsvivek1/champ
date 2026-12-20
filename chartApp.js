@@ -1648,12 +1648,16 @@ const GUARD_DEFAULTS = {
     /*
     PROFIT LOCK (21/12/2026, the user's words: "if its more than 30% profit
     trail sl to 20%"). Gain over profitLockAt %: the stop goes to entry +
-    profitLockTo %. No question asked, once per trade, only ever up. So a
-    stop dragged down by hand after that is left alone. Needs the guard ON.
+    profitLockTo %. Then ("each 20 % then up , 10 % sl trail") every further
+    profitLockStep % moves the stop again, the same gap behind: +30 -> +20,
+    +50 -> +40, +70 -> +60. Step 0 = the first move only. No question asked,
+    once per step, only ever up. So a stop dragged down by hand is left
+    alone until the next step. Needs the guard ON.
     */
     profitLock: true,
     profitLockAt: 30,
     profitLockTo: 20,
+    profitLockStep: 20,
     lockAsk: true,        // ask to lock profit as the rungs are reached
     lockFrom: 10,         // first rung, % above entry
     lockStep: 5,          // a rung every this many %
@@ -1844,6 +1848,7 @@ function readGuardSettings() {
         if (!(s.profitLockTo > 0 && s.profitLockTo < s.profitLockAt && s.profitLockAt <= 500)) {
             s.profitLockAt = def.profitLockAt; s.profitLockTo = def.profitLockTo;
         }
+        if (!(s.profitLockStep >= 0 && s.profitLockStep <= 500)) s.profitLockStep = def.profitLockStep;
         s.timeStop = s.timeStop !== false;
         s.timeStop1On = s.timeStop1On !== false;
         s.bookTarget = s.bookTarget === true;
@@ -7988,24 +7993,29 @@ async function maybeCandleTrail(token, ltp) {
 }
 
 /* THE PROFIT LOCK -- see profitLock in GUARD_DEFAULTS. */
-const profitLockDone = new Map();   // token -> entry price already handled
+const profitLockDone = new Map();   // token -> { entry, rung } last step handled
 async function maybeProfitLock(token, ltp) {
     const s = readGuardSettings();
     if (!s.profitLock) return;
     const t = Number(token);
     const entry = actualBuyPriceByToken.get(t);
     if (!(entry > 0) || !(ltp > 0)) return;
-    if (profitLockDone.get(t) === entry) return;
     if (!(ltp > entry * (1 + s.profitLockAt / 100))) return;
     if (exitInProgressByToken.has(t) || trailInProgress.has(t)) return;   // next tick tries again
-    const want = roundDownToTick(entry * (1 + s.profitLockTo / 100));
+    const gain = ((ltp - entry) / entry) * 100;
+    const step = s.profitLockStep;
+    const rung = s.profitLockAt + (step > 0 ? Math.floor((gain - s.profitLockAt) / step + 1e-9) * step : 0);
+    const done = profitLockDone.get(t);
+    if (done && done.entry === entry && done.rung >= rung) return;
+    const lockTo = +(rung - (s.profitLockAt - s.profitLockTo)).toFixed(2);
+    const want = roundDownToTick(entry * (1 + lockTo / 100));
     const inst = instByToken.get(t);
     const sym = (inst && inst.tradingsymbol) || String(t);
-    profitLockDone.set(t, entry);
+    profitLockDone.set(t, { entry, rung });
     trailInProgress.add(t);
     try {
-        const r = await raiseStopTo(t, want, { ltp, tag: 'PROFIT LOCK', step: { profitLock: s.profitLockTo } });
-        console.log(`\u{1F512} PROFIT LOCK ${sym}: +${(((ltp - entry) / entry) * 100).toFixed(1)}% \u2014 stop to entry +${s.profitLockTo}% = ${want}`
+        const r = await raiseStopTo(t, want, { ltp, tag: 'PROFIT LOCK', step: { profitLock: lockTo } });
+        console.log(`\u{1F512} PROFIT LOCK ${sym}: +${gain.toFixed(1)}% \u2014 stop to entry +${lockTo}% = ${want}`
             + (r.ok ? ` (was ${r.prev == null ? '\u2014' : r.prev}, ${r.moved} SL moved)${r.failed ? ` [exchange refused: ${r.failed}]` : ''}` : ` \u2014 ${r.why}`));
         if (r.ok) broadcast({ type: 'green_trail', token: t, tradingsymbol: sym, stage: 'profitLock', stop: want, ltp });
     } finally { trailInProgress.delete(t); }
@@ -10708,9 +10718,12 @@ async function main() {
         if (req.body && req.body.greenTrail != null) s.greenTrail = !!req.body.greenTrail;
         if (req.body && req.body.candleTrail != null) s.candleTrail = !!req.body.candleTrail;
         if (req.body && req.body.profitLock != null) s.profitLock = !!req.body.profitLock;
-        for (const k of ['profitLockAt', 'profitLockTo']) if (req.body && req.body[k] != null) s[k] = Number(req.body[k]);
+        for (const k of ['profitLockAt', 'profitLockTo', 'profitLockStep']) if (req.body && req.body[k] != null) s[k] = Number(req.body[k]);
         if (!(s.profitLockTo > 0 && s.profitLockTo < s.profitLockAt && s.profitLockAt <= 500)) {
             return res.status(400).json({ error: `profitLockTo (${s.profitLockTo}) must be above 0 and under profitLockAt (${s.profitLockAt}, max 500)` });
+        }
+        if (!(s.profitLockStep >= 0 && s.profitLockStep <= 500)) {
+            return res.status(400).json({ error: 'profitLockStep must be 0 (first move only) to 500' });
         }
         for (const k of ['lockFrom', 'lockStep', 'lockBehind']) {
             if (!(req.body && req.body[k] != null)) continue;
@@ -10882,10 +10895,11 @@ async function main() {
                     id: 'profitLock', order: 2.5, name: 'profit lock',
                     on: s.profitLock === true,
                     num: [{ k: 'profitLockAt', v: s.profitLockAt, unit: '% reached', max: 500 },
-                          { k: 'profitLockTo', v: s.profitLockTo, unit: '% locked', max: 499 }],
+                          { k: 'profitLockTo', v: s.profitLockTo, unit: '% locked', max: 499 },
+                          { k: 'profitLockStep', v: s.profitLockStep, unit: '% step', max: 500 }],
                     sells: 'nothing — moves the stop',
-                    when: `profit passes +${s.profitLockAt}%: stop goes to entry +${s.profitLockTo}%`,
-                    note: 'by itself, once per trade, only up',
+                    when: `profit passes +${s.profitLockAt}%: stop goes to entry +${s.profitLockTo}%${s.profitLockStep > 0 ? `, then again every +${s.profitLockStep}%, ${s.profitLockAt - s.profitLockTo}% behind` : ''}`,
+                    note: 'by itself, once per step, only up',
                 }),
                 row({
                     id: 'lockAsk', order: 3, name: 'ask me to lock profit',
