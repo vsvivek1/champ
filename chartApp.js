@@ -1645,6 +1645,15 @@ const GUARD_DEFAULTS = {
     Switch: candleTrail (the page's C-TRAIL chip). Needs the guard ON.
     */
     candleTrail: false,
+    /*
+    PROFIT LOCK (21/12/2026, the user's words: "if its more than 30% profit
+    trail sl to 20%"). Gain over profitLockAt %: the stop goes to entry +
+    profitLockTo %. No question asked, once per trade, only ever up. So a
+    stop dragged down by hand after that is left alone. Needs the guard ON.
+    */
+    profitLock: true,
+    profitLockAt: 30,
+    profitLockTo: 20,
     lockAsk: true,        // ask to lock profit as the rungs are reached
     lockFrom: 10,         // first rung, % above entry
     lockStep: 5,          // a rung every this many %
@@ -1831,6 +1840,10 @@ function readGuardSettings() {
         if (!(s.lockFrom > 0 && s.lockFrom <= 200)) s.lockFrom = def.lockFrom;
         if (!(s.lockStep > 0 && s.lockStep <= 100)) s.lockStep = def.lockStep;
         if (!(s.lockBehind > 0 && s.lockBehind < s.lockFrom)) s.lockBehind = def.lockBehind;
+        s.profitLock = s.profitLock !== false;
+        if (!(s.profitLockTo > 0 && s.profitLockTo < s.profitLockAt && s.profitLockAt <= 500)) {
+            s.profitLockAt = def.profitLockAt; s.profitLockTo = def.profitLockTo;
+        }
         s.timeStop = s.timeStop !== false;
         s.timeStop1On = s.timeStop1On !== false;
         s.bookTarget = s.bookTarget === true;
@@ -7974,6 +7987,30 @@ async function maybeCandleTrail(token, ltp) {
     } finally { trailInProgress.delete(t); }
 }
 
+/* THE PROFIT LOCK -- see profitLock in GUARD_DEFAULTS. */
+const profitLockDone = new Map();   // token -> entry price already handled
+async function maybeProfitLock(token, ltp) {
+    const s = readGuardSettings();
+    if (!s.profitLock) return;
+    const t = Number(token);
+    const entry = actualBuyPriceByToken.get(t);
+    if (!(entry > 0) || !(ltp > 0)) return;
+    if (profitLockDone.get(t) === entry) return;
+    if (!(ltp > entry * (1 + s.profitLockAt / 100))) return;
+    if (exitInProgressByToken.has(t) || trailInProgress.has(t)) return;   // next tick tries again
+    const want = roundDownToTick(entry * (1 + s.profitLockTo / 100));
+    const inst = instByToken.get(t);
+    const sym = (inst && inst.tradingsymbol) || String(t);
+    profitLockDone.set(t, entry);
+    trailInProgress.add(t);
+    try {
+        const r = await raiseStopTo(t, want, { ltp, tag: 'PROFIT LOCK', step: { profitLock: s.profitLockTo } });
+        console.log(`\u{1F512} PROFIT LOCK ${sym}: +${(((ltp - entry) / entry) * 100).toFixed(1)}% \u2014 stop to entry +${s.profitLockTo}% = ${want}`
+            + (r.ok ? ` (was ${r.prev == null ? '\u2014' : r.prev}, ${r.moved} SL moved)${r.failed ? ` [exchange refused: ${r.failed}]` : ''}` : ` \u2014 ${r.why}`));
+        if (r.ok) broadcast({ type: 'green_trail', token: t, tradingsymbol: sym, stage: 'profitLock', stop: want, ltp });
+    } finally { trailInProgress.delete(t); }
+}
+
 /* THE GREEN TRAIL -- see greenTrail in GUARD_DEFAULTS. */
 const greenTrailState = new Map();   // token -> { entry, armed, lastBar }
 async function maybeGreenTrail(token, ltp) {
@@ -9178,6 +9215,7 @@ async function guardOnTick(token, ltp) {
     await maybeTrail(token, ltp);
     await maybeGreenTrail(token, ltp);
     await maybeCandleTrail(token, ltp);
+    await maybeProfitLock(token, ltp);
 
     // AFTER maybeTrail on purpose: if the ladder has already carried the stop
     // past the rung, there is nothing left to ask and the rung retires silently
@@ -9404,6 +9442,7 @@ async function guardOnOrderUpdate(u) {
             // and the next trade on this strike starts its ladder from scratch
             lockAskByToken.delete(token);
             lockRungByToken.delete(token);
+            profitLockDone.delete(Number(token));
             breachLevelByToken.delete(token); // the next trade freezes its own level
             breachSymbolByToken.delete(token);
             trailByToken.delete(token);       // the next trade reads its own levels
@@ -10668,6 +10707,11 @@ async function main() {
         if (req.body && req.body.lockAsk != null) s.lockAsk = !!req.body.lockAsk;
         if (req.body && req.body.greenTrail != null) s.greenTrail = !!req.body.greenTrail;
         if (req.body && req.body.candleTrail != null) s.candleTrail = !!req.body.candleTrail;
+        if (req.body && req.body.profitLock != null) s.profitLock = !!req.body.profitLock;
+        for (const k of ['profitLockAt', 'profitLockTo']) if (req.body && req.body[k] != null) s[k] = Number(req.body[k]);
+        if (!(s.profitLockTo > 0 && s.profitLockTo < s.profitLockAt && s.profitLockAt <= 500)) {
+            return res.status(400).json({ error: `profitLockTo (${s.profitLockTo}) must be above 0 and under profitLockAt (${s.profitLockAt}, max 500)` });
+        }
         for (const k of ['lockFrom', 'lockStep', 'lockBehind']) {
             if (!(req.body && req.body[k] != null)) continue;
             const v = Number(req.body[k]);
@@ -10817,7 +10861,7 @@ async function main() {
            happen. Only the resting exchange SL, the trigger lines and your
            own hands are left. (04/12/2026) */
         const gOn = s.guardOn !== false;
-        const GUARD_DRIVEN = new Set(['partial', 'trail', 'lockAsk', 'timeStop1On', 'timeStop', 'bookTarget', 'breach', 'hardEnforce']);
+        const GUARD_DRIVEN = new Set(['partial', 'trail', 'profitLock', 'lockAsk', 'timeStop1On', 'timeStop', 'bookTarget', 'breach', 'hardEnforce']);
         const exits = [
                 row({
                     id: 'partial', order: 1, name: 'partial at the resistance',
@@ -10833,6 +10877,15 @@ async function main() {
                     on: s.trail === true, sells: 'nothing — moves the stop',
                     when: 'price clears a resistance rung by the option\'s own 1-minute median range',
                     note: 'the only exit that lets a winner run. Must be ON whenever book target is OFF, or nothing books the win',
+                }),
+                row({
+                    id: 'profitLock', order: 2.5, name: 'profit lock',
+                    on: s.profitLock === true,
+                    num: [{ k: 'profitLockAt', v: s.profitLockAt, unit: '% reached', max: 500 },
+                          { k: 'profitLockTo', v: s.profitLockTo, unit: '% locked', max: 499 }],
+                    sells: 'nothing — moves the stop',
+                    when: `profit passes +${s.profitLockAt}%: stop goes to entry +${s.profitLockTo}%`,
+                    note: 'by itself, once per trade, only up',
                 }),
                 row({
                     id: 'lockAsk', order: 3, name: 'ask me to lock profit',
