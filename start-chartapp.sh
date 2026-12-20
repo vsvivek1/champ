@@ -2,6 +2,8 @@
 # Start the live chartApp at 09:00, Monday to Friday (cron, 21/12/2026).
 # Already running live: leave it alone, never restart it in the middle of a trade.
 # Not running, or running without the live flags (mock): start it live.
+# No Kite login yet: the app exits and PM2 tries again, at most every 15 seconds,
+# so it comes up by itself soon after the day's login is done.
 # --dry-run prints what it would do and starts nothing.
 export PATH=/home/think-vivek/.nvm/versions/node/v20.20.2/bin:/usr/local/bin:/usr/bin:/bin
 cd /home/think-vivek/champ || exit 1
@@ -20,7 +22,7 @@ if [ "$state" = live ]; then say "chartApp is already running live, left alone";
 say "chartApp is $state, starting it live"
 [ "$1" = --dry-run ] && exit 0
 [ "$state" != absent ] && pm2 delete chartApp >/dev/null
-pm2 start chartApp.js --name chartApp -- --live --i-mean-it >/dev/null || { say "pm2 start FAILED"; exit 1; }
+pm2 start chartApp.js --name chartApp --exp-backoff-restart-delay=100 -- --live --i-mean-it >/dev/null || { say "pm2 start FAILED"; exit 1; }
 
 for i in $(seq 1 30); do
   sleep 10
