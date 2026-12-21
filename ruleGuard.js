@@ -216,7 +216,7 @@ Pure. Everything the gate and the monitor need, from one snapshot.
 */
 function evaluate({ day, pnl, capital, prevGreen, cfg, peak = null }) {
     const losses = day.trades.filter(t => t.pnl < 0);
-    const limit = capital > 0 ? +(capital * cfg.dayLossPctOfCapital / 100).toFixed(0) : null;
+    const limit = capital > 0 && cfg.dayLossPctOfCapital > 0 ? +(capital * cfg.dayLossPctOfCapital / 100).toFixed(0) : null;
     const lastTrade = day.trades[day.trades.length - 1] || null;
     const lastLoss = lastTrade && lastTrade.pnl < 0 ? lastTrade : null;
     const halfSize = cfg.halfSizeAfterGreenDay && (prevGreen === true || (prevGreen == null && cfg.unknownPrevDayIsGreen));

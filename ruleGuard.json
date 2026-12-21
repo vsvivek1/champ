@@ -1,10 +1,10 @@
 {
   "enabled": true,
   "maxLosingTrades": 99,
-  "maxLossStreak": 3,
+  "maxLossStreak": 0,
   "maxEntries": 99,
-  "dayLossPctOfCapital": 10,
-  "givebackFromPeak": 10000,
+  "dayLossPctOfCapital": 0,
+  "givebackFromPeak": 0,
   "givebackArmAt": 5000,
   "maxTradesKill": 10,
   "capitalOverride": 0,

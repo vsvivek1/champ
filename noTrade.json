@@ -74,7 +74,7 @@
   "countFromDate": "2026-12-08",
   "noRefuse": true,
   "quickBuyPct": 99,
-  "lossBreakHard": true,
+  "lossBreakHard": false,
   "lossBreakPct": 10,
   "startCapital": 0,
   "vwapHard": true
