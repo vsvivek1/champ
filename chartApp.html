@@ -1131,6 +1131,8 @@
              padding:7px 12px; text-align:center; font-weight:800; font-size:15px;
              letter-spacing:.3px; line-height:1.5; pointer-events:none; }
   #hardBan.on { display:block; }
+  #hardBan a.paperGo { pointer-events:auto; display:inline-block; margin-top:4px; padding:3px 12px;
+             border-radius:6px; background:#1e3a5f; color:#cfe6ff; text-decoration:none; font-size:14px; }
   #hardBan.lock { background:#4a0d16; color:#ffd4da; border-bottom:3px solid var(--red); }
   #hardBan.brk { background:#2a1f00; color:#ffd54f; border-bottom:3px solid #ffb300; }
   #review .rvCount { font:800 16px/1.2 system-ui,sans-serif; color:var(--amber,#ffc857); margin:8px 0 2px;
@@ -7698,7 +7700,10 @@ function paintHardBan() {
   if (left > 0) lines.push(`\u23F8 PAUSE BETWEEN TRADES \u2014 ${mmss(left)} left`
     + (breakWhyTxt ? ` \u00b7 ${breakWhyTxt}` : '') + '. Hands off the keyboard.');
   el.className = lines.length ? ('on ' + (capLocked ? 'lock' : 'brk')) : '';
-  document.getElementById('hardBanTxt').innerHTML = lines.map(esc).join('<br>');
+  // locked out on the live app: offer the paper book (chartPaper, port 3457, Rs 1 lakh)
+  const paper = location.port == '3456' && ((lossLock && lossLock.hit) || capLocked)
+    ? `<br><a class="paperGo" href="http://${location.hostname}:3457/" target="_blank">\u{1F9EA} PRACTICE ON PAPER \u2014 \u20b91,00,000 mock capital, no real orders</a>` : '';
+  document.getElementById('hardBanTxt').innerHTML = lines.map(esc).join('<br>') + paper;
 }
 function breakLeft() { return Math.max(0, Math.ceil((breakUntilMs - Date.now()) / 1000)); }
 function breakOnNow() { return breakLeft() > 0; }
