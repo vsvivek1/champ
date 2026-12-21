@@ -11445,6 +11445,25 @@ async function main() {
         res.json({ autoRun: autoRunState(), channel, ...out });
     });
 
+    /* every sound the page makes, with its reason (21/12/2026: "why sound
+       reason?? its not logged properly"). One line per beep in beepLog.jsonl. */
+    const BEEP_FILE = dataFile('beepLog.jsonl');
+    app.post('/api/beepLog', (req, res) => {
+        const b = req.body || {};
+        const row = { at: new Date().toISOString(), t: dayjs().format('HH:mm:ss'),
+                      why: String(b.why || 'no reason').slice(0, 300),
+                      off: b.off || null, silent: !!b.silent };
+        try { fs.appendFileSync(BEEP_FILE, JSON.stringify(row) + '\n'); } catch (e) { }
+        res.json({ ok: true });
+    });
+    app.get('/api/beepLog', (req, res) => {
+        let rows = [];
+        try { rows = fs.readFileSync(BEEP_FILE, 'utf8').trim().split('\n').filter(Boolean).map(l => JSON.parse(l)); } catch (e) { }
+        const day = req.query.date || dayjs().format('YYYY-MM-DD');
+        rows = rows.filter(r => r.at && dayjs(r.at).format('YYYY-MM-DD') == day).reverse();
+        res.json({ date: day, count: rows.length, rows: rows.slice(0, Math.min(Number(req.query.limit) || 200, 2000)) });
+    });
+
     app.get('/api/lock', (req, res) => res.json(lockInfo()));
 
     // OI short-covering signal: settings, the log, and whether it actually pays

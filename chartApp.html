@@ -7644,7 +7644,7 @@ function handled423(r, d, what, retry) {
   // the server's reading at the instant of the refusal beats the last poll
   if (d.autoRun) paintAutoRun(d.autoRun);
   msg('⛔ ' + (d.error || `${what} blocked`) + ` — ${autoRunText()}`);
-  if (hasImpulse(d.blockers)) { try { sosBeep(); } catch (e) { } }
+  if (hasImpulse(d.blockers)) { try { sosBeep('impulsive click \u2014 ' + (d.error || `${what} blocked`)); } catch (e) { } }
   showBlockModal(what, d.blockers || null, d.confirm || null, retry);
   if (d.lock) applyLock(d.lock);
   refreshGate();
@@ -8637,8 +8637,10 @@ the browser is still holding the audio context made NO sound, so that row is
 marked and the badge turns red -- otherwise the log would read like you had
 been told something you never heard.
 */
-const BEEP_LOG_MAX = 10;
-const beepHist = [];              // newest first
+const BEEP_LOG_MAX = 50;
+// kept in sessionStorage so a reload does not wipe why the last sounds came
+const BEEP_LOG_KEY = 'chartBeepLog';
+const beepHist = (() => { try { return JSON.parse(sessionStorage.getItem(BEEP_LOG_KEY) || '[]') || []; } catch (e) { return []; } })();
 let beepFreshAt = 0;
 
 function beepHHmmss(t) {
@@ -8685,15 +8687,25 @@ off = why there was no sound:
           was still holding the audio.
 */
 function beepWhy(why, off) {
-  if (!why) return;
+  // a sound with no reason is the bug the user hit: log it anyway, never drop it
+  if (!why) why = 'reason not given by the code (please report)';
   // audioCtx not running = the reason is real but nothing was heard
   const silent = !off && (!audioCtx || audioCtx.state != 'running');
   beepHist.unshift({ t: Date.now(), why: String(why), silent, off: off || null });
   if (beepHist.length > BEEP_LOG_MAX) beepHist.length = BEEP_LOG_MAX;
+  try { sessionStorage.setItem(BEEP_LOG_KEY, JSON.stringify(beepHist)); } catch (e) { }
   if (!off) beepFreshAt = Date.now();          // only a real sound blinks
   paintBeepMic();
-  if (Date.now() - lastMsgAt < 1200) return;   // a fuller line is already up
-  msg((off ? '🔕 ' : '🔔 beep: ') + why);
+  const silent2 = beepHist[0].silent;
+  // server copy: beepLog.jsonl, GET /api/beepLog
+  try { fetch('/api/beepLog', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ why: String(why), off: off || null, silent: silent2 }) }).catch(() => { }); } catch (e) { }
+  const line = (off ? '🔕 ' : '🔔 beep: ') + why;
+  if (Date.now() - lastMsgAt >= 1200) { msg(line); return; }
+  // a fuller line is already up: keep it on screen, but still log the reason
+  const keep = document.getElementById('msg') && document.getElementById('msg').textContent;
+  msg(line);
+  const el = document.getElementById('msg'); if (el && keep) el.textContent = keep;
 }
 (function wireBeepMic() {
   const el = document.getElementById('beepMic');

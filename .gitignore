@@ -71,3 +71,5 @@ mock-warnLog.prev.jsonl
 # ruleGuard / killSwitch runtime files
 ruleGuardState.json
 killSwitchDebug/
+beepLog.jsonl
+mock-beepLog.jsonl
