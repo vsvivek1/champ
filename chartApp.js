@@ -2595,8 +2595,13 @@ function lossBreak(nt, stats) {
     const capital = fromKite ? dayCap.rs : (Number(s.startCapital) || 0);
     const limit = capital > 0 ? Math.round(capital * pct / 100) : 0;
     const on = s.lossBreakHard !== false;
+    // one-time reset by the user (21/12/2026): count the loss from resetAt;
+    // dayCapital.json then holds the re-based capital and pnlBase
+    const base = fromKite && dayCap.pnlBase != null ? Number(dayCap.pnlBase) : 0;
+    const pnl = +(st.pnl - base).toFixed(2);
     return { on, pct, capital, src: fromKite ? dayCap.src : (capital ? 'startCapital' : null),
-             limit, pnl: st.pnl, hit: on && limit > 0 && st.pnl <= -limit };
+             limit, pnl, dayPnl: st.pnl, resetAt: fromKite ? dayCap.resetAt || null : null,
+             hit: on && limit > 0 && pnl <= -limit };
 }
 
 function lockInfo() {
