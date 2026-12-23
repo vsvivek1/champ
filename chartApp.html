@@ -2056,7 +2056,7 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
   </section>
 
   <!-- band 3, right: the watchers. Alert only -- the 05/11 coil shape and
-       the bounce/break setup scanner. Neither places an order from here. -->
+       the break setup scanner. Neither places an order from here. -->
   <section class="acard" id="acCoil">
   <div id="coilBox">
     <div class="hd"><b>FAMILIAR SETUP &mdash; the 05/11 coil</b>
@@ -2119,7 +2119,7 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
       </div>
       <div class="sechd">SETUP ALERTS</div>
       <div class="orderctl">
-        <label title="watch the charted strikes for bounce / break setups"><input id="suEnabled" type="checkbox"> on</label>
+        <label title="watch the charted strikes for break setups"><input id="suEnabled" type="checkbox"> on</label>
         <label>min <input id="suRR" type="number" step="0.1" min="0" max="10" style="width:52px">R</label>
         <label>≥<input id="suTouch" type="number" step="1" min="1" max="5" style="width:42px"> touches</label>
         <label>cooldown <input id="suCool" type="number" step="1" min="0" max="240" style="width:48px">m</label>
@@ -10007,7 +10007,7 @@ async function loadRules() {
   /* 5. who may skip what */
   const wv = d.waivers || {};
   out.push(rSec(5, 'WHO MAY SKIP A CHECK',
-    'A few setups are DEFINED by the very thing a check vetoes (a bounce is defined by a red candle). For those, that one check still shows but does not block.',
+    'A few setups are DEFINED by the very thing a check vetoes (a hold of the low is defined by red candles). For those, that one check still shows but does not block.',
     Object.keys(wv).map(k =>
       `<div class="grow"><span class="soft">setup</span><div class="gtxt"><b>${esc(k)}</b>`
       + `<div class="gwv">may skip: ${esc(wv[k].join(', '))}</div></div></div>`).join('')
@@ -10582,7 +10582,7 @@ function paintAuto(d) {
     [cfg.index || '?',
       cfg.offset == 'auto' ? 'auto strike' : (cfg.offset != null ? cfg.offset + ' away' : ''),
     ].filter(Boolean).join(' ')
-    + (d.headless ? '' : ' · page open, so bounce/break are yours to click');
+    + (d.headless ? '' : ' · page open, so break is yours to click');
 
   const nx = d.nextEntryInSec || 0;
   /*

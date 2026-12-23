@@ -12,14 +12,13 @@ Read from autoPilot.js, autoTrade.json, setupAlerts.json, noTrade.json.
 ## Setup that can start a buy (one of these, on the charted CE/PE)
 | Kind | Condition |
 |---|---|
-| break | 1m candle closes 0.5% above a resistance (1+ touches), the candle before closed below it, AND volume is 1.5x the average or more, AND OI is down 5%+ in 3 min |
+| break | 1m candle closes 0.5% above a resistance (2+ touches), the candle before closed below it, AND volume is 1.5x the average or more, AND OI is down 5%+ in 3 min |
 | dayhigh | 1m candle closes over the day high, the candle before closed at or under it, AND OI is down 5%+ in 3 min |
 | hourhigh | 1m candle closes over the previous hourly candle's high (09:15-10:15 and so on, so from 10:16), volume 1.5x average, AND OI is down 5%+ in 3 min |
 | speedgreen | option moving 2x its own pace, the running minute is green, AND OI is down 5%+ in 3 min |
 | holdlow | 3+ red candles in a row, their lowest low holds for 3 minutes, OI is down 5%+ over the hold, AND the last hold bar has more volume than the hold bars before it |
 | shortcover | green candle, price up 1%+ and OI down 5%+ over 5 min |
 | coil | coil release from coilWatch (coilWatch.json is OFF now, so this never comes) |
-| bounce | NOT enabled (not in `kinds`) |
 
 ## Checks after a setup (it skips if any fails)
 | Check | Rule |

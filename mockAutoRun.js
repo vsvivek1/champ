@@ -278,8 +278,8 @@ function simulate({ bars, entryMin, entry, stop, target }) {
 
 async function run() {
     const auto = readJson(AUTO_FILE, {});
-    const kinds = auto.kinds || ['bounce', 'break', 'coil', 'speedgreen', 'holdlow'];
-    const levelKinds = auto.levelKinds || ['bounce', 'break'];
+    const kinds = auto.kinds || ['break', 'coil', 'speedgreen', 'holdlow'];
+    const levelKinds = auto.levelKinds || ['break'];
     const minTouches = auto.minTouches ?? 2;
     const maxPerDay = auto.maxTradesPerDay ?? 6, maxOpen = auto.maxOpen ?? 1;
     const gapMin = auto.minGapMin ?? 3, lots = LOTS || auto.maxLots || 4;

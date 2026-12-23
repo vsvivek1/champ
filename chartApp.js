@@ -6840,7 +6840,7 @@ no order call in this whole block, by design. It watches the charted
 option tokens for the two price setups the backtest actually paid for and
 tells you, with the plan already worked out: stop, partial, R.
 
-  bounce -- the bar wicked into a support and closed back above it
+  (bounce, a wick into a support, was removed on 23/12/2026 by the user)
   break  -- the bar closed 0.5% clear of a resistance the previous bar
             was still under
 
@@ -6855,7 +6855,7 @@ opens a new minute.
 const SETUP_FILE = path.join(__dirname, 'setupAlerts.json');
 const SETUP_LOG_FILE = dataFile('setupLog.json');
 /* every setup kind the detectors can emit -- one list, so the validators agree */
-const SETUP_KINDS = ['bounce', 'break', 'coil', 'speedgreen', 'holdlow', 'shortcover', 'dayhigh', 'hourhigh'];
+const SETUP_KINDS = ['break', 'coil', 'speedgreen', 'holdlow', 'shortcover', 'dayhigh', 'hourhigh'];
 
 const SETUP_DEFAULTS = {
     enabled: true,
@@ -6886,16 +6886,6 @@ const SETUP_DEFAULTS = {
     */
     minRRByKind: { speedgreen: 1.2 },
     minTouches: 1,       // raise to 2 once there is a multi-day sample
-    // bounce bar's volume must be at least this many times the average
-    // volume of all completed bars before it -- a bounce nobody bought is
-    // just a wick (18/11/2026, user's own instruction)
-    bounceVolMult: 1.2,
-    // flat-OI block on bounce (18/11/2026, user's own instruction): the
-    // signal bar's |OI change| must be at least this fraction of the
-    // strike's own median per-minute |OI change| today. Volume with no OI
-    // change is churn -- nobody opened a position behind the bounce. No OI
-    // data yet -> does not block.
-    bounceOiMult: 0.25,
     breakClearPct: 0.5,  // how far past the level the close must be
     /*
     THE RANGE BREAKOUT THAT OPENS EVERY VETO (10/12/2026, the user's
@@ -7248,38 +7238,10 @@ async function checkSetups(token, ltp) {
         return +(((a.oi - b.oi) / b.oi) * 100).toFixed(2);
     };
     const oiFalling = (atMin, back) => { const d = oiChg(atMin, back); return d != null && d <= -cfg.oiFallPct; };
-    const sup = speedOnly ? null : pickSupport(lv, last.close);
     // average volume of every completed bar before the signal bar
     const avgVol = c.length > 1
         ? c.slice(0, -1).reduce((s, x) => s + (x.volume || 0), 0) / (c.length - 1)
         : 0;
-    /*
-    Flat OI on the signal bar kills the bounce: volume with no OI change is
-    the same contracts going round, nobody opened a position behind the
-    move. "Flat" is judged against this strike's own median per-minute
-    |OI change| today, so a quiet expiry sets its own bar. Too little OI
-    data (early session, restart) does not block.
-    */
-    const oiFlat = (() => {
-        const a = oiSeries.get(Number(token)) || [];
-        const s1 = a.find(r => r.min == min - 1);   // signal bar
-        const s0 = a.find(r => r.min == min - 2);   // bar before it
-        if (!s1 || !s0 || !(s0.oi > 0)) return false;
-        const diffs = [];
-        for (let i = 1; i < a.length; i++)
-            if (a[i].min - a[i - 1].min == 1) diffs.push(Math.abs(a[i].oi - a[i - 1].oi));
-        if (diffs.length < 5) return false;
-        const med = diffs.slice().sort((x, y) => x - y)[Math.floor(diffs.length / 2)];
-        return med > 0 && Math.abs(s1.oi - s0.oi) < cfg.bounceOiMult * med;
-    })();
-    if (sup && sup.touches >= cfg.minTouches
-        && last.low <= sup.price * (1 + cfg.wickPct / 100)
-        && last.close > sup.price && last.close > last.open
-        && (last.volume || 0) >= cfg.bounceVolMult * avgVol
-        && !oiFlat) {
-        hits.push({ kind: 'bounce', level: sup.price, touches: sup.touches,
-            what: `wicked into ${sup.price} (${sup.touches}t) and closed back above at ${last.close}` });
-    }
     const below = speedOnly ? [] : lv.resistances.filter(L => L.price < last.close);
     const R = below[below.length - 1];
     const breakVolOk = avgVol > 0 && (last.volume || 0) >= cfg.breakVolMult * avgVol;
@@ -12099,7 +12061,7 @@ async function main() {
             else if (k == 'firstOrder') next.firstOrder = ['target', 'sl'].includes(b.firstOrder) ? b.firstOrder : null;
             else if (Number.isFinite(Number(b[k]))) next[k] = Number(b[k]);
         }
-        if (!next.kinds.length) return res.status(400).json({ error: 'kinds must include bounce, break and/or coil' });
+        if (!next.kinds.length) return res.status(400).json({ error: 'kinds must include at least one known setup' });
         ap.writeCfg(next);
         console.log(`🤖 autopilot settings updated: ${JSON.stringify(next)}`);
         res.json({ ok: true, cfg: next });
@@ -12190,7 +12152,7 @@ async function main() {
     The user's rule is "whether the chart is on or not, the auto trade must
     happen", and a coil release at 13:37 does not care whether a browser
     tab happens to be open. The autopilot itself still only acts on what is
-    handed to it: bounce/break rows are handed over only when HEADLESS (see
+    handed to it: break rows are handed over only when HEADLESS (see
     checkSetups), while a coil release is handed over always.
     */
     armAutoPilot();

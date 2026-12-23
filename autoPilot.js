@@ -6,7 +6,7 @@ The page is the hand on the BUY button: a human reads the chart, reads the
 NO-TRADE panel, and clicks. Headless, something has to do that, and the
 honest answer is to use the signal the app already computes and already
 logs rather than to invent a second opinion: checkSetups() publishes a
-bounce/break row per minute per charted option with a stop, a partial
+break row per minute per charted option with a stop, a partial
 target, an R multiple and a verdict from the real no-trade gate. The
 autopilot takes the rows that say TAKE.
 
@@ -59,16 +59,16 @@ const DEFAULTS = {
     refuse all of them. Their vetoes are waived in chartApp.js --
     WAIVED_BY_KIND says exactly which ones and what is never waived.
     */
-    kinds: ['bounce', 'break', 'coil', 'speedgreen', 'holdlow', 'shortcover', 'dayhigh', 'hourhigh'],
+    kinds: ['break', 'coil', 'speedgreen', 'holdlow', 'shortcover', 'dayhigh', 'hourhigh'],
     /*
     minTouches is measured against a horizontal level, so it
     only means something for a setup that HAS one. A coil release has no
     level and no touch count -- it is a range expansion off the index, not
-    a bounce off a price. That check is applied to levelKinds only.
+    a break of a price. That check is applied to levelKinds only.
     The honest alternative was to put fake numbers on the coil row so it
     passes; that would have lied to the log as well as to the gate.
     */
-    levelKinds: ['bounce', 'break'],
+    levelKinds: ['break'],
     minTouches: 2,           // a level with one touch is a line, not a level
     maxTradesPerDay: 6,      // after this, the day is over whatever the tape says
     maxOpen: 1,              // positions held at once. 1 = one trade at a time
