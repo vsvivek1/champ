@@ -2561,7 +2561,10 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
   still a hold; trading below it is not, and then the setup is dead. It also needs <b>OI falling 5%+</b> over the hold
   and <b>volume rising</b> (the last hold bar trades more than the hold bars before it).</li>
   <li><b>shortcover</b> &mdash; price up 1%+ while OI falls 5%+ over 5 minutes, on a green candle.</li>
-  <li><b>break</b> now needs <b>volume</b>: the breaking candle trades 1.5x the average or more.</li>
+  <li><b>break</b> now needs <b>volume</b>: the breaking candle trades 1.5x the average or more, <b>and OI down 5%+</b> in 3 min.</li>
+  <li><b>dayhigh</b> &mdash; a candle closes over the day high, with OI down 5%+ in 3 min.</li>
+  <li><b>hourhigh</b> &mdash; a candle closes over the previous hourly candle's high, on 1.5x volume, with OI down 5%+ in 3 min.</li>
+  <li><b>Hard locks</b>: no autopilot buy below VWAP, and none after 10 trades in the day (hand and auto together).</li>
   </ul>
   <b>These two are defined by the very thing some gates veto</b>, so running them through the full gate is not
   caution, it is a contradiction. A speed burst <i>is</i> a steep bar. A base <i>is</i> chop with red bars behind it.

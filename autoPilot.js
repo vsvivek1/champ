@@ -57,7 +57,7 @@ const DEFAULTS = {
     refuse all of them. Their vetoes are waived in chartApp.js --
     WAIVED_BY_KIND says exactly which ones and what is never waived.
     */
-    kinds: ['bounce', 'break', 'coil', 'speedgreen', 'holdlow', 'shortcover'],
+    kinds: ['bounce', 'break', 'coil', 'speedgreen', 'holdlow', 'shortcover', 'dayhigh', 'hourhigh'],
     /*
     minRR and minTouches are measured against a horizontal level, so they
     only mean something for a setup that HAS one. A coil release has no
@@ -363,7 +363,21 @@ function createAutoPilot(deps) {
             10/12/2026, the user's words: "remobve all blocks all vetos only
             warnings". The gate rows are printed in full and the buy goes.
             Set noRefuse false in noTrade.json to bring the refusal back.
+
+            HARD LOCKS (23/12/2026: "total 10 trades", "no buys below vwap").
+            noRefuse turns the other rows into warnings, but these two always
+            stop the autopilot. The cap counts hand and auto trades together.
+            Read from `checks` by !ok, not from `blockers`: a volume breakout or a
+            short cover opening clears `blocked`, and must not lift these two.
             */
+            const st = g.settings || {};
+            const hard = (g.checks || g.blockers || []).filter(b => !b.ok && (
+                (b.code == 'cap' && st.capHard !== false) || (b.code == 'vwap' && st.vwapHard !== false)));
+            if (hard.length) {
+                const why = hard.map(b => `${b.label} — ${b.detail}`).join(' | ');
+                console.log(`⛔ autopilot BUY ${row.tradingsymbol} refused, hard lock — ${why}`);
+                return { action: 'blocked', why };
+            }
             if (g.blocked) {
                 const why = g.blockers.map(b => `${b.label} — ${b.detail}`).join(' | ');
                 if (g.settings && g.settings.noRefuse === false) {

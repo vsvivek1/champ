@@ -130,6 +130,7 @@ const warnLog = require('./warnLog.js');
 const claudeLock = require('./claudeLock.js');
 const { createMockBroker } = require('./mockBroker.js');
 const { createAutoPilot } = require('./autoPilot.js');
+const { dayHighBreak, hourHighBreak } = require('./breakoutHighs.js');
 const { createCoilWatch } = require('./coilWatch.js');
 const { roundTrip } = require('./charges.js');
 const familiar = require('./familiar.js');
@@ -4178,6 +4179,13 @@ const WAIVED_BY_KIND = {
     holdlow:    ['chop', 'wrongway', 'steep', 'redcandle', 'dead', 'thin', 'lunch', 'late', 'open', 'impulse'],
     // 14/12/2026: short covering fires on OI and price, not off a level
     shortcover: ['chop', 'wrongway', 'steep', 'redcandle', 'dead', 'thin', 'lunch', 'late', 'open', 'impulse'],
+    /*
+    23/12/2026: at a new high there is often no resistance above, so R
+    cannot be measured. The empty list waives no gate row; it only lets the
+    unmeasured R pass. A measured R must still reach the floor.
+    */
+    dayhigh:    [],
+    hourhigh:   [],
 };
 
 /* ---------------------------------------------------------------------
@@ -6816,7 +6824,7 @@ opens a new minute.
 const SETUP_FILE = path.join(__dirname, 'setupAlerts.json');
 const SETUP_LOG_FILE = dataFile('setupLog.json');
 /* every setup kind the detectors can emit -- one list, so the validators agree */
-const SETUP_KINDS = ['bounce', 'break', 'coil', 'speedgreen', 'holdlow'];
+const SETUP_KINDS = ['bounce', 'break', 'coil', 'speedgreen', 'holdlow', 'shortcover', 'dayhigh', 'hourhigh'];
 
 const SETUP_DEFAULTS = {
     enabled: true,
@@ -7246,10 +7254,24 @@ async function checkSetups(token, ltp) {
     const breakVolOk = avgVol > 0 && (last.volume || 0) >= cfg.breakVolMult * avgVol;
     if (R && R.touches >= cfg.minTouches
         && last.close >= R.price * (1 + cfg.breakClearPct / 100)
-        && prev.close < R.price && breakVolOk) {
+        && prev.close < R.price && breakVolOk
+        && oiFalling(min - 1, cfg.oiFallMin)) {   // 23/12/2026: OI down oiFallPct is a must for break
         hits.push({ kind: 'break', level: R.price, touches: R.touches,
             what: `closed ${last.close} — ${cfg.breakClearPct}% clear of ${R.price} (${R.touches}t)`
-                + ` on volume ${(last.volume / avgVol).toFixed(1)}x the average` });
+                + ` on volume ${(last.volume / avgVol).toFixed(1)}x the average`
+                + `, OI ${oiChg(min - 1, cfg.oiFallMin)}% in ${cfg.oiFallMin}m` });
+    }
+
+    // 23/12/2026: day high break and previous hour high break -- see breakoutHighs.js
+    if (!speedOnly) {
+        const oiPct = oiChg(min - 1, cfg.oiFallMin);
+        const o = { oiPct, oiFallPct: cfg.oiFallPct, avgVol, volMult: cfg.breakVolMult };
+        const dh = dayHighBreak(c, o), hh = hourHighBreak(c, o);
+        if (dh) hits.push({ kind: 'dayhigh', level: dh.high, touches: null,
+            what: `closed ${last.close} over the day high ${dh.high}, OI ${oiPct}% in ${cfg.oiFallMin}m` });
+        if (hh) hits.push({ kind: 'hourhigh', level: hh.high, touches: null,
+            what: `closed ${last.close} over the previous hour high ${hh.high} on volume ${hh.volX}x the average`
+                + `, OI ${oiPct}% in ${cfg.oiFallMin}m` });
     }
 
     /*
