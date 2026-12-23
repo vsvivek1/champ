@@ -125,6 +125,7 @@ const { initAlerts, alertPhone, marketOpenIst, alertStatus, setAlertSink } = req
 // the behaviour rules from the FY26 tradebook, read from Kite and enforced -- see ruleGuard.js
 const { createRuleGuard } = require('./ruleGuard.js');
 const killSwitch = require('./killSwitch.js');
+const { createSegmentCheck } = require('./segmentCheck.js');
 let ruleGuard = null;
 const warnLog = require('./warnLog.js');
 const claudeLock = require('./claudeLock.js');
@@ -4150,6 +4151,13 @@ repairing) and the price floor (a one-rupee option is not a trade).
 */
 const LEVEL_HARD = ['guarded', 'minprice'];
 
+// the two locks no automatic buy may pass: 10 trade cap and VWAP (see autoPilot.js)
+function autoHardLocks(g) {
+    const s = (g && g.settings) || {};
+    return ((g && g.checks) || []).filter(b => !b.ok
+        && ((b.code == 'cap' && s.capHard !== false) || (b.code == 'vwap' && s.vwapHard !== false)));
+}
+
 // the blockers a level buy must still obey; [] = nothing hard, only warnings
 // 10/12/2026 ("remobve all blocks all vetos only warnings"): under noRefuse
 // even these two only warn, so a level trigger arms and fires whatever the
@@ -7680,12 +7688,19 @@ async function checkOiSignal(token, ltp, oi) {
     } else if (cfg.autoBuy && !thin) {
         const g = noTradeChecks({ premium: ltp, tradingsymbol: inst.tradingsymbol });
         // 10/12/2026: nothing refuses. The rows are printed and the buy goes.
-        const oiRefuse = g.blocked && g.settings && g.settings.noRefuse === false;
+        /*
+        23/12/2026 ("vwap veto shall be active for auto trades also"): the two
+        hard locks, 10 trade cap and VWAP, stop this auto-buy the same way
+        they stop the autopilot. Read off `checks` and not `blockers`, so a
+        breakout or short covering opening cannot lift them.
+        */
+        const oiHard = autoHardLocks(g);
+        const oiRefuse = oiHard.length > 0 || (g.blocked && g.settings && g.settings.noRefuse === false);
         if (g.blocked && !oiRefuse)
             console.log(`⚠️ OI signal ${inst.tradingsymbol}: ${g.blockers.length} rule(s) stood aside — `
                 + g.blockers.map(b => `${b.label} — ${b.detail}`).join(' | '));
         if (oiRefuse) {
-            row.skipped = 'NO TRADE: ' + g.blockers.map(b => b.label).join(' | ');
+            row.skipped = 'NO TRADE: ' + (oiHard.length ? oiHard : g.blockers).map(b => b.label).join(' | ');
             console.log(`⛔ OI signal ${inst.tradingsymbol} not taken — ${row.skipped}`);
         } else {
             try {
@@ -11968,6 +11983,13 @@ async function main() {
         isMock: () => !!mock,
     });
     ruleGuard.start();
+
+    // F&O switched off at Zerodha on an earlier day is switched back on after login
+    if (!MOCK) createSegmentCheck({
+        getKite: () => liveKite,
+        enable: segs => killSwitch.run({ action: 'on', segs, debug: true }),
+        notify: (title, body) => alertPhone(title, body, { key: `seg:${title}:${Date.now()}` }),
+    }).start();
     const gsb = readGuardSettings();
     if (gsb.guardOn === false)
       console.log(`🛑 GUARD IS OFF (guardOn: false in guardSettings.json) — nothing exits by itself: no breach exit, no trail, no partial, no time stop, no book target, no hard enforce.`

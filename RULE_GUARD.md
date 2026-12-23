@@ -37,3 +37,12 @@ Tests: `npm test`
 ## Login lock
 
 After any failed headless login, `login.js` and `killSwitch.js` write `zerodha-login.lock` and refuse to log in again while it exists. Too many failed logins lock the Zerodha account. Delete the file by hand once the account is fine: `rm zerodha-login.lock`.
+
+## Daily segment check (23/12/2026)
+
+- After login, `segmentCheck.js` reads the enabled exchanges from the Kite profile.
+- If NFO or BFO is off, it enables that segment on Zerodha Console, then reads the profile again.
+- Once Kite lists both, the check is done for the day. A segment switched off later that day stays off.
+- If the rule guard stopped or killed trading the same day, it leaves F&O off.
+- It tries at most 2 times a day. After that it alerts, and you enable by hand.
+- State: `segmentCheckState.json`. Live app only, never in paper mode.

@@ -73,3 +73,6 @@ ruleGuardState.json
 killSwitchDebug/
 beepLog.jsonl
 mock-beepLog.jsonl
+
+# daily F&O segment check, one row per day
+segmentCheckState.json
