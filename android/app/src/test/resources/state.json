@@ -1,0 +1,20 @@
+{"now": 0, "mock": false, "marketOpen": true, "feedUp": true, "tickAge": 300,
+ "spot": {"token": 256265, "name": "NIFTY", "ltp": 26171.95},
+ "options": [
+  {"token": 11, "tradingsymbol": "NIFTY26D2926200CE", "strike": 26200, "type": "CE", "lot": 65, "ltp": 104.35, "vwap": 92.1, "vwapPct": 13.3, "openPct": 41.2, "move5": 6.4, "tickAge": 300,
+   "warnings": [{"code": "chop", "label": "Tape is chopping", "detail": "efficiency 12% over 20 min, need 25%"}]},
+  {"token": 12, "tradingsymbol": "NIFTY26D2926150PE", "strike": 26150, "type": "PE", "lot": 65, "ltp": 71.2, "vwap": 88.4, "vwapPct": -19.5, "openPct": -32.7, "move5": -4.1, "tickAge": 300,
+   "warnings": [{"code": "vwap", "label": "Price above VWAP — HARD LOCK", "detail": "LTP 71.2 vs VWAP 88.4 (-19.5%)"}, {"code": "wrongway", "label": "PE needs the index biased down", "detail": "bias up"}]}],
+ "positions": [{"token": 11, "tradingsymbol": "NIFTY26D2926200CE", "quantity": 195, "entry": 96.5, "ltp": 104.35, "pnl": 1531, "pct": 8.13, "resting": [{"type": "SL", "price": 91.2, "quantity": 195}]}],
+ "positionsError": null,
+ "day": {"pnl": 2771, "trades": 4, "cap": 10, "losses": 2, "lossStreak": 0, "source": "Kite order book"},
+ "trades": [{"tradingsymbol": "NIFTY26D2926150CE", "time": "10:12:09", "quantity": 130, "buy": 88.2, "sell": 97.9, "pnl": 1240, "reason": "target hit"},
+            {"tradingsymbol": "NIFTY26D2926200PE", "time": "09:41:30", "quantity": 65, "buy": 102, "sell": 95.4, "pnl": -480, "reason": "stop hit"}],
+ "lock": {"locked": false, "secondsLeft": 0, "why": null, "breakOn": false, "breakSecondsLeft": 0, "capLocked": false},
+ "stopped": null, "killed": false, "killError": null, "guardOn": true, "autoRun": "auto run off", "unprotected": [],
+ "alerts": [
+  {"id": 1, "at": 0, "kind": "smc", "level": "info", "notify": true, "title": "🎯 NIFTY", "body": "Swept the morning low 26,088 and closed back above it", "token": null, "tradingsymbol": "NIFTY", "ltp": null, "both": true, "lock": null},
+  {"id": 2, "at": 0, "kind": "oi", "level": "good", "notify": true, "title": "SHORT COVERING NIFTY26D2926200CE", "body": "OI -6.4% while price +4.2% to 98 in 5m\nStop 91.2, target 112, 2.1R", "token": 11, "tradingsymbol": "NIFTY26D2926200CE", "ltp": 98.0, "both": false, "lock": null},
+  {"id": 3, "at": 0, "kind": "lock_ask", "level": "good", "notify": true, "title": "🔒 Lock +5% on NIFTY26D2926200CE?", "body": "Price 104.2. Move the stop to 101.3?", "token": 11, "tradingsymbol": "NIFTY26D2926200CE", "ltp": 104.2, "both": false, "lock": {"token": 11, "stop": 101.3, "lockPct": 5}}],
+ "log": [{"at": "10:31:04", "level": "warn", "text": "⚠️ WARNING ONLY, NOTHING REFUSED — NIFTY26D2926200CE @ ₹96.5: 1 rule(s) stood aside"},
+         {"at": "10:20:11", "level": "lock", "text": "🔒 UNDER VWAP — entry refused: NIFTY26D2926150PE — LTP 74.1 vs VWAP 89.2 (-16.9%)"}]}

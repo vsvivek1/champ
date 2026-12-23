@@ -4,7 +4,7 @@
   "description": "",
   "main": "./server.js",
   "scripts": {
-    "test": "node --test test/ruleGuard.test.js",
+    "test": "node --test test/ruleGuard.test.js test/mobileApi.test.js",
     "start": "node server.js"
   },
   "author": "vuvek",
