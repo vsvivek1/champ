@@ -71,3 +71,13 @@ mock-warnLog.prev.jsonl
 # ruleGuard / killSwitch runtime files
 ruleGuardState.json
 killSwitchDebug/
+
+# Android app: the pairing key can place orders, and build output
+mobileKey.json
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.jks
+*.keystore
+*.apk

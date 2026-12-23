@@ -131,6 +131,9 @@ const claudeLock = require('./claudeLock.js');
 const { createMockBroker } = require('./mockBroker.js');
 const { createAutoPilot } = require('./autoPilot.js');
 const { createCoilWatch } = require('./coilWatch.js');
+// the Android app's door: signed reads and orders under /m -- see mobileApi.js
+const { createMobileApi } = require('./mobileApi.js');
+let mobile = null;
 const { roundTrip } = require('./charges.js');
 const familiar = require('./familiar.js');
 
@@ -189,7 +192,10 @@ Two taps, set up here before anything else can log:
 Read it back at GET /api/warnLog.
 --------------------------------------------------------------------- */
 warnLog.tapConsole(dataFile('warnLog.jsonl'));
-setAlertSink(warnLog.logAlert);
+setAlertSink(row => {
+    warnLog.logAlert(row);
+    if (mobile) mobile.onPhoneAlert(row);
+});
 
 const PORT = Number(process.env.CHART_PORT) || 3456;
 const TICK = 0.05;
@@ -335,6 +341,8 @@ function broadcast(obj) {
     const p = JSON.stringify(obj);
     for (const c of wsClients) if (c.readyState == 1) c.send(p);
     phoneAlertFor(obj);
+    try { if (mobile) mobile.onBroadcast(obj); }
+    catch (e) { console.log('⚠️ phone app alert failed', e.message || e); }
 }
 
 // Trigger outcomes go to the phone too, not just to open browser tabs.
@@ -9568,6 +9576,7 @@ async function main() {
         for (const t of ticks) {
             const tok = Number(t.instrument_token);
             lastLtpByToken.set(tok, t.last_price);
+            if (mobile) mobile.onTick(tok);
             logTick(tok, t);   // everything on disk first, judgement after
             // paper fills happen against this tick, BEFORE the guard looks at
             // it: a real fill would already have been on the wire by now
@@ -9638,6 +9647,32 @@ async function main() {
     }
 
     const app = express();
+
+    // before express.json(): /m checks a signature over the raw body
+    mobile = createMobileApi({
+        port: PORT, isMock: MOCK,
+        chartedTokens: () => chartedTokens,
+        inst: tok => instByToken.get(Number(tok)),
+        tokenOf: sym => tokenBySymbol.get(sym),
+        spotName: smcName,
+        ltpOf: tok => lastLtpByToken.get(Number(tok)),
+        vwapOf, dayOpenOf, moveOf: movePctOver,
+        checks: noTradeChecks, todayStats, tradeCount, lockInfo, quickBuyPct,
+        ruleGuard: () => (ruleGuard ? ruleGuard.status() : null),
+        guardOn: guardIsOn, autoRun: autoRunState, unprotected: unprotectedList,
+        marketOpen: marketOpenIst,
+        tickerUp: () => { try { return !!ticker.connected(); } catch (e) { return false; } },
+        todaysTrades: () => {
+            const today = dayjs().format('YYYY-MM-DD');
+            try { return JSON.parse(fs.readFileSync(TRADE_LOG_FILE, 'utf8')).filter(t => t.date == today); }
+            catch (e) { return []; }
+        },
+    });
+    // read the log file once here; after that the rows arrive as they are written
+    for (const r of warnLog.readWarn({ date: dayjs().format('YYYY-MM-DD'), limit: 200 }).rows) mobile.onWarnRow(r);
+    warnLog.setRowSink(mobile.onWarnRow);
+    app.use('/m', mobile.router);
+
     app.use(express.json());
 
     app.get('/', (req, res) => res.sendFile(path.join(__dirname, 'chartApp.html')));

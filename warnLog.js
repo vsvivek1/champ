@@ -42,6 +42,8 @@ let raw = console.log;          // the real console.log, kept before any tap
 let tapped = false;
 let inside = false;             // recursion guard
 let dropped = 0;
+let rowSink = null;             // the phone app keeps the last few rows in memory
+function setRowSink(fn) { rowSink = fn; }
 
 function stamp() {
     const d = new Date(Date.now() + (5.5 * 60 + new Date().getTimezoneOffset()) * 60000);
@@ -64,6 +66,7 @@ function rotate() {
 function write(row) {
     if (!FILE) return null;
     const r = { ...stamp(), ...row };
+    if (rowSink) { try { rowSink(r); } catch (e) { /* never break logging */ } }
     try {
         rotate();
         fs.appendFileSync(FILE, JSON.stringify(r) + '\n');
@@ -158,4 +161,4 @@ function readWarn({ date, level, q, limit = 200 } = {}) {
     return { rows: rows.slice(-limit), shown: Math.min(rows.length, limit), matched: rows.length, totals };
 }
 
-module.exports = { tapConsole, logWarn, logAlert, readWarn };
+module.exports = { setRowSink, tapConsole, logWarn, logAlert, readWarn };
