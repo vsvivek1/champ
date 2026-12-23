@@ -133,6 +133,7 @@ const { createMockBroker } = require('./mockBroker.js');
 const { createAutoPilot } = require('./autoPilot.js');
 const { dayHighBreak, hourHighBreak } = require('./breakoutHighs.js');
 const { createCoilWatch } = require('./coilWatch.js');
+const { createAutoWatch } = require('./autoWatch.js');
 const { roundTrip } = require('./charges.js');
 const familiar = require('./familiar.js');
 
@@ -282,6 +283,10 @@ let liveKite = null;
 let mock = null;        // the paper broker in MOCK mode, else null
 let autoPilot = null;   // the entry decision when nobody is clicking
 let coilWatch = null;   // the pre-move sign watcher, see coilWatch.js
+let autoWatch = null;   // strikes picked when no page is open, see autoWatch.js
+const autoWatchTokens = () => autoWatch ? autoWatch.tokens() : [];
+// the strikes to scan: what the page loaded, plus the no-page pick
+const scanned = tok => chartedTokens.some(t => Number(t) == Number(tok)) || (!!autoWatch && autoWatch.has(tok));
 let optionInstruments = [];          // NFO + BFO option master
 const lotSizeByToken = new Map();
 const instByToken = new Map();       // token -> the option's master row (symbol, exchange)
@@ -327,6 +332,7 @@ function setChartedTokens(tokens) {
     for (const t of heldTokens) needed.add(Number(t));   // an open position keeps its ticks
     for (const t of guardTokens) needed.add(Number(t));  // the guard watches its own tokens
     for (const t of atmWatchTokens) needed.add(Number(t)); // the OI detector's ATM +- N band
+    for (const t of autoWatchTokens()) needed.add(Number(t));
     const old = chartedTokens.filter(t => !tokens.includes(t) && !needed.has(Number(t)));
     chartedTokens = tokens;
     try { if (old.length) ticker.unsubscribe(old); } catch (e) { /* ignore */ }
@@ -3285,8 +3291,18 @@ function computeRegime(token) {
     };
 }
 
-function spotRegime() {
-    const t = activeSpotToken();
+/*
+The index a strike belongs to. With NIFTY and SENSEX watched together
+(autoWatch) a SENSEX strike must not be judged on the NIFTY direction.
+*/
+function spotOfSymbol(sym) {
+    const inst = sym ? instByToken.get(tokenBySymbol.get(sym)) : null;
+    const idx = inst && Object.values(INDICES).find(i => i.optName == inst.name && i.optExchange == inst.exchange);
+    return idx && spotSeries.has(Number(idx.spotToken)) ? Number(idx.spotToken) : null;
+}
+
+function spotRegime(sym) {
+    const t = spotOfSymbol(sym) || activeSpotToken();
     if (!t) return { ok: false, why: 'no index subscribed — press Load on the chart' };
     return computeRegime(t);
 }
@@ -3356,7 +3372,7 @@ survives however many ticks happened to arrive.
 function pushPartSample(tok, t) {
     tok = Number(tok);
     if (INDEX_SPOT_TOKENS.has(tok)) return;                    // the index prints no tape
-    if (!chartedTokens.some(x => Number(x) == tok)) return;    // only the legs on screen
+    if (!scanned(tok)) return;    // only the legs being scanned
     const min = Math.floor(Date.now() / 60000);
     let a = partSeries.get(tok);
     if (!a) { a = []; partSeries.set(tok, a); }
@@ -3381,7 +3397,7 @@ function pushPartSample(tok, t) {
     }
 }
 
-function participation() {
+function participation(sym) {
     const s = readNoTrade();
     const win = Math.max(3, Math.round(s.partWin));
     const need = Math.max(10, Math.round(s.partMinMin));
@@ -3393,8 +3409,15 @@ function participation() {
     have nothing to do with whether size is in the market -- and it keeps
     working when the strike is switched mid-session.
     */
+    // one index at a time: two chains added together is not one tape
+    const spotTok = spotOfSymbol(sym) || activeSpotToken();
+    const idx = Object.values(INDICES).find(i => Number(i.spotToken) == Number(spotTok));
+    const tape = [...partSeries.entries()].filter(([tok]) => {
+        const inst = instByToken.get(Number(tok));
+        return !idx || !inst || inst.name == idx.optName;
+    });
     const byMin = new Map();
-    for (const a of partSeries.values()) {
+    for (const [, a] of tape) {
         for (let i = 1; i < a.length; i++) {
             const p = a[i - 1], c = a[i];
             if (c.min - p.min != 1) continue;          // a gap cannot be differenced honestly
@@ -3438,7 +3461,7 @@ function participation() {
     reprinted this minute does not read as its OI going to zero.
     */
     const oiAt = (() => {
-        const legs = [...partSeries.entries()].map(([tok, a]) => [tok, new Map(a.filter(r => r.oi > 0).map(r => [r.min, r.oi]))]);
+        const legs = tape.map(([tok, a]) => [tok, new Map(a.filter(r => r.oi > 0).map(r => [r.min, r.oi]))]);
         const out = new Map();
         const last = new Map();
         for (const r of rows) {
@@ -4579,7 +4602,7 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
     Regime. Reported even when switched off (as a passing soft row) so the
     checklist on the page never silently loses a line.
     */
-    const reg = spotRegime();
+    const reg = spotRegime(tradingsymbol);
     const leg = tradingsymbol ? legOfSymbol(tradingsymbol) : null;
     const na = (code, label, detail) =>
         chk.push({ code, label, ok: true, blocked: false, hard: true, detail });
@@ -4755,7 +4778,7 @@ function noTradeChecks({ premium, tradingsymbol, waive } = {}) {
     Participation. The measured replacement for the lunch clock -- reported
     even when switched off, so the checklist never quietly loses a line.
     */
-    const part = participation();
+    const part = participation(tradingsymbol);
     if (!s.blockDead) {
         chk.push({ code: 'dead', label: 'Size still in the tape', ok: true, blocked: false, hard: false, detail: 'participation filter switched off' });
     } else if (!part.ok) {
@@ -6756,7 +6779,7 @@ function refreshAtmWatch() {
         }
     }
     const add = [...want].filter(t => !atmWatchTokens.has(t));
-    const keep = new Set([...chartedTokens.map(Number), ...heldTokens, ...guardTokens,
+    const keep = new Set([...chartedTokens.map(Number), ...autoWatchTokens(), ...heldTokens, ...guardTokens,
         ...spotTriggers.flatMap(t => [Number(t.spotToken), Number(t.token)])]);
     const drop = [...atmWatchTokens].filter(t => !want.has(t));
     atmWatchTokens.clear();
@@ -7123,7 +7146,7 @@ const setupLastFire = new Map();         // token|kind -> minute it last fired
 async function checkSetups(token, ltp) {
     const cfg = readSetupCfg();
     if (!cfg.enabled) return;
-    if (!chartedTokens.map(Number).includes(Number(token))) return;   // only what is on screen
+    if (!scanned(token)) return;   // on screen, or picked by autoWatch with no page open
     const inst = instByToken.get(Number(token));
     if (!inst) return;                                               // spot has no setups
 
@@ -9643,7 +9666,7 @@ async function main() {
     fixDayCapital();
     setInterval(fixDayCapital, 5 * 60 * 1000);
     setInterval(refreshAtmWatch, 60000);
-    setInterval(() => { for (const t of [...chartedTokens, ...atmWatchTokens]) vwapOf(t); }, 30000);   // OI detector: NIFTY ATM +- N, no chart needed
+    setInterval(() => { for (const t of new Set([...chartedTokens, ...atmWatchTokens, ...autoWatchTokens()].map(Number))) vwapOf(t); }, 30000);   // OI detector: NIFTY ATM +- N, no chart needed
 
     ticker.connect();
     ticker.on("connect", () => {
@@ -9654,6 +9677,7 @@ async function main() {
         subscribeGuard();         // a subscribe sent while the socket was down is lost
         resubscribeAtmWatch();
         refreshAtmWatch();
+        if (autoWatch) autoWatch.resubscribe();
     });
     ticker.on("ticks", ticks => {
         for (const t of ticks) {
@@ -12014,6 +12038,7 @@ async function main() {
         res.json({
             headless: HEADLESS, mock: MOCK,
             running: !!autoPilot,
+            autoWatch: autoWatch ? autoWatch.status() : [],
             ...(autoPilot ? autoPilot.status() : { cfg: require('./autoPilot.js').readCfg() }),
             book: mock ? mock.snapshot() : null,
         });
@@ -12069,6 +12094,7 @@ async function main() {
             else if (k == 'levelKinds') next.levelKinds = [].concat(b.levelKinds).filter(v => SETUP_KINDS.includes(v));
             else if (k == 'enabled') next.enabled = !!b.enabled;
             else if (k == 'index') next.index = String(b.index).toUpperCase();
+            else if (k == 'watchIndices') next.watchIndices = [].concat(b.watchIndices).map(v => String(v).toUpperCase()).filter(v => INDICES[v]);
             else if (k == 'offset') next.offset = b.offset == 'auto' ? 'auto' : (parseInt(b.offset, 10) || 0);
             else if (k == 'firstOrder') next.firstOrder = ['target', 'sl'].includes(b.firstOrder) ? b.firstOrder : null;
             else if (Number.isFinite(Number(b[k]))) next[k] = Number(b[k]);
@@ -12155,6 +12181,7 @@ async function main() {
     const wss = new WebSocketServer({ server, path: '/ws' });
     wss.on('connection', ws => {
         wsClients.add(ws);
+        if (autoWatch) autoWatch.clear();   // a page is here, its strikes rule
         ws.on('close', () => wsClients.delete(ws));
     });
 
@@ -12168,8 +12195,55 @@ async function main() {
     */
     armAutoPilot();
     armCoilWatch();
+    startAutoWatch();
 
     if (HEADLESS) await startHeadless();
+}
+
+/*
+No page open = nobody pressed Load. Pick NIFTY and SENSEX strikes here so
+the armed autopilot has something to read. See autoWatch.js.
+*/
+function startAutoWatch() {
+    const ap = require('./autoPilot.js');
+    autoWatch = createAutoWatch({
+        readCfg: ap.readCfg,
+        pageOpen: () => wsClients.size > 0,
+        holding: () => guardPositionByToken.size > 0,
+        now: () => {
+            // paper only: CHART_ANYTIME=1 lets the pick be tested after hours
+            if (MOCK && process.env.CHART_ANYTIME == '1') return { dow: 3, hhmm: '10:00', ms: Date.now() };
+            const d = dayjs(); return { dow: d.day(), hhmm: d.format('HH:mm'), ms: Date.now() };
+        },
+        subscribe: toks => {
+            try { ticker.subscribe(toks); ticker.setMode(ticker.modeFull, toks); }
+            catch (e) { console.log('⚠️ auto watch subscribe failed', e.message || e); }
+        },
+        unsubscribe: toks => {
+            const keep = new Set([...chartedTokens, ...heldTokens, ...guardTokens, ...atmWatchTokens,
+                ...spotTriggers.flatMap(t => [t.spotToken, t.token])].map(Number));
+            const un = toks.filter(t => !keep.has(Number(t)));
+            try { if (un.length) ticker.unsubscribe(un); } catch (e) { /* ignore */ }
+        },
+        pickStrikes: async (key, cfg) => {
+            const idx = INDICES[key];
+            if (!idx) throw new Error(`${key} is not an index this account has`);
+            const q = await kiteRetry(() => kite.getLTP([idx.spotKey]));
+            const spot = q[idx.spotKey].last_price;
+            const near = resolveOptions(key, spot, 0);
+            if (!near) throw new Error('no option chain');
+            const lo = Number(cfg.premLo) > 0 ? Number(cfg.premLo) : 15;
+            const hi = Number(cfg.premHi) > lo ? Number(cfg.premHi) : lo + 10;
+            const best = await premiumStrikes(key, spot, near.expiry, lo, hi);
+            const o = best ? resolveOptions(key, spot, 0, best) : null;
+            if (!o || !o.ce || !o.pe) throw new Error('no priced CE/PE found');
+            return { spot: idx.spotToken, ce: o.ce.instrument_token, pe: o.pe.instrument_token,
+                names: `${o.ce.tradingsymbol} @ ${best.cePrem} / ${o.pe.tradingsymbol} @ ${best.pePrem}` };
+        },
+    });
+    const run = () => autoWatch.refresh().catch(e => console.log('⚠️ auto watch failed', e.message || e));
+    run();
+    setInterval(run, 15000);
 }
 
 /*
@@ -12201,7 +12275,15 @@ function armCoilWatch() {
     coilWatch = createCoilWatch({
         kite, dayjs,
         instByToken,
-        chartedTokens: () => chartedTokens,
+        // legs of the index the coil is measured on, page or no page
+        chartedTokens: () => {
+            const idx = Object.values(INDICES).find(i => Number(i.spotToken) == activeSpotToken());
+            const auto = autoWatchTokens().filter(t => {
+                const i = instByToken.get(Number(t));
+                return i && idx && i.name == idx.optName;
+            });
+            return auto.length ? auto : chartedTokens;
+        },
         spotToken: () => activeSpotToken(),
         minBarsFromSec,
         partSeriesOf: tok => partSeries.get(Number(tok)),

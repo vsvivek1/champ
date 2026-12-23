@@ -35,6 +35,8 @@ const DEFAULTS = {
     enabled: true,
     index: 'NIFTY',          // NIFTY | SENSEX -- which chain to watch
     offset: 'auto',
+    // watched by the server itself when no chart page is open -- autoWatch.js
+    watchIndices: ['NIFTY', 'SENSEX'],
 
     /*
     The premium band the auto strike pick aims for, in rupees.

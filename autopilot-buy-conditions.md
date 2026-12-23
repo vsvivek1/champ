@@ -41,3 +41,12 @@ Read from autoPilot.js, autoTrade.json, setupAlerts.json, noTrade.json.
 ## The order
 - LIMIT BUY at LTP + 2%, NRML, quantity = full free cash (`maxLots` 9999, so cash decides).
 - The guard puts the stop and the target after the fill.
+
+## Which strikes it watches
+
+- **Chart page open:** only the strikes loaded on the page.
+- **No page open (from 23/12/2026):** the server picks one CE and one PE for each index in `watchIndices` (`autoTrade.json`, default NIFTY and SENSEX), inside the `premLo`-`premHi` premium band. Code: `autoWatch.js`.
+- Re-picked every `reloadMin` minutes, 09:15 to 15:30, never while a position is open.
+- Same buy rules, same hard locks, same one-open-position limit across both indexes.
+- Direction (CE/PE against index) is judged on the strike's own index.
+- The laptop must be on and awake. Check what is watched: `autoWatch` in `GET /api/autopilot`.
