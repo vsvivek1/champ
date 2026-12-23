@@ -280,7 +280,7 @@ async function run() {
     const auto = readJson(AUTO_FILE, {});
     const kinds = auto.kinds || ['bounce', 'break', 'coil', 'speedgreen', 'holdlow'];
     const levelKinds = auto.levelKinds || ['bounce', 'break'];
-    const minRR = auto.minRR ?? 1.5, minTouches = auto.minTouches ?? 2;
+    const minTouches = auto.minTouches ?? 2;
     const maxPerDay = auto.maxTradesPerDay ?? 6, maxOpen = auto.maxOpen ?? 1;
     const gapMin = auto.minGapMin ?? 3, lots = LOTS || auto.maxLots || 4;
 
@@ -320,7 +320,6 @@ async function run() {
         if (!kinds.includes(r.kind)) { say(`kind ${r.kind} not armed`); continue; }
         if (at > SQUARE_OFF) { say('after 15:20 — nothing left to hold'); continue; }
         if (levelKinds.includes(r.kind)) {
-            if (!(r.rr >= minRR)) { say(`R ${r.rr} under ${minRR}`); continue; }
             if (!(r.touches >= minTouches)) { say(`${r.touches} touches, needs ${minTouches}`); continue; }
         }
         if (!ALL && openUntil != null && at < openUntil) { say(`a position was still open (maxOpen ${maxOpen})`); continue; }
@@ -382,7 +381,7 @@ async function run() {
             + ` → ${grossPct > 0 ? '+' : ''}${grossPct}% gross, ${netPct > 0 ? '+' : ''}${netPct}% net, out ${lastLeg} at ${sim.legs[sim.legs.length - 1].at}${approx ? ' (approx)' : ''}`);
     }
 
-    report({ taken, skipped, rows, auto: { kinds, maxPerDay, maxOpen, gapMin, lots, minRR, minTouches } });
+    report({ taken, skipped, rows, auto: { kinds, maxPerDay, maxOpen, gapMin, lots, minTouches } });
 }
 
 function report({ taken, skipped, rows, auto }) {

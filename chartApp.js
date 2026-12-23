@@ -12339,7 +12339,7 @@ async function startHeadless() {
 
     const s = ap.readCfg();
     console.log(`🤖 AUTOPILOT ${s.enabled ? 'ARMED' : 'DISARMED'}${MOCK ? ' (MOCK — nothing reaches the exchange)' : ' ⚠️  LIVE — REAL ORDERS'}: `
-        + `${s.kinds.join('/')} setups, ≥${s.minRR}R, ≥${s.minTouches} touch(es), `
+        + `${s.kinds.join('/')} setups, ≥${s.minTouches} touch(es), `
         + `max ${s.maxLots} lots asked (${Number(readNoTrade().riskPctOfCapital) > 0 ? 'risk cap decides' : 'no risk cap, full size'}), ${s.maxOpen} open, `
         + `${s.maxTradesPerDay}/day, ${s.minGapMin} min between entries. Edit autoTrade.json or POST /api/autopilot.`);
 

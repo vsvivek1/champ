@@ -24,8 +24,8 @@ Read from autoPilot.js, autoTrade.json, setupAlerts.json, noTrade.json.
 ## Checks after a setup (it skips if any fails)
 | Check | Rule |
 |---|---|
-| Verdict | must be TAKE or WARNED (WARNED still buys) |
-| Reward/risk | 2R or more; speedgreen 1.2R or more |
+| Verdict | TAKE, WARNED and THIN all buy |
+| Reward/risk | not checked (removed 23/12/2026: the profit is only a guess in advance) |
 | Touches | break needs the level touched 2+ times |
 | Stop | must have a usable stop below the price |
 | Open positions | max 1 open |

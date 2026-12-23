@@ -61,29 +61,14 @@ const DEFAULTS = {
     */
     kinds: ['bounce', 'break', 'coil', 'speedgreen', 'holdlow', 'shortcover', 'dayhigh', 'hourhigh'],
     /*
-    minRR and minTouches are measured against a horizontal level, so they
-    only mean something for a setup that HAS one. A coil release has no
+    minTouches is measured against a horizontal level, so it
+    only means something for a setup that HAS one. A coil release has no
     level and no touch count -- it is a range expansion off the index, not
-    a bounce off a price. Those two checks are applied to levelKinds only.
+    a bounce off a price. That check is applied to levelKinds only.
     The honest alternative was to put fake numbers on the coil row so it
     passes; that would have lied to the log as well as to the gate.
     */
     levelKinds: ['bounce', 'break'],
-    minRR: 2,                // on top of the setup detector's own minRR
-
-    /*
-    PER-KIND R FLOOR, same idea as the detector's minRRByKind.
-
-    speedgreen buys a move that is ALREADY running, so the nearest
-    resistance is close and its R is small by construction -- a flat 2R
-    deletes the setup instead of filtering it. 09/11/2026: 13:13 on
-    NIFTY26N0924650PE fired at 4.15 with 1.0R and ran to 8.25 (+99%).
-
-    A row arrives carrying rrFloor -- the floor the DETECTOR applied. That
-    one wins, so the two gates can never disagree about the same row; this
-    map is only the fallback for an older row with no rrFloor on it.
-    */
-    minRRByKind: { speedgreen: 1.2 },
     minTouches: 2,           // a level with one touch is a line, not a level
     maxTradesPerDay: 6,      // after this, the day is over whatever the tape says
     maxOpen: 1,              // positions held at once. 1 = one trade at a time
@@ -270,12 +255,13 @@ function createAutoPilot(deps) {
             verdict WARNED; it goes on, and the live gate re-check below
             prints every row again on the price actually being paid.
 
-            THIN still skips. That is not a veto -- it is the autopilot's own
-            reward-to-risk floor (minRR in autoTrade.json), the thing that
-            decides whether the setup is worth taking at all.
+            THIN is not a skip either (23/12/2026: "what is posible profit ->
+            remove that how do u know in avabnce"). THIN means the next
+            resistance above is close, which is only a guess at how far price
+            will go. The autopilot no longer judges a reward-to-risk number.
             */
-            if (row.verdict == 'WARNED') {
-                note('verdict', `${row.tradingsymbol} ${row.kind} is WARNED, taking it anyway`
+            if (row.verdict == 'WARNED' || row.verdict == 'THIN') {
+                note('verdict', `${row.tradingsymbol} ${row.kind} is ${row.verdict}, taking it anyway`
                     + (row.blockers && row.blockers.length ? ` — ${row.blockers.join(' | ')}` : ''), 'warn');
             } else if (row.verdict != 'TAKE') {
                 note('verdict', `${row.tradingsymbol} ${row.kind} is ${row.verdict}`
@@ -283,35 +269,8 @@ function createAutoPilot(deps) {
                 return { action: 'skip', why: `verdict ${row.verdict}` };
             }
             const levelKinds = cfg.levelKinds || DEFAULTS.levelKinds;
-            /*
-            The R is checked on ANY row that carries one, not only on
-            levelKinds. A speedgreen that did find a resistance above it has
-            a real, measured R, and "it was not a bounce" is no reason to
-            stop reading it. A row with rr == null has nothing to measure
-            and is left to the kind rules below.
-
-            minTouches stays levelKinds-only, because a touch count is
-            genuinely meaningless without a horizontal level.
-            */
-            /*
-            Trust the row's own rrFloor first: that is the number the
-            detector judged it on. Falling back to our own map would let the
-            two gates disagree about one row, which is the failure the
-            waiver comment below warns about.
-            */
-            const byKind = cfg.minRRByKind || DEFAULTS.minRRByKind || {};
-            const floor = Number(row.rrFloor) > 0 ? Number(row.rrFloor)
-                : (Number(byKind[row.kind]) > 0 ? Number(byKind[row.kind]) : cfg.minRR);
-
-            if (row.rr != null && !(row.rr >= floor)) {
-                note('rr', `${row.tradingsymbol} ${row.rr}R is under the autopilot's ${floor}R`);
-                return { action: 'skip', why: `${row.rr}R < ${floor}R` };
-            }
+            // a touch count is meaningless without a horizontal level
             if (levelKinds.includes(row.kind)) {
-                if (!(row.rr >= floor)) {
-                    note('rr', `${row.tradingsymbol} ${row.rr}R is under the autopilot's ${floor}R`);
-                    return { action: 'skip', why: `${row.rr}R < ${floor}R` };
-                }
                 if (!(row.touches >= cfg.minTouches)) {
                     note('touches', `${row.tradingsymbol} level ${row.level} has ${row.touches} touch(es), autopilot wants ${cfg.minTouches}`);
                     return { action: 'skip', why: `${row.touches} touches < ${cfg.minTouches}` };

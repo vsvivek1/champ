@@ -9995,7 +9995,7 @@ async function loadRules() {
       rCard('price band', `₹${ap.premLo} – ₹${ap.premHi}`, 'only option strikes priced inside this band are bought'),
       rCard('setups it takes', (ap.kinds || []).join(', ') || '—', ''),
       rCard('level setups', (ap.levelKinds || []).join(', ') || '—',
-        `only these must also show reward ≥ ${ap.minRR}R and ${ap.minTouches}+ touches of the level`),
+        `only these must also show ${ap.minTouches}+ touches of the level`),
       rCard('max trades a day', ap.maxTradesPerDay, 'the robot stops here even if the checklist would allow more'),
       rCard('max open at once', ap.maxOpen, ''),
       rCard('gap between entries', ap.minGapMin + ' min', ''),
@@ -10501,7 +10501,6 @@ function apCapsHtml(cfg, last) {
   const why = (last && last.why) || '';
   const caps = [
     { on: /kind /.test(why), txt: (cfg.kinds || []).join(' '), t: 'setup kinds the autopilot will take' },
-    { on: /R <|R under/.test(why), txt: '≥' + cfg.minRR + 'R', t: 'minimum reward-to-risk, on level setups only' },
     { on: /touches/.test(why), txt: '≥' + cfg.minTouches + ' touch', t: 'a level with one touch is a line, not a level' },
     { on: /open >=/.test(why), txt: 'max ' + cfg.maxOpen + ' open', t: 'positions held at once' },
     { on: /trades today/.test(why), txt: cfg.maxTradesPerDay + '/day', t: 'after this the day is over, whatever the tape says' },
