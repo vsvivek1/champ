@@ -71,6 +71,26 @@ async function saveAccessTokenToMongo({ access_token, user_id }) {
   console.log(`🎯 Saved access token to MongoDB for ${today}`);
 }
 
+/*
+The callback page belongs to the home app (server.js). It exchanges the
+request_token by itself and then moves on to "/". A request_token works only
+once, so first give the home app time to save its row, and exchange here only
+if it did not (24/12/2026: a good login was reported as failed and locked).
+The home app ADDS a row each time, but readers take the first row of the day,
+so the caller must still run saveAccessTokenToMongo with the token found here.
+*/
+const todaysRows = () => AccessToken.find({ date: new Date().toISOString().slice(0, 10) }).sort({ _id: -1 }).lean();
+
+async function waitForHomeAppToken(oldRows, timeoutMs = 20000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const row = (await todaysRows()).find((r) => r.access_token && !oldRows.has(String(r._id)));
+    if (row) return { accessToken: row.access_token, userId: row.user_id };
+    await sleep(1000);
+  }
+  return null;
+}
+
 async function exchangeForAccessToken(requestToken) {
   const checksum = crypto
     .createHash("sha256")
@@ -93,38 +113,6 @@ async function exchangeForAccessToken(requestToken) {
   return { accessToken, userId };
 }
 
-async function waitForRedirectToCallback(browser, currentPage, timeoutMs = 70000) {
-  const deadline = Date.now() + timeoutMs;
-
-  // 1) Watch existing page’s URL
-  while (Date.now() < deadline) {
-    try {
-      const url = currentPage.url();
-      if (url.startsWith(REDIRECT_URL)) return currentPage;
-    } catch {}
-    await sleep(300);
-  }
-
-  // 2) If not, try any newly opened page
-  const targets = await browser.targets();
-  for (const t of targets) {
-    if (t.type() === "page" && t.url().startsWith(REDIRECT_URL)) {
-      return await t.page();
-    }
-  }
-
-  // 3) Keep polling targets for a bit
-  while (Date.now() < deadline) {
-    const t = await browser.waitForTarget(
-      (x) => x.type() === "page" && x.url().startsWith(REDIRECT_URL),
-      { timeout: Math.max(0, deadline - Date.now()) }
-    ).catch(() => null);
-    if (t) return await t.page();
-  }
-
-  return null;
-}
-
 async function typeIntoFieldAndVerify(node, value) {
   for (let attempt = 0; attempt < 3; attempt++) {
     await node.click({ clickCount: 3 });
@@ -136,7 +124,7 @@ async function typeIntoFieldAndVerify(node, value) {
   return false;
 }
 
-async function typeTotp(page, otp) {
+async function typeTotp(page, otp, landed) {
   // Zerodha's login page (v3.0.0, new look) still uses #userid and #password.
   // So #userid and a bare input[type=password] must NOT be in this list: if the
   // password step failed, the login page is still on screen and the OTP would be
@@ -144,6 +132,8 @@ async function typeTotp(page, otp) {
   // Zerodha locks the account after a few of those.
   const selectors = ["#pin", 'input[name="twofa-value"]', 'input[autocomplete="one-time-code"]', 'input[type="number"]'];
   for (const sel of selectors) {
+    // Kite submits by itself after the 6th digit, so the page may be gone already
+    if (await landed()) return false;
     try {
       await page.waitForSelector(sel, { timeout: 8000 });
       const nodes = await page.$$(sel);
@@ -226,7 +216,22 @@ async function run() {
     window.chrome = { runtime: {} };
   });
 
+  // true once any tab is on the home app, whichever page of it
+  const callbackOrigin = new URL(REDIRECT_URL).origin;
+  const landed = async () => (await browser.pages()).some((p) => p.url().startsWith(callbackOrigin + "/"));
+
+  // the home app drops request_token from the address quickly, so note it as it passes
+  let requestToken = null;
+  page.on("request", (r) => {
+    if (!r.url().startsWith(callbackOrigin + "/")) return;
+    requestToken = new URL(r.url()).searchParams.get("request_token") || requestToken;
+  });
+
   try {
+    // rows already saved today. Compare by row id: Kite can give the same token twice in a day
+    if (!(await connectToDatabase())) throw new Error("❌ Could not connect to MongoDB before the login");
+    const oldRows = new Set((await todaysRows()).map((r) => String(r._id)));
+
     // 1) Load Kite login with your redirect_url
     await page.goto(KITE_LOGIN_URL, { waitUntil: "domcontentloaded" });
 
@@ -278,10 +283,13 @@ async function run() {
       if (newest !== page) page = newest;
 
       const otp = totp.generate(TOTP_SECRET);
-      otpEntered = await typeTotp(page, otp);
+      otpEntered = await typeTotp(page, otp, landed);
       if (otpEntered) {
-        console.log("Generated TOTP:", otp);
-        await page.click("button[type='submit']");
+        console.log("TOTP entered");
+        // no button any more if Kite has already submitted by itself
+        await page.click("button[type='submit']").catch(() => {});
+      } else if (await landed()) {
+        otpEntered = true;
       } else {
         // the rejection can show up a second or two after the submit, so look
         // for it on every pass instead of only once before the loop
@@ -308,8 +316,9 @@ async function run() {
     }
 
     // 6) Wait for **redirect to your callback URL** and capture request_token
-    const callbackPage = await waitForRedirectToCallback(browser, page, 70000);
-    if (!callbackPage) {
+    const redirectDeadline = Date.now() + 70000;
+    while (!(await landed()) && Date.now() < redirectDeadline) await sleep(300);
+    if (!(await landed())) {
       try {
         const allPages = await browser.pages();
         const urls = allPages.map((p) => {
@@ -325,16 +334,15 @@ async function run() {
       throw new Error("❌ Did not see redirect to your REDIRECT_URL");
     }
 
-    const redirectedUrl = callbackPage.url();
-    console.log("Redirected to:", redirectedUrl);
+    console.log("Redirected to the home app");
 
-    const requestToken = new URL(redirectedUrl).searchParams.get("request_token");
-    if (!requestToken) throw new Error("❌ request_token not found on callback URL");
-
-    console.log("✅ request_token:", requestToken);
-
-    // 7) Exchange for access_token and save
-    const { accessToken, userId } = await exchangeForAccessToken(requestToken);
+    // 7) Take the token the home app saved, or exchange request_token here
+    let session = await waitForHomeAppToken(oldRows);
+    if (!session) {
+      if (!requestToken) throw new Error("❌ The home app saved no token and request_token was not seen");
+      session = await exchangeForAccessToken(requestToken);
+    }
+    const { accessToken, userId } = session;
     // the token itself is not printed: this runs under pm2 and the log is kept
     console.log(`🎯 access_token received (…${String(accessToken).slice(-4)})`);
     saveAccessToken({ access_token: accessToken, request_token: requestToken });
