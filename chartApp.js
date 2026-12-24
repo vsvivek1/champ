@@ -117,6 +117,7 @@ const dayjs = require('dayjs');
 const { connectToDatabase } = require('./connectToDatabase.js');
 const { getTodaysAccessToken } = require('./getTodaysAccessToken.js');
 const { ensureTodaysAccessToken, loginStatus } = require('./ensureAccessToken.js');
+const { createFeed, waitConnected } = require('./tickerSwap.js');
 const AccessTokens = require('./models/AccessTokens');
 const { getKiteConnectInstance, getTickerInstance } = require('./getKiteConnectInstance.js');
 const { placeOrderInFreezeChunks: placeChunksRaw } = require('./placeOrderInFreezeChunks.js');
@@ -280,6 +281,8 @@ The real KiteConnect, kept apart from `kite` because MOCK mode replaces
 connection, and mockBroker has no setAccessToken of its own.
 */
 let liveKite = null;
+let liveToken = null;                           // the token kite and the feed are on now
+const feed = createFeed(getTickerInstance);     // can move the ticker to a new token
 let mock = null;        // the paper broker in MOCK mode, else null
 let autoPilot = null;   // the entry decision when nobody is clicking
 let coilWatch = null;   // the pre-move sign watcher, see coilWatch.js
@@ -9007,10 +9010,10 @@ logging the same error while holding an unprotected position.
 
 The REST side recovers fully -- getPositions, getOrders, placeOrder and
 modifyOrder all go through `kite`, so the guard can protect a position
-again as soon as the token is swapped. The ticker cannot: its token is
-baked into a connected socket and its handlers are wired once in main().
-So say so loudly and alert the phone, because a guard with no tick stream
-cannot see a breach, and that needs a human to restart the process.
+again as soon as the token is swapped. The ticker keeps the token it was
+made with, so tickerSwap.js replaces it with a new one (24/12/2026). If the
+new feed does not connect, alert the phone: a guard with no tick stream
+cannot see a breach.
 */
 let reloginAt = 0;
 async function reloginLive(err) {
@@ -9028,14 +9031,26 @@ async function reloginLive(err) {
         return false;
     }
 
+    if (fresh === liveToken) {
+        console.log('🔑 the saved token is still the same one, nothing to move to');
+        return false;
+    }
+
     if (liveKite) liveKite.setAccessToken(fresh);
-
+    liveToken = fresh;
     console.log('✅ orders and positions are back on a fresh token');
-    console.log('🛑 the tick stream is NOT -- it still holds the dead token, so the breach exit is blind.');
-    console.log('   restart chartApp (`pm2 restart chartApp`) to put the feed on the new session.');
 
-    await alertPhone('⚠️ Kite re-login done', 'Orders work again. The tick feed is still on the old token -- restart chartApp.',
-        { key: `relogin:${Date.now()}` });
+    // "connect" subscribes every token again, same as on a normal start
+    ticker = await feed.swap(fresh);
+    if (await waitConnected(ticker)) {
+        console.log('✅ price feed is back on the fresh token');
+        await alertPhone('✅ Kite re-login done', 'Orders and price feed both work again.',
+            { key: `relogin:${Date.now()}` });
+    } else {
+        console.log('🛑 price feed did NOT connect on the fresh token -- the breach exit is blind. Run pm2 restart chartApp.');
+        await alertPhone('🛑 Price feed not connected', 'Orders work, but there is no price feed. Restart chartApp.',
+            { key: `relogin-feed:${Date.now()}` });
+    }
 
     return true;
 }
@@ -9570,6 +9585,10 @@ async function main() {
     and the entry all need Kite. Exit instead, and let pm2 bring the
     process back once the reason is gone (restart delay covers the rest).
     */
+    // the paper copy never logs in by itself: two logins at the same moment can
+    // fail one of them and write the login lock. It uses the token the live one saves.
+    if (MOCK) process.env.AUTOLOGIN = 'off';
+
     const accessToken = await ensureTodaysAccessToken();
     // the token is a live key to the account and pm2 keeps these logs on
     // disk for days, so say only that there is one
@@ -9582,8 +9601,9 @@ async function main() {
     }
 
     kite = await getKiteConnectInstance(accessToken);
-    ticker = await getTickerInstance(accessToken);
+    ticker = await feed.start(accessToken);
     liveKite = kite;
+    liveToken = accessToken;
 
     /*
     Paper mode: wrap the live connection. Reads still go to Kite (so the
@@ -9631,7 +9651,7 @@ async function main() {
     setInterval(() => { for (const t of new Set([...chartedTokens, ...atmWatchTokens, ...autoWatchTokens()].map(Number))) vwapOf(t); }, 30000);   // OI detector: NIFTY ATM +- N, no chart needed
 
     ticker.connect();
-    ticker.on("connect", () => {
+    feed.on("connect", () => {
         console.log("🟢 Ticker connected (chartApp)");
         subscribeCharted();
         subscribeTriggerTokens(); // restored triggers must fire even before anyone presses Load
@@ -9641,7 +9661,7 @@ async function main() {
         refreshAtmWatch();
         if (autoWatch) autoWatch.resubscribe();
     });
-    ticker.on("ticks", ticks => {
+    feed.on("ticks", ticks => {
         for (const t of ticks) {
             const tok = Number(t.instrument_token);
             lastLtpByToken.set(tok, t.last_price);
@@ -9708,10 +9728,10 @@ async function main() {
     callback; the exchange's stream is not this process's business.
     */
     if (MOCK) {
-        ticker.on("order_update", u =>
+        feed.on("order_update", u =>
             console.log(`🧪 ignoring a REAL order_update in mock mode: ${u.transaction_type} ${u.tradingsymbol} ${u.status}`));
     } else {
-        ticker.on("order_update", onOrderUpdate);
+        feed.on("order_update", onOrderUpdate);
     }
 
     const app = express();
