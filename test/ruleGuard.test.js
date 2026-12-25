@@ -140,3 +140,47 @@ test('max trades kill: fires on the 10th closed round trip, not the 9th', () => 
     assert.ok(!hit(9));
     assert.ok(hit(10) && hit(10).squareOffAll);
 });
+
+test('10 am rule: a trade between 9 and 10 kills F&O at 10:00, from 28/12/2026', () => {
+    const hit = (time, now) => {
+        const day = buildDay([o('A', 'BUY', 75, 100, time)], noPos);
+        return evaluate({ day, pnl: 0, capital: 100000, prevGreen: false, cfg, now })
+            .breaches.find(b => b.code === 'morning');
+    };
+    const mon = hhmm => ({ date: '2026-12-28', hhmm });
+    assert.ok(!hit('09:20:00', mon('09:59')));
+    assert.ok(hit('09:20:00', mon('10:00')));
+    assert.ok(hit('09:59:59', mon('10:00')));
+    assert.ok(!hit('10:00:00', mon('10:05')));                              // traded after 10 only
+    assert.ok(!hit('09:20:00', { date: '2026-12-25', hhmm: '10:05' }));     // before Monday
+    assert.ok(!hit('09:20:00', mon('10:00')).squareOffAll);                 // open position is left alone
+});
+
+test('10 am rule end to end: waits while a position is open, kills once when flat', async (t) => {
+    const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
+    const { createRuleGuard } = require('../ruleGuard.js');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rg-'));
+    const configFile = path.join(dir, 'c.json');
+    fs.writeFileSync(configFile, fs.readFileSync(path.join(__dirname, '../ruleGuard.json')));
+    t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2026-12-28T09:59:00+05:30') });
+    const at = { order_timestamp: '2026-12-28 09:20:00' };
+    const orders = [o('A', 'BUY', 75, 100, '', at)];
+    const kills = [], exits = [];
+    const g = createRuleGuard({
+        getKite: () => ({ getOrders: async () => orders, getPositions: async () => noPos,
+            getMargins: async () => ({ available: { opening_balance: 100000 } }) }),
+        exitAll: async s => exits.push(s), killSwitch: async (segs, dry) => { kills.push([segs, dry]); return {}; },
+        configFile, stateFile: path.join(dir, 's.json'), log: () => {},
+    });
+    await g.refresh();
+    assert.strictEqual(g.status().stopped, false);
+    t.mock.timers.setTime(Date.parse('2026-12-28T10:00:05+05:30'));
+    await g.refresh();
+    assert.strictEqual(g.status().stopped, true);
+    assert.strictEqual(kills.length, 0);
+    orders.push(o('A', 'SELL', 75, 110, '', { order_timestamp: '2026-12-28 10:03:00' }));
+    await g.refresh(); await g.refresh();
+    assert.deepStrictEqual(kills, [[['nse_fo', 'bse_fo'], false]]);
+    assert.strictEqual(exits.length, 0);
+    fs.rmSync(dir, { recursive: true });
+});

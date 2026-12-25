@@ -55,6 +55,10 @@ const DEFAULTS = {
     givebackFromPeak: 10000,     // 16/12/2026: once the day peaked >= givebackArmAt, kill when P&L falls this far below the peak (0 = off)
     givebackArmAt: 5000,
     maxTradesKill: 10,           // 16/12/2026: 10th closed round trip of the day -> square off + kill F&O (0 = off)
+    // 25/12/2026, user: "from monday onwards activate kill switch at 10 am if i traded between 9 and 10"
+    morningKillFrom: '09:00',    // an F&O entry from this time ...
+    morningKillAt: '10:00',      // ... and before this time -> kill F&O at this time ('' = off)
+    morningKillSince: '2026-12-28',   // first day the rule is active
     capitalOverride: 0,          // > 0 uses this instead of Kite's opening balance
     noBiggerAfterLoss: false,       // OFF 10/12/2026 -- the size is the user's
     halfSizeAfterGreenDay: false,   // OFF 10/12/2026 -- no size cut, ever
@@ -213,8 +217,9 @@ function dayPnl(positions) {
 /*
 Pure. Everything the gate and the monitor need, from one snapshot.
 `prevGreen`: true/false/null (null = unknown).
+`now`: { date, hhmm } in IST, needed only for the 10 am rule.
 */
-function evaluate({ day, pnl, capital, prevGreen, cfg, peak = null }) {
+function evaluate({ day, pnl, capital, prevGreen, cfg, peak = null, now = null }) {
     const losses = day.trades.filter(t => t.pnl < 0);
     const limit = capital > 0 && cfg.dayLossPctOfCapital > 0 ? +(capital * cfg.dayLossPctOfCapital / 100).toFixed(0) : null;
     const lastTrade = day.trades[day.trades.length - 1] || null;
@@ -249,6 +254,19 @@ function evaluate({ day, pnl, capital, prevGreen, cfg, peak = null }) {
     // GIVE-BACK FROM PEAK (16/12/2026: +30.2k at 09:53, ended -15.0k)
     if (cfg.givebackFromPeak > 0 && peak != null && peak >= cfg.givebackArmAt && pnl <= peak - cfg.givebackFromPeak)
         breaches.push({ code: 'giveback', text: `day P&L ₹${pnl} is ₹${Math.round(peak - pnl)} below today's peak ₹${Math.round(peak)} (limit ₹${cfg.givebackFromPeak})`, squareOffAll: true });
+    /*
+    MORNING TRADE (25/12/2026): any entry between 09:00 and 10:00 -> F&O off at
+    10:00. No square-off: an open position is left alone, new entries stop, and
+    the kill goes once F&O is flat (see maybeKill).
+    */
+    if (cfg.morningKillAt && now && now.date >= cfg.morningKillSince && now.hhmm >= cfg.morningKillAt) {
+        const early = day.entries.filter(e => {
+            const t = istParts(new Date(e.at)).hhmm;
+            return t >= cfg.morningKillFrom && t < cfg.morningKillAt;
+        });
+        if (early.length)
+            breaches.push({ code: 'morning', text: `traded between ${cfg.morningKillFrom} and ${cfg.morningKillAt} (${early.length} entries): F&O goes off at ${cfg.morningKillAt}` });
+    }
     if (day.entries.length >= cfg.maxEntries)
         breaches.push({ code: 'entries', text: `${day.entries.length} entries today (limit ${cfg.maxEntries})` });
 
@@ -398,7 +416,7 @@ function createRuleGuard(deps) {
             const built = buildDay(orders, positions, cfg);
             const pnl = dayPnl(positions);
             if (day.peakPnl == null || pnl > day.peakPnl) { day.peakPnl = pnl; day.peakAt = new Date().toISOString(); }
-            const status = evaluate({ day: built, pnl, capital, prevGreen: prevGreen(), cfg, peak: day.peakPnl });
+            const status = evaluate({ day: built, pnl, capital, prevGreen: prevGreen(), cfg, peak: day.peakPnl, now });
             const at = Date.now();
             snap = { at, status, pos: built.pos, entries: built.entries };
             // entries champ sent that the order book now shows
@@ -532,6 +550,7 @@ function createRuleGuard(deps) {
             + (cfg.halfSizeAfterGreenDay ? ' / half size after a green day' : '')
             + ` / square-off on day loss ${cfg.squareOffOnDayLoss ? 'ON' : 'OFF'}`
             + ` / square-off outside breach ${cfg.squareOffOutsideBreach ? 'ON' : 'OFF'}`
+            + (cfg.morningKillAt ? ` / kill at ${cfg.morningKillAt} if traded from ${cfg.morningKillFrom} (since ${cfg.morningKillSince})` : '')
             + `; kill switch ${cfg.killSwitch ? (cfg.killSwitchDryRun ? 'DRY RUN' : 'LIVE') : 'off'}`);
     }
 
