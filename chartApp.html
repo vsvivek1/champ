@@ -737,6 +737,7 @@
   .cfrow .cfnote { font-size:11px; opacity:.85; }
   .cfrow select { font-size:11px; }
   .indsel { display:flex; gap:8px; color:var(--dim); font-size:12px; }
+  .cscreen .indsel { flex-wrap:wrap; }   /* narrow drawer: the select was cut */
   .indsel label { display:flex; align-items:center; gap:3px; cursor:pointer; }
   /* COMMENTARY STRIP (12/11/2026, two passes). First pass: one chip per
      signal instead of a dot-separated line. Second pass ("i cant infer
@@ -2907,7 +2908,7 @@ Display only. No gate and no order path reads any of this.
 --------------------------------------------------------------------- */
 const VP_KEY = 'chartVolProfile';
 const VP_NUM_KEY = 'chartVolProfileNum';
-const VP_GAP = 11;
+const VP_GAP = 15;
 const VP_ROWS = 40;
 
 function vpRows(slot) {
@@ -2989,9 +2990,12 @@ function drawVp(slot) {
     const text = k == p.poc ? 'POC ' + price.toFixed(2) + (num ? ' · ' + num : '') : num;
     if (!text || used.some(u => Math.abs(u - y) < VP_GAP)) continue;
     used.push(y);
-    ctx.font = (k == p.poc ? '700 10px' : '9px') + ' sans-serif';
-    ctx.fillStyle = k == p.poc ? '#ffd600' : 'rgba(255,214,0,0.85)';
-    ctx.fillText(text, x, y);
+    // dark plate behind the text, so the candles do not hide it
+    ctx.font = (k == p.poc ? '700 12px' : '600 11px') + ' sans-serif';
+    ctx.fillStyle = 'rgba(10,14,22,0.85)';
+    ctx.fillRect(x - 2, y - 7, ctx.measureText(text).width + 6, 14);
+    ctx.fillStyle = k == p.poc ? '#ffd600' : '#ffe566';
+    ctx.fillText(text, x + 1, y);
   }
 }
 function drawVpAll() { for (let i = 0; i < 3; i++) drawVp(i); }
@@ -11452,7 +11456,15 @@ function cpOne(c) {
          `<span class="d"> body · </span>${rng.toFixed(2)}%<span class="d"> range</span>`;
 }
 
+/* the candle's volume in lots and in ₹ (volume x average of high, low, close) */
+function cpVol(slot, c) {
+  if (!slot || !c || !(c.volume > 0)) return '';
+  const t = vpText(slot, c.volume, (c.high + c.low + c.close) / 3, 'both');
+  return t ? ` · vol <b style="color:#ffd600">${t}</b>` : '';
+}
+const cpHover = [null, null, null];   // the 3 second refresh keeps the pointed candle
 function cpShow(slot, param) {
+  cpHover[slot] = param && param.time != null ? { time: param.time } : null;
   const box = document.getElementById('cp' + slot);
   if (!box) return;
   const arr = candleData[slot] || [];
@@ -11462,7 +11474,7 @@ function cpShow(slot, param) {
     c = arr.find(x => x.time === param.time) || null;
   }
   if (!c) c = arr.length ? arr[arr.length - 1] : null;
-  box.innerHTML = cpOne(c);
+  box.innerHTML = cpOne(c) + cpVol(slot, c);
 }
 
 /* ---------------------------------------------------------------------
@@ -11895,7 +11907,7 @@ function nbScan() {
 }
 setInterval(nbScan, 1000);
 
-function cpRefresh() { for (let i = 0; i < 3; i++) { cpShow(i, null); drawVp(i); drawPct(i); } }
+function cpRefresh() { for (let i = 0; i < 3; i++) { cpShow(i, cpHover[i]); drawVp(i); drawPct(i); } }
 document.getElementById('iPct').onchange = drawPctAll;
 setInterval(cpRefresh, 3000);
 
