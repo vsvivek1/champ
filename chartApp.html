@@ -1580,6 +1580,13 @@
     <label><input type="checkbox" id="iMa" checked> MA20</label>
     <label><input type="checkbox" id="iVwap" checked> VWAP</label>
     <label title="Volume profile: yellow bars from the left edge showing how much volume traded at each price today. Longest bar (bright, marked POC) = the price with the most volume. CE and PE charts only -- the index has no volume. Worked out from the candles, so it is close, not exact. Display only."><input type="checkbox" id="iVp" checked> Vol profile</label>
+    <!-- kept outside the label: a click on a child of the label would flip the tick box -->
+    <select id="iVpNum" title="Numbers on the volume profile. ₹ = money traded at that price (volume x price). Lots = volume divided by lot size. The bar length always follows volume. When rows are too close, the bigger rows get the number first; zoom in to see more. Display only.">
+      <option value="off">numbers off</option>
+      <option value="rs">₹</option>
+      <option value="lots">lots</option>
+      <option value="both" selected>₹ + lots</option>
+    </select>
     <label title="The faint dashed R (resistance) and S (support) lines on the option charts -- the clustered swing pivots the stop trails up through. They are a map, not orders: untick to clear the chart. The guard still uses them server-side either way; hiding them changes nothing about where the stop goes."><input type="checkbox" id="iLvl" checked> R/S</label>
     <!-- the size of each candle, written inside the candle itself -->
     <label title="Write the size of every candle inside the candle: the body, open to close, as a % of that candle's own open. Green = closed up, red = closed down. It is left out when the candles are packed too close or the candle is too short for the number -- zoom in to see more of them. Display only."><input type="checkbox" id="iPct" checked> % in candle</label>
@@ -2890,9 +2897,17 @@ brighter and carries its price.
 The spot chart stays empty because the index has no volume. A day chart
 uses every candle on it. "Vol profile" in the header switches it off.
 
+The numbers (26/12/2026, "option for volume to be seen as rs and lots in
+profile, need off on switch also"): the select next to the tick box writes
+₹, lots, or both at the end of each bar, or nothing. ₹ is the row's volume
+x the row's middle price. The bar length always follows volume. A number
+needs VP_GAP px, so in a tight chart only the bigger rows get one.
+
 Display only. No gate and no order path reads any of this.
 --------------------------------------------------------------------- */
 const VP_KEY = 'chartVolProfile';
+const VP_NUM_KEY = 'chartVolProfileNum';
+const VP_GAP = 11;
 const VP_ROWS = 40;
 
 function vpRows(slot) {
@@ -2917,6 +2932,21 @@ function vpRows(slot) {
   return { lo, step, vol, max, poc: vol.indexOf(max) };
 }
 
+/* 12345678 -> 1.23Cr, 456789 -> 4.57L, 12345 -> 12.3K */
+function vpShort(n) {
+  if (n >= 99.95e5) return (n / 1e7).toFixed(n >= 1e9 ? 0 : 2) + 'Cr';
+  if (n >= 99950) return (n / 1e5).toFixed(2) + 'L';
+  if (n >= 999.5) return (n / 1000).toFixed(1) + 'K';
+  return n > 0 && n < 1 ? '<1' : String(Math.round(n));
+}
+function vpText(slot, vol, price, mode) {
+  const o = cfg && !cfg.error ? (slot == 1 ? cfg.ce : slot == 2 ? cfg.pe : null) : null;
+  const out = [];
+  if (mode == 'rs' || mode == 'both') out.push('₹' + vpShort(vol * price));
+  if ((mode == 'lots' || mode == 'both') && o && o.lot_size) out.push(vpShort(vol / o.lot_size) + ' lots');
+  return out.join(' · ');
+}
+
 function drawVp(slot) {
   const vc = vpCanvas[slot]; if (!vc) return;
   const el = vc.parentElement;
@@ -2934,6 +2964,8 @@ function drawVp(slot) {
   let axisH = 0;
   try { axisH = charts[slot].timeScale().height(); } catch (e) {}
   const floor = h - axisH;                    // do not paint over the time axis
+  const mode = document.getElementById('iVpNum').value;
+  const labels = [];
   for (let k = 0; k < VP_ROWS; k++) {
     if (!p.vol[k]) continue;
     const y0 = series[slot].priceToCoordinate(p.lo + k * p.step);
@@ -2944,12 +2976,22 @@ function drawVp(slot) {
     const len = Math.max(1, p.vol[k] / p.max * maxLen);
     ctx.fillStyle = k == p.poc ? 'rgba(255,214,0,0.75)' : 'rgba(255,214,0,0.35)';
     ctx.fillRect(0, top, len, Math.max(1, tall - 1));   // 1px gap between rows
-    if (k == p.poc) {
-      ctx.font = '700 10px sans-serif';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = '#ffd600';
-      ctx.fillText('POC ' + (p.lo + (k + 0.5) * p.step).toFixed(2), len + 4, top + tall / 2);
-    }
+    const y = top + tall / 2;
+    if (y >= 0) labels.push({ k, y, x: len + 4 });
+  }
+  // biggest row first (so POC always gets its place), skip one that would overlap
+  labels.sort((a, b) => p.vol[b.k] - p.vol[a.k]);
+  const used = [];
+  ctx.textBaseline = 'middle';
+  for (const { k, y, x } of labels) {
+    const price = p.lo + (k + 0.5) * p.step;
+    const num = vpText(slot, p.vol[k], price, mode);
+    const text = k == p.poc ? 'POC ' + price.toFixed(2) + (num ? ' · ' + num : '') : num;
+    if (!text || used.some(u => Math.abs(u - y) < VP_GAP)) continue;
+    used.push(y);
+    ctx.font = (k == p.poc ? '700 10px' : '9px') + ' sans-serif';
+    ctx.fillStyle = k == p.poc ? '#ffd600' : 'rgba(255,214,0,0.85)';
+    ctx.fillText(text, x, y);
   }
 }
 function drawVpAll() { for (let i = 0; i < 3; i++) drawVp(i); }
@@ -2960,6 +3002,15 @@ document.addEventListener('DOMContentLoaded', () => {
   try { box.checked = localStorage.getItem(VP_KEY) != '0'; } catch (e) {}
   box.addEventListener('change', () => {
     try { localStorage.setItem(VP_KEY, box.checked ? '1' : '0'); } catch (e) {}
+    drawVpAll();
+  });
+  const num = document.getElementById('iVpNum');
+  try {
+    const saved = localStorage.getItem(VP_NUM_KEY);
+    if ([...num.options].some(x => x.value == saved)) num.value = saved;
+  } catch (e) {}
+  num.addEventListener('change', () => {
+    try { localStorage.setItem(VP_NUM_KEY, num.value); } catch (e) {}
     drawVpAll();
   });
   drawVpAll();
