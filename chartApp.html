@@ -221,6 +221,7 @@
   .chartbox.full .nt { display:none; }
   .depthOverlay { position:absolute; inset:0; z-index:3; pointer-events:none; }
   .orOverlay { position:absolute; inset:0; z-index:2; pointer-events:none; }
+  .vpOverlay { position:absolute; inset:0; z-index:2; pointer-events:none; }
   .pctOverlay { position:absolute; inset:0; z-index:4; pointer-events:none; }
   /* THREE OR MORE SELL WARNINGS AT ONCE: the whole screen flashes red */
   #dangerFlash { position:fixed; inset:0; z-index:400; display:none; pointer-events:none; }
@@ -1552,6 +1553,7 @@
     <label><input type="checkbox" id="iOi" checked> OI</label>
     <label><input type="checkbox" id="iMa" checked> MA20</label>
     <label><input type="checkbox" id="iVwap" checked> VWAP</label>
+    <label title="Volume profile: yellow bars from the left edge showing how much volume traded at each price today. Longest bar (bright, marked POC) = the price with the most volume. CE and PE charts only -- the index has no volume. Worked out from the candles, so it is close, not exact. Display only."><input type="checkbox" id="iVp" checked> Vol profile</label>
     <label title="The faint dashed R (resistance) and S (support) lines on the option charts -- the clustered swing pivots the stop trails up through. They are a map, not orders: untick to clear the chart. The guard still uses them server-side either way; hiding them changes nothing about where the stop goes."><input type="checkbox" id="iLvl" checked> R/S</label>
     <!-- the size of each candle, written inside the candle itself -->
     <label title="Write the size of every candle inside the candle: the body, open to close, as a % of that candle's own open. Green = closed up, red = closed down. It is left out when the candles are packed too close or the candle is too short for the number -- zoom in to see more of them. Display only."><input type="checkbox" id="iPct" checked> % in candle</label>
@@ -2655,6 +2657,7 @@ const chartOpts = {
 const charts = [], series = [], volSeries = [], oiSeries = [], ma20Series = [], vwapSeries = [];
 const depthCanvas = [];
 const orCanvas = [];
+const vpCanvas = [];
 const pctCanvas = [];
 for (let i = 0; i < 3; i++) {
   const el = document.getElementById('c' + i);
@@ -2697,6 +2700,11 @@ for (let i = 0; i < 3; i++) {
   oc.className = 'orOverlay';
   el.appendChild(oc);
   orCanvas.push(oc);
+  // the yellow volume profile, on its own canvas behind the depth bars
+  const vc = document.createElement('canvas');
+  vc.className = 'vpOverlay';
+  el.appendChild(vc);
+  vpCanvas.push(vc);
   // the % written inside each candle, on its own canvas above the candles
   const pc = document.createElement('canvas');
   pc.className = 'pctOverlay';
@@ -2704,10 +2712,10 @@ for (let i = 0; i < 3; i++) {
   pctCanvas.push(pc);
   // the shade is pinned to times and prices, so it has to follow a pan,
   // a zoom and a price-scale drag, not just a resize
-  ch.timeScale().subscribeVisibleLogicalRangeChange(() => { drawOr(i); drawPct(i); });
+  ch.timeScale().subscribeVisibleLogicalRangeChange(() => { drawOr(i); drawVp(i); drawPct(i); });
   new ResizeObserver(() => {
     ch.applyOptions({ width: el.clientWidth, height: el.clientHeight });
-    drawDepth(i); drawOr(i); drawPct(i);
+    drawDepth(i); drawOr(i); drawVp(i); drawPct(i);
   }).observe(el);
   // the % of the candle under the pointer (see cpShow)
   ch.subscribeCrosshairMove(param => cpShow(i, param));
@@ -2842,6 +2850,94 @@ function drawOr(slot) {
   if (x0 > 0 && x0 < right - 60)
     ctx.fillText(`OR ${orClock(r.from)}-${orClock(r.to)} · ${r.bars} bar${r.bars == 1 ? '' : 's'} · ${(r.hi - r.lo).toFixed(2)} wide`, x0 + 3, top - 3);
 }
+
+/* ---------------------------------------------------------------------
+VOLUME PROFILE (26/12/2026, the user's words: "need volume profile on left
+side on offable, in yellow color").
+
+Today's volume at each price, as yellow bars growing from the left edge.
+The day's low-to-high is cut into VP_ROWS rows. We only have candles, not
+every trade, so each candle's volume is shared equally over the rows its
+low-to-high touches. The biggest row is the POC (point of control): it is
+brighter and carries its price.
+
+The spot chart stays empty because the index has no volume. A day chart
+uses every candle on it. "Vol profile" in the header switches it off.
+
+Display only. No gate and no order path reads any of this.
+--------------------------------------------------------------------- */
+const VP_KEY = 'chartVolProfile';
+const VP_ROWS = 40;
+
+function vpRows(slot) {
+  const traded = (candleData[slot] || []).filter(c => c.volume > 0);
+  if (!traded.length) return null;
+  // the last day that really traded: a stray tick on a holiday, or before
+  // the open, makes a new bar with no volume and must not empty the profile
+  const dayOf = c => Math.floor(c.time / 86400);
+  const today = dayOf(traded[traded.length - 1]);
+  const bars = TF_SEC[slot] >= 86400 ? traded : traded.filter(c => dayOf(c) == today);
+  let lo = Infinity, hi = -Infinity;
+  for (const c of bars) { if (c.low < lo) lo = c.low; if (c.high > hi) hi = c.high; }
+  if (!(hi > lo)) return null;
+  const step = (hi - lo) / VP_ROWS;
+  const rowOf = p => Math.max(0, Math.min(VP_ROWS - 1, Math.floor((p - lo) / step)));
+  const vol = new Array(VP_ROWS).fill(0);
+  for (const c of bars) {
+    const a = rowOf(c.low), b = rowOf(c.high);
+    for (let k = a; k <= b; k++) vol[k] += c.volume / (b - a + 1);
+  }
+  const max = Math.max(...vol);
+  return { lo, step, vol, max, poc: vol.indexOf(max) };
+}
+
+function drawVp(slot) {
+  const vc = vpCanvas[slot]; if (!vc) return;
+  const el = vc.parentElement;
+  const w = el.clientWidth, h = el.clientHeight;
+  if (vc.width != w || vc.height != h) { vc.width = w; vc.height = h; }
+  const ctx = vc.getContext('2d');
+  ctx.clearRect(0, 0, w, h);
+  const on = document.getElementById('iVp');
+  if (on && !on.checked) return;
+  const p = vpRows(slot); if (!p) return;
+
+  let psw = 0;
+  try { psw = charts[slot].priceScale('right').width(); } catch (e) {}
+  const maxLen = Math.max(0, w - psw) * 0.25;
+  let axisH = 0;
+  try { axisH = charts[slot].timeScale().height(); } catch (e) {}
+  const floor = h - axisH;                    // do not paint over the time axis
+  for (let k = 0; k < VP_ROWS; k++) {
+    if (!p.vol[k]) continue;
+    const y0 = series[slot].priceToCoordinate(p.lo + k * p.step);
+    const y1 = series[slot].priceToCoordinate(p.lo + (k + 1) * p.step);
+    if (y0 == null || y1 == null) continue;
+    const top = Math.min(y0, y1), tall = Math.min(Math.max(y0, y1), floor) - top;
+    if (tall <= 0) continue;
+    const len = Math.max(1, p.vol[k] / p.max * maxLen);
+    ctx.fillStyle = k == p.poc ? 'rgba(255,214,0,0.75)' : 'rgba(255,214,0,0.35)';
+    ctx.fillRect(0, top, len, Math.max(1, tall - 1));   // 1px gap between rows
+    if (k == p.poc) {
+      ctx.font = '700 10px sans-serif';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#ffd600';
+      ctx.fillText('POC ' + (p.lo + (k + 0.5) * p.step).toFixed(2), len + 4, top + tall / 2);
+    }
+  }
+}
+function drawVpAll() { for (let i = 0; i < 3; i++) drawVp(i); }
+
+/* on or off is the user's choice, so it survives a reload */
+document.addEventListener('DOMContentLoaded', () => {
+  const box = document.getElementById('iVp');
+  try { box.checked = localStorage.getItem(VP_KEY) != '0'; } catch (e) {}
+  box.addEventListener('change', () => {
+    try { localStorage.setItem(VP_KEY, box.checked ? '1' : '0'); } catch (e) {}
+    drawVpAll();
+  });
+  drawVpAll();
+});
 
 function drawOrAll() { for (let i = 0; i < 3; i++) drawOr(i); }
 
@@ -3420,7 +3516,7 @@ async function loadSlot(slot) {
   applySignalMarkers(slot);      // B/S marks re-bucket to this chart's tf
   smcLoad(slot);                 // SMC zones and marks for this chart
   charts[slot].timeScale().fitContent();
-  drawOr(slot); drawPct(slot);
+  drawOr(slot); drawVp(slot); drawPct(slot);
   restoreMyLines(slot);           // the series is new, my lines are drawn again
   renderCommentary();
   applyChartFilter();
@@ -5126,7 +5222,7 @@ function onTick(token, ltp, ts, vol, oi) {
   renderDayLines(slot);
   renderMeanLine(slot);           // the mean moves with every tick
   if (slot == 0) rangeWatch(0);   // the index box: warn inside it, alarm outside it
-  drawOr(slot); drawPct(slot);   // the range is still forming while inside the interval
+  drawOr(slot); drawVp(slot); drawPct(slot);   // the range is still forming while inside the interval
   liveIndicatorTick(slot, c);
   checkLlReversal(slot, c);
 }
@@ -11675,7 +11771,7 @@ function nbScan() {
 }
 setInterval(nbScan, 1000);
 
-function cpRefresh() { for (let i = 0; i < 3; i++) { cpShow(i, null); drawPct(i); } }
+function cpRefresh() { for (let i = 0; i < 3; i++) { cpShow(i, null); drawVp(i); drawPct(i); } }
 document.getElementById('iPct').onchange = drawPctAll;
 setInterval(cpRefresh, 3000);
 
