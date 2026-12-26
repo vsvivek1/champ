@@ -262,6 +262,32 @@
                         width:min(560px, calc(100% - 24px)); background:#150a0d; border:2px solid #e51428;
                         border-radius:10px; padding:16px 18px; pointer-events:auto;
                         box-shadow:0 18px 60px rgba(0,0,0,.75); }
+  #noBuyFlash:not(.dock) .dfBox { width:min(720px, calc(100% - 24px)); max-height:86vh; overflow:auto; }
+  /* 26/12/2026: the border says which side wins. red = do not buy (as it
+     always was), green = buy, amber = equal */
+  #noBuyFlash.winbuy .dfBox { border-color:#2fbf6a; }
+  #noBuyFlash.winbuy .dfHead { color:#3fdc7a; }
+  #noBuyFlash.wintie .dfBox { border-color:#ffb300; }
+  #noBuyFlash.wintie .dfHead { color:#ffc940; }
+  #noBuyFlash.winbuy .dfTint, #noBuyFlash.wintie .dfTint { background:none; box-shadow:none; animation:none; }
+  #noBuyFlash .nbCmp { margin-top:10px; border:2px solid #e51428; border-radius:8px; overflow:hidden; }
+  #noBuyFlash .nbCmp.buy { border-color:#2fbf6a; }
+  #noBuyFlash .nbCmp.tie { border-color:#ffb300; }
+  #noBuyFlash .nbTop { display:flex; justify-content:space-between; gap:8px; padding:5px 9px; font-size:13px; font-weight:800; color:#e8ecf4; }
+  #noBuyFlash .nbTop b { color:#ff6b78; }
+  #noBuyFlash .nbCmp.buy .nbTop b { color:#3fdc7a; }
+  #noBuyFlash .nbCmp.tie .nbTop b { color:#ffc940; }
+  #noBuyFlash .nbBar { display:flex; height:6px; background:#2a2f3e; }
+  #noBuyFlash .nbBar i { display:block; background:#e51428; }
+  #noBuyFlash .nbBar i + i { background:#2fbf6a; }
+  #noBuyFlash .nbCmp table { width:100%; border-collapse:collapse; table-layout:fixed; font-size:12.5px; }
+  #noBuyFlash .nbCmp th { text-align:left; padding:5px 9px; font-size:12px; color:#ff6b78; }
+  #noBuyFlash .nbCmp th + th { color:#3fdc7a; }
+  #noBuyFlash .nbCmp td { text-align:left; padding:4px 9px; vertical-align:top; color:#ffd7db; border-top:1px solid #2a2f3e; }
+  #noBuyFlash .nbCmp td + td { color:#c9f5d9; }
+  #noBuyFlash .nbCmp th + th, #noBuyFlash .nbCmp td + td { border-left:1px solid #2a2f3e; }
+  #noBuyFlash .nbCmp td.off { color:#5d6578; }
+  #noBuyFlash.dock .nbCmp table { font-size:11px; }
   #noBuyFlash .dfHead { font-size:20px; font-weight:900; color:#ff6b78; letter-spacing:.4px; }
   #noBuyFlash .dfSym { margin-top:2px; font-size:13px; color:#e8ecf4; font-weight:700; }
   #noBuyFlash ul { margin:10px 0 0; padding-left:18px; }
@@ -1934,9 +1960,9 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
   <div class="dfBox">
     <div class="dfHead"><span id="nbHead">⛔ DO NOT BUY NOW</span> — <span id="nbCount">3 REASONS</span></div>
     <div class="dfSym" id="nbSym">—</div>
-    <ul id="nbList"></ul>
+    <div id="nbList"></div>
     <div class="dfFoot">
-      <button class="dfSell nbOk" onclick="nbSnooze()">OK, I WILL NOT BUY</button>
+      <button class="dfSell nbOk" id="nbOkBtn" onclick="nbSnooze()">OK, I WILL NOT BUY</button>
       <button class="dfSnooze nbBig" onclick="nbUndock()">show big</button>
     </div>
     <div class="dfNote">This only warns. Wait for the reasons to clear.</div>
@@ -11603,48 +11629,71 @@ function nbBars(slot) {
   const h = nb1m[slot];
   return h && h.tok == slotToken[slot] ? h.bars : [];
 }
+/*
+BOTH SIDES (26/12/2026: "do not buy reasons have two halves, shall buy
+reasons also in a comparative chart, and show the alignment in border which
+side wins"). Seven tests, and each one has a no side and a buy side that is
+its mirror, so neither side has more chances to score than the other. A
+test that says nothing leaves both halves blank.
+*/
 function nbTech(slot) {
   const out = [];
+  const add = (k, no, buy) => out.push({ k, no: no || '', buy: buy || '' });
   const all = nbBars(slot);
   const done = all.slice(0, -1);
-  if (done.length < 10) return out;
+  if (done.length < 15) return out;
   const last = done[done.length - 1];
   const hi = a => Math.max(...a.map(c => c.high));
-  // OI: writers building while the price does not go up
+  const pc = v => `${v >= 0 ? '+' : ''}${v.toFixed(1)}%`;
+  // OI against price: price not going up while OI builds = writers
   const oiRows = done.slice(-6).filter(c => c.oi > 0);
   if (oiRows.length >= 2) {
     const o0 = oiRows[0].oi, o1 = oiRows[oiRows.length - 1].oi;
     const dOi = (o1 - o0) / o0 * 100;
     const dPx = (last.close - done[done.length - 6].close) / done[done.length - 6].close * 100;
-    if (dOi >= 2 && dPx <= 1)
-      out.push(`OI up ${dOi.toFixed(1)}% in 5 min while price is ${dPx >= 0 ? '+' : ''}${dPx.toFixed(1)}% \u2014 writers are selling this strike`);
+    add('oi',
+      dOi >= 2 && dPx <= 1 && `OI ${pc(dOi)} in 5 min, price ${pc(dPx)} \u2014 writers are selling this strike`,
+      Math.abs(dOi) >= 2 && dPx > 1 && `OI ${pc(dOi)} in 5 min, price ${pc(dPx)} \u2014 ${dOi > 0 ? 'fresh buying' : 'writers are covering'}`);
   }
-  // no meaningful new high
+  // meaningful new high or not
   const hNow = hi(done.slice(-5)), hBefore = hi(done.slice(-15, -5));
-  if (hNow <= hBefore * 1.005)
-    out.push(`no new high: best of the last 5 min ${fmt(hNow)} is not above the best of the 10 min before ${fmt(hBefore)} (1m bars)`);
-  // signs it can go down
-  const h = done.slice(-4).map(c => c.high);
-  if (h[1] < h[0] && h[2] < h[1] && h[3] < h[2]) out.push('3 lower highs in a row');
-  const low3 = Math.min(...done.slice(-4, -1).map(c => c.low));
-  if (last.close < low3) out.push(`last candle closed under the 3-candle low ${fmt(low3)}`);
+  const fresh = hNow > hBefore * 1.005;
+  add('high',
+    !fresh && `no new high: last 5 min ${fmt(hNow)}, 10 min before ${fmt(hBefore)}`,
+    fresh && `new high: last 5 min ${fmt(hNow)}, 10 min before ${fmt(hBefore)}`);
+  // the steps
+  const h = done.slice(-4).map(c => c.high), l = done.slice(-4).map(c => c.low);
+  add('steps',
+    h[1] < h[0] && h[2] < h[1] && h[3] < h[2] && '3 lower highs in a row',
+    l[1] > l[0] && l[2] > l[1] && l[3] > l[2] && '3 higher lows in a row');
+  const low3 = Math.min(...done.slice(-4, -1).map(c => c.low)), high3 = hi(done.slice(-4, -1));
+  add('break3',
+    last.close < low3 && `closed under the 3-candle low ${fmt(low3)}`,
+    last.close > high3 && `closed over the 3-candle high ${fmt(high3)}`);
   let pv = 0, vv = 0;
   for (const c of all) { const tp = (c.high + c.low + c.close) / 3; pv += tp * (c.volume || 0); vv += (c.volume || 0); }
   // the exchange's own VWAP wins when a tick has carried it
-  const vwap = apByToken[Number(slotToken[slot])] > 0 ? apByToken[Number(slotToken[slot])] : (vv > 0 ? pv / vv : null);
+  const apx = apByToken[Number(slotToken[slot])];
+  const vwap = apx > 0 ? apx : (vv > 0 ? pv / vv : null);
   const ltpNow = lastLtp[slot] || last.close;
-  if (vwap && ltpNow < vwap) out.push(`price ${fmt(ltpNow)} under day VWAP ${fmt(vwap)}${apByToken[Number(slotToken[slot])] > 0 ? ' (exchange figure)' : ''}`);
+  if (vwap) add('vwap',
+    ltpNow < vwap && `price ${fmt(ltpNow)} under day VWAP ${fmt(vwap)}`,
+    ltpNow > vwap && `price ${fmt(ltpNow)} over day VWAP ${fmt(vwap)}`);
   const l10 = done.slice(-10);
   const g = l10.filter(c => c.close > c.open).map(c => (c.close - c.open) / c.open * 100);
   const r = l10.filter(c => c.close < c.open).map(c => (c.open - c.close) / c.open * 100);
   const avg = x => x.reduce((m, n) => m + n, 0) / x.length;
-  if (g.length && r.length && avg(r) > avg(g))
-    out.push(`sellers are bigger: red bodies ${avg(r).toFixed(1)}% vs green ${avg(g).toFixed(1)}%`);
+  if (g.length && r.length) add('bodies',
+    avg(r) > avg(g) && `sellers bigger: red ${avg(r).toFixed(1)}% vs green ${avg(g).toFixed(1)}%`,
+    avg(g) > avg(r) && `buyers bigger: green ${avg(g).toFixed(1)}% vs red ${avg(r).toFixed(1)}%`);
   const medRng = dfMed(done.slice(-20).map(c => (c.high - c.low) / c.open * 100));
-  if (medRng != null && last.close < last.open && (last.high - last.low) / last.open * 100 > medRng * 1.5)
-    out.push('one big red candle, over 1.5x the normal candle');
+  const big = medRng != null && (last.high - last.low) / last.open * 100 > medRng * 1.5;
+  add('big',
+    big && last.close < last.open && 'one big red candle, over 1.5x normal',
+    big && last.close > last.open && 'one big green candle, over 1.5x normal');
   return out;
 }
+const nbSide = (no, buy) => no > buy ? 'no' : (buy > no ? 'buy' : 'tie');
 /*
 15/12/2026: "ok i will not buy does not take away the warning, it must rest
 somewhere to see properly". The button docks the card at the right edge:
@@ -11720,14 +11769,17 @@ function nbScan() {
   const blocked = rows.filter(c => c.blocked);
   const severe = rows.filter(c => (c.gravity || 0) >= 4);
   const gateNo = severe.length > 0 || blocked.length >= 3;
-  // chart reasons per charted strike; 3+ on one strike is a no for it
-  const tech = [];
+  // both sides for each charted strike; 3+ no reasons on one strike raise the popup
+  const legs = [];
   for (const slot of [1, 2]) {
     const sym = cfg && !cfg.error ? (slot == 1 ? cfg.ce : cfg.pe).tradingsymbol : null;
     if (!sym) continue;
-    const w = nbTech(slot);
-    if (w.length >= 3) tech.push({ sym, w });
+    const t = nbTech(slot);
+    if (!t.length) continue;
+    const no = t.filter(x => x.no).length, buy = t.filter(x => x.buy).length;
+    legs.push({ sym, t, no, buy, side: nbSide(no, buy) });
   }
+  const tech = legs.filter(x => x.no >= 3);
   const show = !holding && Date.now() >= nbSnoozeUntil && (gateNo || tech.length > 0);
   if (!show) {
     // the reasons ran out on their own: say so in green, then close
@@ -11736,33 +11788,54 @@ function nbScan() {
         nbClearAt = Date.now() + 6000;
         document.getElementById('nbHead').textContent = '\u2714 REASONS OVER';
         document.getElementById('nbCount').textContent = 'ALL CLEAR, YOUR CALL';
-        document.getElementById('nbList').innerHTML = [...nbSeen.values()]
-          .map(h => `<li style="color:#3fdc7a">\u2714 ${h}</li>`).join('');
+        document.getElementById('nbList').innerHTML = '<ul>' + [...nbSeen.values()]
+          .map(h => `<li style="color:#3fdc7a">\u2714 ${h}</li>`).join('') + '</ul>';
+        box.classList.remove('winbuy', 'wintie');
         box.classList.add('clear');
       }
       if (Date.now() < nbClearAt) return;
     }
-    box.classList.remove('on', 'clear', 'dock'); nbSeen.clear(); nbClearAt = 0; nbDocked = false;
+    box.classList.remove('on', 'clear', 'dock', 'winbuy', 'wintie'); nbSeen.clear(); nbClearAt = 0; nbDocked = false;
     { const bx = box.querySelector('.dfBox'); bx.style.left = bx.style.top = bx.style.right = bx.style.bottom = ''; }
     if (holding) nbOnKey = '';
     return;
   }
   nbClearAt = 0; box.classList.remove('clear');
-  document.getElementById('nbHead').textContent = '\u26d4 DO NOT BUY NOW';
   const list = gateNo ? [...severe, ...blocked.filter(c => !severe.includes(c))] : [];
-  const n = list.length + tech.reduce((m, t) => m + t.w.length, 0);
-  const key = list.map(c => c.code).join(',') + '|' + tech.map(t => t.sym + t.w.length).join(',');
-  document.getElementById('nbCount').textContent = n + (n == 1 ? ' REASON' : ' REASONS');
-  document.getElementById('nbSym').textContent = 'No position open \u00b7 '
-    + (tech.length ? 'chart says no on ' + tech.map(t => t.sym).join(' and ') : 'the gate says no');
+  const key = list.map(c => c.code).join(',') + '|' + tech.map(t => t.sym + t.no).join(',');
+  /*
+  Who wins. Each strike is counted on its own, because a CE reason and a PE
+  reason point opposite ways and must not be added up. When the rules say no
+  (day loss, cap, pause, 3+ blocked) the answer is NO whatever the charts say.
+  */
+  const good = legs.filter(x => x.side == 'buy'), even = legs.filter(x => x.side == 'tie');
+  const win = gateNo ? 'no' : (good.length ? 'buy' : (even.length ? 'tie' : 'no'));
+  box.classList.toggle('winbuy', win == 'buy');
+  box.classList.toggle('wintie', win == 'tie');
+  document.getElementById('nbHead').textContent = win == 'buy' ? '\u25b2 BUY SIDE WINS'
+    : (win == 'tie' ? '= BOTH SIDES EQUAL' : '\u26d4 DO NOT BUY NOW');
+  document.getElementById('nbCount').textContent = win == 'buy' ? good.map(x => x.sym).join(' and ')
+    : (win == 'tie' ? even.map(x => x.sym).join(' and ') : (gateNo ? 'THE RULES SAY NO' : 'THIS SIDE WINS'));
+  document.getElementById('nbOkBtn').textContent = win == 'no' ? 'OK, I WILL NOT BUY' : 'OK, MOVE IT ASIDE';
+  document.getElementById('nbSym').textContent = 'No position open'
+    + (legs.some(t => t.side == 'no') ? ' \u00b7 do not buy ' + legs.filter(t => t.side == 'no').map(t => t.sym).join(' or ') : '');
   const now = new Map();
   for (const c of list) now.set('g:' + c.code, `<b>${esc(c.label)}</b> \u2014 ${esc(c.detail || '')}`);
-  for (const t of tech) for (const x of t.w)
-    now.set('t:' + t.sym + ':' + x.replace(/[^A-Za-z ]/g, '').slice(0, 24), `<b>${esc(t.sym)}</b> \u2014 ${esc(x)}`);
+  for (const t of legs) for (const x of t.t) if (x.no)
+    now.set('t:' + t.sym + ':' + x.k, `<b>${esc(t.sym)}</b> \u2014 ${esc(x.no)}`);
   for (const [k, h] of now) nbSeen.set(k, h);
-  document.getElementById('nbList').innerHTML = [...nbSeen.entries()].map(([k, h]) => now.has(k)
+  // the rules, over the two halves: a rule that is over stays, in green
+  const rules = [...nbSeen.entries()].filter(([k]) => k.startsWith('g:')).map(([k, h]) => now.has(k)
     ? `<li>${now.get(k)}</li>`
     : `<li style="color:#3fdc7a">\u2714 ${h} \u2014 <b>OVER</b></li>`).join('');
+  const cell = v => v ? `<td>${esc(v)}</td>` : '<td class="off">\u2014</td>';
+  const said = { no: 'DO NOT BUY wins', buy: 'BUY wins', tie: 'EQUAL' };
+  document.getElementById('nbList').innerHTML = (rules ? `<ul>${rules}</ul>` : '') + legs.map(x =>
+    `<div class="nbCmp ${x.side}"><div class="nbTop"><span>${esc(x.sym)}</span><b>${said[x.side]} ${Math.max(x.no, x.buy)}\u2013${Math.min(x.no, x.buy)}</b></div>`
+    + `<div class="nbBar"><i style="flex:${x.no}"></i><i style="flex:${x.buy}"></i></div>`
+    + `<table><tr><th>DO NOT BUY \u00b7 ${x.no}</th><th>BUY \u00b7 ${x.buy}</th></tr>`
+    + x.t.filter(q => q.no || q.buy).map(q => `<tr>${cell(q.no)}${cell(q.buy)}</tr>`).join('')
+    + '</table></div>').join('');
   box.classList.add('on');
   if (key != nbOnKey) {
     nbOnKey = key;
