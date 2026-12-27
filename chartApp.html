@@ -744,9 +744,6 @@
   .cfrow .fv { font-size:10px; font-weight:700; white-space:nowrap; }
   .cfrow .cfnote { font-size:11px; opacity:.85; }
   .cfrow select { font-size:11px; }
-  .indsel { display:flex; gap:8px; color:var(--dim); font-size:12px; }
-  .cscreen .indsel { flex-wrap:wrap; }   /* narrow drawer: the select was cut */
-  .indsel label { display:flex; align-items:center; gap:3px; cursor:pointer; }
   /* COMMENTARY STRIP (12/11/2026, two passes). First pass: one chip per
      signal instead of a dot-separated line. Second pass ("i cant infer
      anything"): a READ chip in front adds green vs red chips into one
@@ -785,6 +782,27 @@
     transform:translateX(100%); transition:transform .25s; overflow-y:auto;
     padding:14px 18px 40px; font-size:12.5px; line-height:1.65; color:#c8cdd8; }
   #helpDrawer.open { transform:none; }
+  #setBtn { position:fixed; right:0; top:calc(40% + 72px); z-index:60; writing-mode:vertical-rl;
+    padding:10px 4px; border-radius:6px 0 0 6px; background:var(--panel); border:1px solid var(--border); color:var(--text); }
+  #setDrawer { position:fixed; top:0; right:0; width:300px; max-width:92vw; height:100%; box-sizing:border-box;
+    background:var(--panel); color:var(--text); border-left:1px solid var(--border); z-index:130;
+    transform:translateX(100%); visibility:hidden; transition:transform .2s, visibility .2s; overflow-y:auto;
+    padding:14px 16px 40px; font-size:13px; }
+  #setDrawer.open { transform:none; visibility:visible; box-shadow:-8px 0 30px rgba(0,0,0,.35); }
+  #setDrawer h3 { margin:4px 0 0; font-size:15px; }
+  #setDrawer h4 { margin:16px 0 2px; font-size:12px; color:var(--dim); font-weight:600; }
+  #setClose { float:right; }
+  #setDrawer .sw { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:7px 0; cursor:pointer; }
+  #setDrawer .sw.sub { padding-left:14px; }
+  #setDrawer .sw input { appearance:none; -webkit-appearance:none; flex:0 0 auto; width:36px; height:20px; margin:0; padding:0;
+    border:0; border-radius:10px; background:#6b7488; position:relative; cursor:pointer; transition:background .15s; }
+  #setDrawer .sw input::after { content:''; position:absolute; top:2px; left:2px; width:16px; height:16px;
+    border-radius:50%; background:#fff; transition:transform .15s; }
+  #setDrawer .sw input:checked { background:var(--green); }
+  #setDrawer .sw input:checked::after { transform:translateX(16px); }
+  #setDrawer .sw input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  #setDrawer .swTimes { padding:2px 0 6px; }
+  #setDrawer .swTimes input { width:112px; }
   #helpDrawer h4 { margin:14px 0 4px; color:#f0b90b; }
   #helpDrawer b.g { color:var(--green); } #helpDrawer b.r { color:var(--red); }
   #helpClose { float:right; }
@@ -1583,35 +1601,6 @@
   <!-- 10/12/2026, asked for: one press opens EVERY chart on screen in Kite,
        in its own tab. The per-chart "Kite ↗" links stay as they are. -->
   <button id="kiteAll" class="sec" title="Open all three charts on screen (spot, CE, PE) in Kite, each in its own tab">Kite all ↗</button>
-  <span class="indsel">
-    <label><input type="checkbox" id="iVol" checked> Vol</label>
-    <label><input type="checkbox" id="iOi" checked> OI</label>
-    <label><input type="checkbox" id="iMa" checked> MA20</label>
-    <label><input type="checkbox" id="iVwap" checked> VWAP</label>
-    <label title="Volume profile: yellow bars from the left edge showing how much volume traded at each price today. Longest bar (bright, marked POC) = the price with the most volume. CE and PE charts only -- the index has no volume. Worked out from the candles, so it is close, not exact. Display only."><input type="checkbox" id="iVp" checked> Vol profile</label>
-    <!-- kept outside the label: a click on a child of the label would flip the tick box -->
-    <select id="iFlow" title="Thin green and red bars on the left of the CE and PE charts. Net delta = quantity bought at the ask minus quantity sold at the bid, at each price, for the day. Green = buyers were stronger at that price, red = sellers. The box at the bottom left gives the total for the day and for the last 1 minute. Kite sends snapshots and not every trade, so it is a close estimate. Bids / asks = the 5 best waiting orders on each side. Display only.">
-      <option value="delta" selected>net delta</option>
-      <option value="book">bids / asks</option>
-      <option value="off">flow off</option>
-    </select>
-    <select id="iVpNum" title="Numbers on the volume profile. ₹ = money traded at that price (volume x price). Lots = volume divided by lot size. The bar length always follows volume. When rows are too close, the bigger rows get the number first; zoom in to see more. Display only.">
-      <option value="off">numbers off</option>
-      <option value="rs">₹</option>
-      <option value="lots">lots</option>
-      <option value="both" selected>₹ + lots</option>
-    </select>
-    <label title="The faint dashed R (resistance) and S (support) lines on the option charts -- the clustered swing pivots the stop trails up through. They are a map, not orders: untick to clear the chart. The guard still uses them server-side either way; hiding them changes nothing about where the stop goes."><input type="checkbox" id="iLvl" checked> R/S</label>
-    <!-- the size of each candle, written inside the candle itself -->
-    <label title="Write the size of every candle inside the candle: the body, open to close, as a % of that candle's own open. Green = closed up, red = closed down. It is left out when the candles are packed too close or the candle is too short for the number -- zoom in to see more of them. Display only."><input type="checkbox" id="iPct" checked> % in candle</label>
-    <label title="Net delta of each candle, under the candle, in lots: bought at the ask minus sold at the bid. Green bar = more buying in that candle, red bar = more selling. Longer bar = bigger difference. When candles are too close, only the biggest ones get the number; zoom in to see more, or point at a candle to read it in the box at the top left. Close estimate, CE and PE charts only. Display only."><input type="checkbox" id="iCd" checked> delta under candle</label>
-    <!-- OPENING RANGE SHADE. The user gives the interval; the high and low
-         of the candles inside it are shaded on all three charts and the two
-         edges are carried to the right as the ORH / ORL lines. Display
-         only -- nothing here trades and no gate reads it. -->
-    <label title="Shade the opening range: the high and low of every candle between these two IST times, drawn as a band on all three charts, with the ORH and ORL lines carried forward to the right edge. Change the times and the shade moves at once; the times are remembered on this browser. Display only -- it places no orders and no rule reads it."><input type="checkbox" id="iOr" checked> OR shade
-      <input id="orFrom" type="time" value="09:15" step="60" style="width:92px">–<input id="orTo" type="time" value="09:30" step="60" style="width:92px"></label>
-  </span>
   <!-- the chart filter: curtain an option chart whose price is not where
        the ticked tests want it. Display only — nothing here trades. -->
   <div class="cfrow" id="cfBox">
@@ -2208,6 +2197,53 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
       <button id="sigRe" class="sec">reload</button>
     </div>
     <div id="sigBody"><div class="empty">no signals yet today</div></div>
+  </div>
+</div>
+
+<!--
+CHART SETTINGS DRAWER (27/12/2026: "the settings shall be togglable by drawer
+switch"). What is drawn on the charts, one switch each, in a drawer that
+slides in from the right. Every switch is remembered on this browser. The
+old boxes kept their ids, so the drawing code did not change. Display only:
+no order path reads any of these.
+-->
+<button id="setBtn" title="chart settings: switch each thing on the charts on or off">settings</button>
+<div id="setDrawer" aria-label="chart settings">
+  <button id="setClose" class="sec">✕ close</button>
+  <h3>Chart settings</h3>
+  <h4>Candles</h4>
+  <label class="sw"><span>Volume</span><input type="checkbox" role="switch" id="iVol" checked></label>
+  <label class="sw"><span>OI</span><input type="checkbox" role="switch" id="iOi" checked></label>
+  <label class="sw"><span>MA20</span><input type="checkbox" role="switch" id="iMa" checked></label>
+  <label class="sw"><span>VWAP</span><input type="checkbox" role="switch" id="iVwap" checked></label>
+  <label class="sw" title="Write the size of every candle inside the candle: the body, open to close, as a % of that candle's own open. Green = closed up, red = closed down. It is left out when the candles are packed too close or the candle is too short for the number -- zoom in to see more of them. Display only."><span>% in candle</span><input type="checkbox" role="switch" id="iPct" checked></label>
+  <h4>Order flow (CE and PE)</h4>
+  <label class="sw" title="Net delta of each candle, under the candle, in lots: bought at the ask minus sold at the bid. Green bar = more buying in that candle, red bar = more selling. Longer bar = bigger difference. When candles are too close, only the biggest ones get the number; zoom in to see more, or point at a candle to read it in the box at the top left. Close estimate, CE and PE charts only. Display only."><span>Net delta under each candle</span><input type="checkbox" role="switch" id="iCd" checked></label>
+  <label class="sw" title="Thin green and red bars on the left of the CE and PE charts. Net delta = quantity bought at the ask minus quantity sold at the bid, at each price, for the day. Green = buyers were stronger at that price, red = sellers. The box at the bottom left gives the total for the day and for the last 1 minute. Kite sends snapshots and not every trade, so it is a close estimate. Bids / asks = the 5 best waiting orders on each side. Display only."><span>Net delta at each price</span><input type="checkbox" role="switch" id="swDelta" checked></label>
+  <label class="sw" title="Thin green and red bars on the left of the CE and PE charts. Net delta = quantity bought at the ask minus quantity sold at the bid, at each price, for the day. Green = buyers were stronger at that price, red = sellers. The box at the bottom left gives the total for the day and for the last 1 minute. Kite sends snapshots and not every trade, so it is a close estimate. Bids / asks = the 5 best waiting orders on each side. Display only."><span>Bids / asks (in place of net delta)</span><input type="checkbox" role="switch" id="swBook"></label>
+  <h4>Volume profile</h4>
+  <label class="sw" title="Volume profile: yellow bars from the left edge showing how much volume traded at each price today. Longest bar (bright, marked POC) = the price with the most volume. CE and PE charts only -- the index has no volume. Worked out from the candles, so it is close, not exact. Display only."><span>Volume profile</span><input type="checkbox" role="switch" id="iVp" checked></label>
+  <label class="sw sub" title="Numbers on the volume profile. ₹ = money traded at that price (volume x price). Lots = volume divided by lot size. The bar length always follows volume. When rows are too close, the bigger rows get the number first; zoom in to see more. Display only."><span>Show ₹</span><input type="checkbox" role="switch" id="swRs" checked></label>
+  <label class="sw sub" title="Numbers on the volume profile. ₹ = money traded at that price (volume x price). Lots = volume divided by lot size. The bar length always follows volume. When rows are too close, the bigger rows get the number first; zoom in to see more. Display only."><span>Show lots</span><input type="checkbox" role="switch" id="swLots" checked></label>
+  <h4>Levels</h4>
+  <label class="sw" title="The faint dashed R (resistance) and S (support) lines on the option charts -- the clustered swing pivots the stop trails up through. They are a map, not orders: untick to clear the chart. The guard still uses them server-side either way; hiding them changes nothing about where the stop goes."><span>R/S lines</span><input type="checkbox" role="switch" id="iLvl" checked></label>
+  <label class="sw" title="Shade the opening range: the high and low of every candle between these two IST times, drawn as a band on all three charts, with the ORH and ORL lines carried forward to the right edge. Change the times and the shade moves at once; the times are remembered on this browser. Display only -- it places no orders and no rule reads it."><span>Opening range shade</span><input type="checkbox" role="switch" id="iOr" checked></label>
+  <div class="swTimes"><input id="orFrom" type="time" value="09:15" step="60"> – <input id="orTo" type="time" value="09:30" step="60"></div>
+  <h4>Warning</h4>
+  <label class="sw" title="The popup that compares the buy side and the do not buy side. Off = it never opens. The other alerts and the real locks are not touched."><span>Buy / do not buy popup</span><input type="checkbox" role="switch" id="iNb" checked></label>
+  <!-- the two lists hold the state; the switches above work them -->
+  <div hidden>
+    <select id="iFlow" title="Thin green and red bars on the left of the CE and PE charts. Net delta = quantity bought at the ask minus quantity sold at the bid, at each price, for the day. Green = buyers were stronger at that price, red = sellers. The box at the bottom left gives the total for the day and for the last 1 minute. Kite sends snapshots and not every trade, so it is a close estimate. Bids / asks = the 5 best waiting orders on each side. Display only.">
+      <option value="delta" selected>net delta</option>
+      <option value="book">bids / asks</option>
+      <option value="off">flow off</option>
+    </select>
+    <select id="iVpNum" title="Numbers on the volume profile. ₹ = money traded at that price (volume x price). Lots = volume divided by lot size. The bar length always follows volume. When rows are too close, the bigger rows get the number first; zoom in to see more. Display only.">
+      <option value="off">numbers off</option>
+      <option value="rs">₹</option>
+      <option value="lots">lots</option>
+      <option value="both" selected>₹ + lots</option>
+    </select>
   </div>
 </div>
 
@@ -8887,6 +8923,45 @@ document.getElementById('tfSel').onchange = async (e) => {
   if (!cfg || cfg.error) return;
   for (const s of [0, 1, 2]) await loadSlot(s);
 };
+/*
+THE SETTINGS DRAWER. Net delta and bids / asks share one place on the chart,
+so switching one on puts the other off. Rupees and lots can both be on.
+*/
+(function setDrawerInit() {
+  const $ = id => document.getElementById(id);
+  const dr = $('setDrawer');
+  const open = on => dr.classList.toggle('open', on);
+  $('setBtn').onclick = () => open(!dr.classList.contains('open'));
+  $('setClose').onclick = () => open(false);
+  // Esc shuts only the drawer, not the chart screen behind it
+  window.addEventListener('keydown', e => {
+    if (e.key == 'Escape' && dr.classList.contains('open')) { e.stopImmediatePropagation(); open(false); }
+  }, true);
+  const setSel = (sel, v) => { sel.value = v; sel.dispatchEvent(new Event('change')); };
+  // these had no memory of their own; the others save themselves
+  const KEY = 'chartSwitches', own = ['iVol', 'iOi', 'iMa', 'iVwap', 'iPct', 'iLvl', 'iNb'];
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) {}
+  for (const id of own) {
+    if (typeof saved[id] == 'boolean') $(id).checked = saved[id];
+    $(id).addEventListener('change', () => {
+      saved[id] = $(id).checked;
+      try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {}
+    });
+  }
+  $('iNb').addEventListener('change', () => { if (!$('iNb').checked) $('noBuyFlash').classList.remove('on'); nbScan(); });
+  $('swDelta').onchange = () => { setSel($('iFlow'), $('swDelta').checked ? 'delta' : 'off'); show(); };
+  $('swBook').onchange = () => { setSel($('iFlow'), $('swBook').checked ? 'book' : 'off'); show(); };
+  const num = () => { const a = $('swRs').checked, b = $('swLots').checked; setSel($('iVpNum'), a && b ? 'both' : a ? 'rs' : b ? 'lots' : 'off'); };
+  $('swRs').onchange = $('swLots').onchange = num;
+  function show() {
+    const f = $('iFlow').value, n = $('iVpNum').value;
+    $('swDelta').checked = f == 'delta'; $('swBook').checked = f == 'book';
+    $('swRs').checked = n == 'rs' || n == 'both'; $('swLots').checked = n == 'lots' || n == 'both';
+  }
+  // after the two lists have read their saved values
+  window.addEventListener('load', show);
+})();
 document.getElementById('helpBtn').onclick = () => document.getElementById('helpDrawer').classList.add('open');
 document.getElementById('helpClose').onclick = () => document.getElementById('helpDrawer').classList.remove('open');
 
@@ -12087,7 +12162,7 @@ function nbScan() {
     legs.push({ sym, t, no, buy, side: nbSide(no, buy) });
   }
   const tech = legs.filter(x => x.no >= 3);
-  const show = !holding && Date.now() >= nbSnoozeUntil && (gateNo || tech.length > 0);
+  const show = document.getElementById('iNb').checked && !holding && Date.now() >= nbSnoozeUntil && (gateNo || tech.length > 0);
   nbNow = { gate: gateNo, net: Object.fromEntries(legs.map(x => [x.sym, x.buy - x.no])) };
   const popBig = nbDocked && nbBigChange() && show;
   if (popBig) nbUndock();
