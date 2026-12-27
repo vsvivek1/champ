@@ -253,6 +253,13 @@
   #noBuyFlash.dock li { font-size:12px; }
   #noBuyFlash.dock .nbOk, #noBuyFlash .nbBig { display:none; }
   #noBuyFlash.dock .nbBig { display:inline-block; }
+  /* minimised: one line with who wins and the score */
+  #noBuyFlash.mini .dfBox { width:auto; max-width:calc(100% - 24px); padding:7px 10px; }
+  #noBuyFlash.mini #nbList, #noBuyFlash.mini .dfSym, #noBuyFlash.mini .dfNote, #noBuyFlash.mini .nbMinBtn { display:none; }
+  #noBuyFlash #nbScore { display:none; font-size:12px; font-weight:700; color:#e8ecf4; margin-top:3px; }
+  #noBuyFlash.mini #nbScore { display:block; }
+  #noBuyFlash.mini .dfFoot { margin-top:6px; }
+  #noBuyFlash.mini button { font-size:11px; padding:4px 9px; }
   #noBuyFlash.clear .dfTint { background:rgba(40,200,110,.18); box-shadow:inset 0 0 0 10px rgba(40,200,110,.9); animation:none; }
   #noBuyFlash.clear .dfBox { border-color:#2fbf6a; }
   #noBuyFlash.clear .dfHead { color:#3fdc7a; }
@@ -1975,9 +1982,11 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
   <div class="dfBox">
     <div class="dfHead"><span id="nbHead">⛔ DO NOT BUY NOW</span> — <span id="nbCount">3 REASONS</span></div>
     <div class="dfSym" id="nbSym">—</div>
+    <div id="nbScore"></div>
     <div id="nbList"></div>
     <div class="dfFoot">
       <button class="dfSell nbOk" id="nbOkBtn" onclick="nbSnooze()">OK, I WILL NOT BUY</button>
+      <button class="dfSnooze nbMinBtn" onclick="nbMinimise()" title="Make it one small line. It opens big again by itself only when the situation changes much: the winning side flips, 3 or more reasons move on one strike, or the rules start saying no.">minimise</button>
       <button class="dfSnooze nbBig" onclick="nbUndock()">show big</button>
     </div>
     <div class="dfNote">This only warns. Wait for the reasons to clear.</div>
@@ -11960,14 +11969,53 @@ no red tint, nothing covered, the reasons keep updating (green when over).
 It stays docked till all reasons are over.
 */
 let nbDocked = false;
+/*
+MINIMISE (27/12/2026: "buy side wins that shall be minimizable, only when a
+situation changes it shall automatically show big, when situation change is
+significant"). The picture at the moment of minimising (or of moving it
+aside) is kept in nbBase. It opens big by itself, with the beep, only when
+the picture is much different from that and stays so for NB_HOLD_MS:
+  - the winner of a strike flips, do not buy <-> buy (equal is not a flip), or
+  - the score of a strike moves by 3 reasons or more, or
+  - the rules (day loss, cap, pause, 3+ blocked) start saying no.
+Reasons going away and coming back does not open it big.
+*/
+const NB_HOLD_MS = 10000;
+let nbBase = null;            // { gate, net: { symbol: buy reasons - no reasons } }
+let nbNow = null;             // the same, for this second
+let nbChangedAt = 0;
+let nbGateOffAt = 0;
+function nbBigChange() {
+  if (!nbBase || !nbNow) return false;
+  // rules clear for a full minute: their next "no" is news again
+  if (nbNow.gate) nbGateOffAt = 0;
+  else if (!nbGateOffAt) nbGateOffAt = Date.now();
+  else if (Date.now() - nbGateOffAt > 60000) nbBase.gate = false;
+  let changed = nbNow.gate && !nbBase.gate;
+  for (const [sym, n] of Object.entries(nbNow.net)) {
+    if (!(sym in nbBase.net)) { nbBase.net[sym] = n; continue; }   // a new strike on the chart
+    const was = nbBase.net[sym];
+    if (was * n < 0 || Math.abs(n - was) >= 3) changed = true;
+  }
+  if (!changed) { nbChangedAt = 0; return false; }
+  if (!nbChangedAt) nbChangedAt = Date.now();
+  return Date.now() - nbChangedAt >= NB_HOLD_MS;
+}
+function nbMinimise() {
+  document.getElementById('noBuyFlash').classList.add('mini');
+  nbSnooze();
+}
 function nbSnooze() {
   nbDocked = true;
+  nbBase = nbNow && { gate: nbNow.gate, net: { ...nbNow.net } };
+  nbChangedAt = nbGateOffAt = 0;
   document.getElementById('noBuyFlash').classList.add('dock');
   nbPlace();
 }
 function nbUndock() {
   nbDocked = false;
-  document.getElementById('noBuyFlash').classList.remove('dock');
+  nbBase = null;
+  document.getElementById('noBuyFlash').classList.remove('dock', 'mini');
   const bx = document.querySelector('#noBuyFlash .dfBox');
   bx.style.left = bx.style.top = bx.style.right = bx.style.bottom = '';
 }
@@ -12040,6 +12088,9 @@ function nbScan() {
   }
   const tech = legs.filter(x => x.no >= 3);
   const show = !holding && Date.now() >= nbSnoozeUntil && (gateNo || tech.length > 0);
+  nbNow = { gate: gateNo, net: Object.fromEntries(legs.map(x => [x.sym, x.buy - x.no])) };
+  const popBig = nbDocked && nbBigChange() && show;
+  if (popBig) nbUndock();
   if (!show) {
     // the reasons ran out on their own: say so in green, then close
     if (!holding && box.classList.contains('on') && nbSeen.size && Date.now() >= nbSnoozeUntil) {
@@ -12054,9 +12105,9 @@ function nbScan() {
       }
       if (Date.now() < nbClearAt) return;
     }
-    box.classList.remove('on', 'clear', 'dock', 'winbuy', 'wintie'); nbSeen.clear(); nbClearAt = 0; nbDocked = false;
-    { const bx = box.querySelector('.dfBox'); bx.style.left = bx.style.top = bx.style.right = bx.style.bottom = ''; }
-    if (holding) nbOnKey = '';
+    box.classList.remove('on', 'clear', 'winbuy', 'wintie'); nbSeen.clear(); nbClearAt = 0;
+    // minimised stays minimised when the reasons come back; a trade starts it afresh
+    if (holding) { nbUndock(); nbOnKey = ''; }
     return;
   }
   nbClearAt = 0; box.classList.remove('clear');
@@ -12075,6 +12126,7 @@ function nbScan() {
     : (win == 'tie' ? '= BOTH SIDES EQUAL' : '\u26d4 DO NOT BUY NOW');
   document.getElementById('nbCount').textContent = win == 'buy' ? good.map(x => x.sym).join(' and ')
     : (win == 'tie' ? even.map(x => x.sym).join(' and ') : (gateNo ? 'THE RULES SAY NO' : 'THIS SIDE WINS'));
+  document.getElementById('nbScore').textContent = legs.map(x => `${x.sym}: do not buy ${x.no}, buy ${x.buy}`).join(' \u00b7 ');
   document.getElementById('nbOkBtn').textContent = win == 'no' ? 'OK, I WILL NOT BUY' : 'OK, MOVE IT ASIDE';
   document.getElementById('nbSym').textContent = 'No position open'
     + (legs.some(t => t.side == 'no') ? ' \u00b7 do not buy ' + legs.filter(t => t.side == 'no').map(t => t.sym).join(' or ') : '');
@@ -12096,9 +12148,10 @@ function nbScan() {
     + x.t.filter(q => q.no || q.buy).map(q => `<tr>${cell(q.no)}${cell(q.buy)}</tr>`).join('')
     + '</table></div>').join('');
   box.classList.add('on');
-  if (key != nbOnKey) {
+  // aside or minimised it stays silent; the beep comes when it is big
+  if (key != nbOnKey || popBig) {
     nbOnKey = key;
-    beep(440, 3, 'do not buy now');
+    if (!nbDocked) beep(440, 3, 'do not buy now');
   }
 }
 setInterval(nbScan, 1000);
