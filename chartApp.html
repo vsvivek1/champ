@@ -252,6 +252,8 @@
   #dangerFlash .dfNote { font-size:11px; color:#b9a0a4; margin-top:8px; }
   #noBuyFlash { position:fixed; inset:0; z-index:400; display:none; pointer-events:none; }
   #noBuyFlash.on { display:block; }
+  /* small popup goes under the open view tab; the big one still comes on top */
+  #noBuyFlash.dock { z-index:125; }
   #noBuyFlash.dock .dfTint { display:none; }
   #noBuyFlash.dock .dfBox { top:auto; left:auto; right:12px; bottom:70px; transform:none;
                             width:min(380px, calc(100% - 24px)); padding:10px 12px; max-height:45vh; overflow:auto; }
@@ -435,7 +437,9 @@
   body.cscreen.csOne .chartbox.csOnly { display:flex; }
   #csPick { display:flex; flex-wrap:wrap; gap:3px; margin-bottom:6px; }
   #csPick button { flex:1 1 44%; text-align:center; font-size:10.5px; padding:3px 2px; }
-  #csPick button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  /* green = the chart you are on; the rest are plain, so one look tells */
+  #csRail #csPick button { background:var(--panel); border:1px solid var(--border); color:var(--text); }
+  #csRail #csPick button.on { background:#1b8a5a; border-color:#1b8a5a; color:#fff; }
   body.cscreen #qk0 { display:flex; }       /* spot quick buttons too, like full view */
   #qk0 { display:none; }
   .chartbox.full #qk0 { display:flex; }
