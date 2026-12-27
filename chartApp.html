@@ -144,6 +144,13 @@
   .chartbox .quick button:hover { opacity:1; }
   .chartbox .quick button.qb { background:var(--green); }
   .chartbox .quick button.qs { background:#b71c1c; }
+  /* CE / PE: held to the right, just left of the price, so the strike in the
+     title stays readable now that the row is longer */
+  #qk1.quick, #qk2.quick { left:auto; right:66px; transform:none; }
+  /* EXIT ALL beside S100: fixed width, so the row does not move under the
+     pointer between the arming click and the firing click */
+  .chartbox .quick button.qx { background:#7f0000; margin-left:6px; min-width:72px; white-space:nowrap; }
+  .chartbox .quick button.qx.flat { opacity:.45; }
   .chartbox .quick button.armed { background:#ff6d00; white-space:nowrap; letter-spacing:-.2px; }
   .ob.below { background:rgba(239,83,80,.15); color:var(--red); }
   .ob.above { background:rgba(38,166,154,.15); color:var(--green); }
@@ -426,6 +433,9 @@
   body.cscreen #qk0 { display:flex; }       /* spot quick buttons too, like full view */
   #qk0 { display:none; }
   .chartbox.full #qk0 { display:flex; }
+  /* three charts side by side: the spot box is too narrow for a CE and a PE
+     row plus EXIT ALL. The left rail (or the CE / PE chart) has the button. */
+  body.cscreen:not(.csOne) #qk0 .qx { display:none; }
   .quick i { color:var(--dim); font-size:10px; font-style:normal; align-self:center; margin:0 1px 0 6px; }
   /* the mic badge: fixed bottom-right so it survives chart screen, the
      reading rooms and a folded drawer. Above the reading views (90) and
@@ -2441,7 +2451,7 @@ no order path reads any of these.
   burst): the rows stay put, they are just not live, and it retries every 1.2s until it gets through.</div>
 
   <h4>B1 / B100 / B50 / S50 / S100 (top of each option chart)</h4>
-  <div>Emergency buttons. <b class="g">B1</b> = BUY exactly ONE LOT at a marketable limit (LTP+2%) — the test size, for checking the whole path (order, fill, guard, resting SELL) with the least money on the line. <b class="g">B100/B50</b> = BUY using 100%/50% of available margin, priced at <b>99% of the LTP</b> &mdash; a bid a rupee under the last trade, so the fill is better and <b>not certain</b>: it can rest unfilled and in a fast move it can miss the entry. The percent is settable (<b>quickBuyPct</b> in noTrade.json; 102 brings back the old always-filling marketable limit). <b class="r">S100</b> = dump the whole position now (resting order modified to LTP−3%, never a second order). <b class="r">S50</b> = sell half: the resting SELL's quantity is cut to half and made marketable; the guard re-covers the remaining half within 15s. First click arms (SURE?), second click within 3s fires — regardless of existing orders.</div>
+  <div>Emergency buttons. <b class="g">B1</b> = BUY exactly ONE LOT at a marketable limit (LTP+2%) — the test size, for checking the whole path (order, fill, guard, resting SELL) with the least money on the line. <b class="g">B100/B50</b> = BUY using 100%/50% of available margin, priced at <b>99% of the LTP</b> &mdash; a bid a rupee under the last trade, so the fill is better and <b>not certain</b>: it can rest unfilled and in a fast move it can miss the entry. The percent is settable (<b>quickBuyPct</b> in noTrade.json; 102 brings back the old always-filling marketable limit). <b class="r">S100</b> = dump the whole position now (resting order modified to LTP−3%, never a second order). <b class="r">S50</b> = sell half: the resting SELL's quantity is cut to half and made marketable; the guard re-covers the remaining half within 15s. First click arms (SURE?), second click within 3s fires — regardless of existing orders. <b class="r">EXIT ALL</b> (beside S100) = dump every open long in all symbols, not only this chart: first click arms (SURE? ALL), second click within 5s fires.</div>
   <div>B1 is sized by lot count, the others by percent of margin. B1 is also the one button the tape cannot argue with: chop, wrong-way, steep, red candle, slow mover, dead tape, lunch, late, impulse and the vol/OI caution all stand aside for it, and it never greys out. The money rules do NOT stand aside — day loss cap, loss streak, exit lockout, the open-position limit, already holding the symbol and the premium ceiling all still stop the press and ask you to confirm at 1/4 quantity (01/12/2026). The <b>trade cap (10 a day) and the clock lock refuse it outright</b> (02/12/2026; the cap re-hardened 11/12/2026 as the <b>10-trade hard lock</b> &mdash; it is checked above everything, it counts the WHOLE day, and the mid-day count reset no longer lifts it): no overlay, no 1/4, nothing takes a click past those two, and a wide stop or a 3-green run-up still asks its second click. An unguarded open position and the price floor refuse it outright, with no button at all. So B1 always lets you test the path; it does not let you skip the rules that stop one bad afternoon becoming a bad month — it only lets you take them small.</div>
 
   <h4>Warnings, not blocks (01/12/2026)</h4>
@@ -9001,6 +9011,11 @@ function paintExitAll() {
   const panelBtn = document.getElementById('btnExitAll');
   const csExitAllBtn = document.getElementById('csExitAll');
   if (panelBtn) panelBtn.textContent = armed ? 'CONFIRM EXIT ALL' : 'EXIT ALL';
+  document.querySelectorAll('.quick button.qx').forEach(b => {
+    b.textContent = armed ? 'SURE? ALL' : 'EXIT ALL';
+    b.classList.toggle('armed', armed);
+    b.classList.toggle('flat', !armed && n == 0);
+  });
   if (!csExitAllBtn) return;
   csExitAllBtn.textContent = armed ? 'CONFIRM — dump all' : (n ? `🚨 EXIT ALL (${n})` : '🚨 EXIT ALL');
   csExitAllBtn.classList.toggle('armed', armed);
@@ -9592,9 +9607,23 @@ function buildQuick(el, slot, tag) {
 }
 buildQuick(document.getElementById('qk1'), 1);
 buildQuick(document.getElementById('qk2'), 2);
+/* EXIT ALL next to S100 (27/12/2026, asked for). Same function, same
+   armedExit flag as the panel and rail buttons: first click arms all of
+   them for 5s, second click on any one sends the exit. */
+function addQuickExitAll(el) {
+  const b = document.createElement('button');
+  b.className = 'qx';
+  b.title = 'exit every open long now (all symbols, not only this chart). First click arms, second click sends.';
+  b.onclick = () => { disarmQuick(); exitAllClick(); };
+  el.appendChild(b);
+}
+addQuickExitAll(document.getElementById('qk1'));
+addQuickExitAll(document.getElementById('qk2'));
 // spot full view: CE + PE quick rows (hidden on the 3-chart layout)
 buildQuick(document.getElementById('qk0'), 1, 'CE');
 buildQuick(document.getElementById('qk0'), 2, 'PE');
+addQuickExitAll(document.getElementById('qk0'));
+paintExitAll();
 
 /*
 Auto-target parameters. Deliberately page constants, not server settings:
