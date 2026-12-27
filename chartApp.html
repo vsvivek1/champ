@@ -796,6 +796,24 @@
     transform:translateX(100%); transition:transform .25s; overflow-y:auto;
     padding:14px 18px 40px; font-size:12.5px; line-height:1.65; color:#c8cdd8; }
   #helpDrawer.open { transform:none; }
+  /* THE VIEW TAB: body.vh-<key> hides one item. The switches are VIEW_ITEMS
+     in the script. "body >" on purpose: in chart screen these nodes sit in
+     the left tabs, and there they must stay reachable. */
+  body.vh-tabs > #topTabs, body.vh-ctl > header, body.vh-trade > #panel,
+  body.vh-strikes > #strikeStrip, body.vh-bar #beepMic,
+  body.vh-read .chartbox .cm, body.vh-price .chartbox .lp, body.vh-tf .chartbox .tfbox,
+  body.vh-size .chartbox .cp, body.vh-open .chartbox .ob, body.vh-open .chartbox .rg,
+  body.vh-max .chartbox .mq, body.vh-itm .chartbox .sd, body.vh-vol .chartbox .vb,
+  body.vh-tools .chartbox .cs, body.vh-tools .chartbox .dl,
+  body.vh-tools .chartbox .nt, body.vh-tools .chartbox .fx,
+  body.vh-kite .chartbox .ktbot, body.vh-kite .chartbox .ktlink,
+  /* EXIT ALL is never hidden with the buy and sell buttons */
+  body.vh-quick .chartbox .quick *:not(.qx):not(:has(.qx)) { display:none !important; }
+  /* one chart view shows the chart it was opened for, whatever is off here */
+  body.vh-c0:not(.cscreen.csOne) .chartbox:has(#c0),
+  body.vh-c1:not(.cscreen.csOne) .chartbox:has(#c1),
+  body.vh-c2:not(.cscreen.csOne) .chartbox:has(#c2) { display:none !important; }
+  #viewAll { width:100%; margin:4px 0; }
   #setBtn { position:fixed; right:0; top:calc(40% + 72px); z-index:60; writing-mode:vertical-rl;
     padding:10px 4px; border-radius:6px 0 0 6px; background:var(--accent); border:1px solid var(--accent); color:#fff; font-weight:700; }
   #setDrawer { position:fixed; top:0; right:0; width:300px; max-width:92vw; height:100%; box-sizing:border-box;
@@ -1582,6 +1600,7 @@
   <span id="brand" title="Champ — the charts, the guard and the autopilot">CHAMP</span>
   <!-- three groups: the desk, the record, the book -->
   <button class="ttab on" id="tabFloor">trading floor</button>
+  <button class="ttab" id="tabView" title="every view item in one place, each with an on/off switch">view</button>
   <button class="ttab" id="tabAuto">auto run</button>
   <button class="ttab" id="tabSignals">signals</button>
   <button class="ttab" id="tabScan">scanner</button>
@@ -1783,8 +1802,8 @@
     <!-- 27/12/2026: in the one chart view the settings drawer was only a small
          tab on the far edge, so it has a button here too -->
     <div id="csView">
-      <button id="csSet" title="open the chart settings drawer: a switch for each thing">⚙ settings</button>
-      <button id="csOnlyBtn" title="hide everything except the chart and the alerts below it. Esc, or the switch in settings, brings the tabs back.">only chart</button>
+      <button id="csSet" title="open the view tab: every view item in one place, each with a switch">view</button>
+      <button id="csOnlyBtn" title="hide everything except the chart and the alerts below it. Esc, or the switch in view, brings the tabs back.">only chart</button>
     </div>
     <!-- which chart gets the screen: all three, or one on its own -->
     <div id="csPick">
@@ -2199,11 +2218,13 @@ slides in from the right. Every switch is remembered on this browser. The
 old boxes kept their ids, so the drawing code did not change. Display only:
 no order path reads any of these.
 -->
-<button id="setBtn" title="chart settings: switch each thing on the charts on or off">settings</button>
+<button id="setBtn" title="view: every view item in one place, each with an on/off switch">view</button>
 <div id="setDrawer" aria-label="chart settings">
   <button id="setClose" class="sec">✕ close</button>
-  <h3>Chart settings</h3>
+  <h3>View</h3>
   <label class="sw" style="clear:both" title="Only the charts on the whole screen: no top bar, no tables, no left tabs. The alerts below the chart stay. Buy, sell and EXIT ALL buttons stay on each chart. Switch off, or press Esc, to come back."><span>Only chart, hide all else</span><input type="checkbox" role="switch" id="swFull"></label>
+  <div id="viewItems"></div>
+  <button id="viewAll" class="sec" title="switch on every page, chart and on-chart item above">show all of the above</button>
   <h4>Candles</h4>
   <label class="sw"><span>Volume</span><input type="checkbox" role="switch" id="iVol" checked></label>
   <label class="sw"><span>OI</span><input type="checkbox" role="switch" id="iOi" checked></label>
@@ -2466,7 +2487,7 @@ no order path reads any of these.
 
   <h4>B1 / B100 / B50 / S50 / S100 (top of each option chart)</h4>
   <div>Emergency buttons. <b class="g">B1</b> = BUY exactly ONE LOT at a marketable limit (LTP+2%) — the test size, for checking the whole path (order, fill, guard, resting SELL) with the least money on the line. <b class="g">B100/B50</b> = BUY using 100%/50% of available margin, priced at <b>99% of the LTP</b> &mdash; a bid a rupee under the last trade, so the fill is better and <b>not certain</b>: it can rest unfilled and in a fast move it can miss the entry. The percent is settable (<b>quickBuyPct</b> in noTrade.json; 102 brings back the old always-filling marketable limit). <b class="r">S100</b> = dump the whole position now (resting order modified to LTP−3%, never a second order). <b class="r">S50</b> = sell half: the resting SELL's quantity is cut to half and made marketable; the guard re-covers the remaining half within 15s. First click arms (SURE?), second click within 3s fires — regardless of existing orders. <b class="r">EXIT ALL</b> (beside S100) = dump every open long in all symbols, not only this chart: first click arms (SURE? ALL), second click within 5s fires.</div>
-  <div><b>Only chart, hide all else</b> (first switch in the <b>settings</b> drawer): hides the top bar, tables and left tabs, so only the charts and the alerts below them stay. In the one chart view the <b>only chart</b> button on the left does the same, and the left tabs come back when you switch it off. The buy, sell and EXIT ALL buttons stay on each chart. Switch it off or press Esc to come back.</div>
+  <div><b>Only chart, hide all else</b> (first switch in the <b>view</b> tab): hides the top bar, tables and left tabs, so only the charts and the alerts below them stay. In the one chart view the <b>only chart</b> button on the left does the same, and the left tabs come back when you switch it off. The buy, sell and EXIT ALL buttons stay on each chart. Switch it off or press Esc to come back.</div>
   <div>B1 is sized by lot count, the others by percent of margin. B1 is also the one button the tape cannot argue with: chop, wrong-way, steep, red candle, slow mover, dead tape, lunch, late, impulse and the vol/OI caution all stand aside for it, and it never greys out. The money rules do NOT stand aside — day loss cap, loss streak, exit lockout, the open-position limit, already holding the symbol and the premium ceiling all still stop the press and ask you to confirm at 1/4 quantity (01/12/2026). The <b>trade cap (10 a day) and the clock lock refuse it outright</b> (02/12/2026; the cap re-hardened 11/12/2026 as the <b>10-trade hard lock</b> &mdash; it is checked above everything, it counts the WHOLE day, and the mid-day count reset no longer lifts it): no overlay, no 1/4, nothing takes a click past those two, and a wide stop or a 3-green run-up still asks its second click. An unguarded open position and the price floor refuse it outright, with no button at all. So B1 always lets you test the path; it does not let you skip the rules that stop one bad afternoon becoming a bad month — it only lets you take them small.</div>
 
   <h4>Warnings, not blocks (01/12/2026)</h4>
@@ -5038,7 +5059,7 @@ function applyChartFilter() {
       html = `<div><b>${name0}</b> — ${spotDead && slot != 0 ? 'SPOT is dead' : 'dead chart'}`
         + `<br>candles ≤0.35× normal — nothing is moving`
         + `<br><span style="font-size:11px">a dead tape pays the spread and theta and gives nothing back.`
-        + ` Comes back when the candles do — or switch “dead” off in settings</span></div>`;
+        + ` Comes back when the candles do — or switch “dead” off in the view tab</span></div>`;
       setHide(slot, box, cur, true, html,
         spotDead && slot != 0 ? 'SPOT has gone dead' : 'dead chart, candles 0.35× normal or smaller');
       continue;
@@ -5067,7 +5088,7 @@ function applyChartFilter() {
           html = `<div><b>${name}</b> — hidden by the filter<br>`
             + tests.map(t => t[1] == null ? `· ${t[0]}: not enough bars yet`
                                           : `${t[1] ? '✓' : '✗'} ${t[0]}`).join('<br>')
-            + `<br><span style="font-size:11px">comes back the moment it passes — or switch it off in settings</span></div>`;
+            + `<br><span style="font-size:11px">comes back the moment it passes — or switch it off in the view tab</span></div>`;
         }
       }
     }
@@ -9021,6 +9042,55 @@ so switching one on puts the other off. Rupees and lots can both be on.
       try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {}
     });
   }
+  /* THE VIEW TAB, 27/12/2026: one list of everything that can be seen. A
+     switch only sets body.vh-<key>; what runs behind it keeps running. */
+  const VIEW_ITEMS = [
+    ['On the page'],
+    ['tabs',    'Top tabs', 'the CHAMP tab row. The view tab on the right edge always stays, so you can bring it back.'],
+    ['ctl',     'Controls row', 'index, strike, timeframe, Load, exit knobs'],
+    ['trade',   'Trade panel', 'positions, target, SL and the message line. Hidden only from view: the guard and your orders keep working.'],
+    ['strikes', 'Strike list', 'the row of strikes with OI'],
+    ['bar',     'Alert bar', 'last alert, tone, SMC, VIEW, G-TRAIL, C-TRAIL at the bottom right. Hidden only from view.'],
+    ['Charts'],
+    ['c0', 'SPOT chart', ''], ['c1', 'CE chart', ''], ['c2', 'PE chart', ''],
+    ['On each chart'],
+    ['read',  'Chart read (alerts below)', 'the strip of readings below each chart'],
+    ['quick', 'Buy / sell buttons', 'B1 B100 B50 S50 S100. EXIT ALL always stays.'],
+    ['price', 'Last price', ''],
+    ['tf',    'Timeframe box', ''],
+    ['size',  'Candle size line', 'body, range and volume of the candle under the pointer'],
+    ['open',  'Above / below open tag', 'on SPOT it is the opening range tag'],
+    ['max',   'Max quantity tag', ''],
+    ['itm',   'ITM / OTM tag', ''],
+    ['vol',   'Volume tests', 'waking up and last bar'],
+    ['tools', 'Chart tools', 'size, draw line, new tab, full view'],
+    ['kite',  'Kite links', ''],
+  ];
+  const viewPaint = [];
+  for (const [key, label, tip] of VIEW_ITEMS) {
+    if (!label) {
+      const h = document.createElement('h4');
+      h.textContent = key;
+      $('viewItems').appendChild(h);
+      continue;
+    }
+    const l = document.createElement('label'), t = document.createElement('span'), c = document.createElement('input');
+    l.className = 'sw'; l.title = tip; t.textContent = label;
+    c.type = 'checkbox'; c.setAttribute('role', 'switch'); c.id = 'vw-' + key;
+    l.append(t, c);
+    $('viewItems').appendChild(l);
+    const set = on => { c.checked = on; document.body.classList.toggle('vh-' + key, !on); };
+    set(saved['vw-' + key] !== false);
+    c.onchange = () => {
+      set(c.checked);
+      saved['vw-' + key] = c.checked;
+      try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {}
+      if (/^c\d$/.test(key)) csFit();
+    };
+    viewPaint.push(c);
+  }
+  $('viewAll').onclick = () => viewPaint.forEach(c => { if (!c.checked) c.click(); });
+  $('tabView').onclick = () => open(!dr.classList.contains('open'));
   $('iNb').addEventListener('change', () => { if (!$('iNb').checked) $('noBuyFlash').classList.remove('on'); nbScan(); });
   $('swDelta').onchange = () => { setSel($('iFlow'), $('swDelta').checked ? 'delta' : 'off'); show(); };
   $('swBook').onchange = () => { setSel($('iFlow'), $('swBook').checked ? 'book' : 'off'); show(); };
