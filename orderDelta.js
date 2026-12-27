@@ -21,6 +21,7 @@ traded day's state as JSON. chartApp runs it as a child at boot, so reading
 a 150 MB tick file never holds up the live stop loss guard.
 */
 const GAP_MS = 60000;
+const BAR_SEC = 5;            // the smallest candle on the page
 const IST_MS = 19800000;
 const OPEN_MIN = 9 * 60 + 15, CLOSE_MIN = 15 * 60 + 30;
 
@@ -35,7 +36,7 @@ class OrderDelta {
         if (min < OPEN_MIN || min >= CLOSE_MIN) return;
         let s = this.byTok.get(tok);
         if (!s || day > s.day) {
-            s = { day, since: t, net: 0, rows: new Map(), recent: [], side: 0, last: null };
+            s = { day, since: t, net: 0, rows: new Map(), bars: new Map(), recent: [], side: 0, last: null };
             this.byTok.set(tok, s);
         }
         if (day < s.day) return;
@@ -54,6 +55,8 @@ class OrderDelta {
         const q = side * (v - was.v);
         s.net += q;
         s.rows.set(p, (s.rows.get(p) || 0) + q);
+        const bar = Math.floor(t / 1000 / BAR_SEC) * BAR_SEC;
+        s.bars.set(bar, (s.bars.get(bar) || 0) + q);
         s.recent.push([t, q]);
         while (s.recent.length && s.recent[0][0] <= t - 60000) s.recent.shift();
     }
@@ -66,8 +69,18 @@ class OrderDelta {
         return { since: s.since, net: s.net, m1, rows: [...s.rows] };
     }
 
+    // net delta per time slot of `sec` seconds, [start in epoch sec, net], oldest first
+    barsOf(tok, sec, from = 0) {
+        const s = this.byTok.get(tok), out = new Map();
+        if (s) for (const [t, q] of s.bars) {
+            const k = Math.floor(t / sec) * sec;
+            if (k >= from) out.set(k, (out.get(k) || 0) + q);
+        }
+        return [...out].sort((x, y) => x[0] - y[0]);
+    }
+
     dump() {
-        return [...this.byTok].map(([tok, s]) => [tok, { day: s.day, since: s.since, net: s.net, rows: [...s.rows] }]);
+        return [...this.byTok].map(([tok, s]) => [tok, { day: s.day, since: s.since, net: s.net, rows: [...s.rows], bars: [...s.bars] }]);
     }
 
     // add what was on disk to what has come in live since the start
@@ -76,12 +89,13 @@ class OrderDelta {
             const s = this.byTok.get(tok);
             if (s && s.day > d.day) continue;
             if (!s) {
-                this.byTok.set(tok, { ...d, rows: new Map(d.rows), recent: [], side: 0, last: null });
+                this.byTok.set(tok, { ...d, rows: new Map(d.rows), bars: new Map(d.bars), recent: [], side: 0, last: null });
                 continue;
             }
             s.since = Math.min(s.since, d.since);
             s.net += d.net;
             for (const [p, q] of d.rows) s.rows.set(p, (s.rows.get(p) || 0) + q);
+            for (const [t, q] of d.bars) s.bars.set(t, (s.bars.get(t) || 0) + q);
         }
     }
 }

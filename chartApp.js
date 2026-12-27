@@ -10054,10 +10054,13 @@ async function main() {
     });
 
     // net delta of order flow for the charts, see orderDelta.js
+    // sec=5 or 60 adds the net delta per time slot, from= sends only the newer slots
     app.get('/api/delta', (req, res) => {
+        const sec = [5, 60].includes(Number(req.query.sec)) ? Number(req.query.sec) : 0;
         const out = {};
         for (const tok of String(req.query.tokens || '').split(',').map(Number).filter(t => t > 0).slice(0, 5)) {
             out[tok] = orderDelta.view(tok);
+            if (out[tok] && sec) out[tok].bars = orderDelta.barsOf(tok, sec, Number(req.query.from) || 0);
         }
         res.json(out);
     });

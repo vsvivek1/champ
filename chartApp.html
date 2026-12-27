@@ -222,6 +222,7 @@
   .depthOverlay { position:absolute; inset:0; z-index:3; pointer-events:none; }
   .orOverlay { position:absolute; inset:0; z-index:2; pointer-events:none; }
   .vpOverlay { position:absolute; inset:0; z-index:2; pointer-events:none; }
+  .cdOverlay { position:absolute; inset:0; z-index:3; pointer-events:none; }
   .pctOverlay { position:absolute; inset:0; z-index:4; pointer-events:none; }
   /* THREE OR MORE SELL WARNINGS AT ONCE: the whole screen flashes red */
   #dangerFlash { position:fixed; inset:0; z-index:400; display:none; pointer-events:none; }
@@ -1596,6 +1597,7 @@
     <label title="The faint dashed R (resistance) and S (support) lines on the option charts -- the clustered swing pivots the stop trails up through. They are a map, not orders: untick to clear the chart. The guard still uses them server-side either way; hiding them changes nothing about where the stop goes."><input type="checkbox" id="iLvl" checked> R/S</label>
     <!-- the size of each candle, written inside the candle itself -->
     <label title="Write the size of every candle inside the candle: the body, open to close, as a % of that candle's own open. Green = closed up, red = closed down. It is left out when the candles are packed too close or the candle is too short for the number -- zoom in to see more of them. Display only."><input type="checkbox" id="iPct" checked> % in candle</label>
+    <label title="Net delta of each candle, under the candle, in lots: bought at the ask minus sold at the bid. Green bar = more buying in that candle, red bar = more selling. Longer bar = bigger difference. When candles are too close, only the biggest ones get the number; zoom in to see more, or point at a candle to read it in the box at the top left. Close estimate, CE and PE charts only. Display only."><input type="checkbox" id="iCd" checked> delta under candle</label>
     <!-- OPENING RANGE SHADE. The user gives the interval; the high and low
          of the candles inside it are shaded on all three charts and the two
          edges are carried to the right as the ORH / ORL lines. Display
@@ -2698,6 +2700,7 @@ const depthCanvas = [];
 const orCanvas = [];
 const vpCanvas = [];
 const pctCanvas = [];
+const cdCanvas = [];
 for (let i = 0; i < 3; i++) {
   const el = document.getElementById('c' + i);
   const ch = LightweightCharts.createChart(el, chartOpts);
@@ -2744,6 +2747,11 @@ for (let i = 0; i < 3; i++) {
   vc.className = 'vpOverlay';
   el.appendChild(vc);
   vpCanvas.push(vc);
+  // net delta under each candle
+  const nc = document.createElement('canvas');
+  nc.className = 'cdOverlay';
+  el.appendChild(nc);
+  cdCanvas.push(nc);
   // the % written inside each candle, on its own canvas above the candles
   const pc = document.createElement('canvas');
   pc.className = 'pctOverlay';
@@ -2751,10 +2759,10 @@ for (let i = 0; i < 3; i++) {
   pctCanvas.push(pc);
   // the shade is pinned to times and prices, so it has to follow a pan,
   // a zoom and a price-scale drag, not just a resize
-  ch.timeScale().subscribeVisibleLogicalRangeChange(() => { drawOr(i); drawVp(i); drawPct(i); });
+  ch.timeScale().subscribeVisibleLogicalRangeChange(() => { drawOr(i); drawVp(i); drawPct(i); drawCd(i); });
   new ResizeObserver(() => {
     ch.applyOptions({ width: el.clientWidth, height: el.clientHeight });
-    drawDepth(i); drawOr(i); drawVp(i); drawPct(i);
+    drawDepth(i); drawOr(i); drawVp(i); drawPct(i); drawCd(i);
   }).observe(el);
   // the % of the candle under the pointer (see cpShow)
   ch.subscribeCrosshairMove(param => cpShow(i, param));
@@ -3204,9 +3212,8 @@ function drawDelta(slot, ctx, w, h) {
     ctx.fillRect(0, y - 2, Math.max(2, Math.abs(net[k]) / max * maxLen), 4);
   }
   // totals, on a dark plate at the bottom left
-  const o = cfg && !cfg.error ? (slot == 1 ? cfg.ce : slot == 2 ? cfg.pe : null) : null;
-  const lot = o && o.lot_size;
-  const txt = q => (q > 0 ? '+' : q < 0 ? '−' : '') + vpShort(Math.abs(q) / (lot || 1));
+  const lot = cdLot(slot) > 1;
+  const txt = q => cdText(slot, q);
   const from = new Date(d.since).toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
   const parts = [[`net delta${lot ? ' lots' : ''} from ${from} `, 0], [txt(d.net), d.net], ['  1 min ', 0], [txt(d.m1), d.m1]];
   ctx.font = '700 12px sans-serif';
@@ -3222,17 +3229,120 @@ function drawDelta(slot, ctx, w, h) {
     x += ctx.measureText(t).width;
   }
 }
-async function fetchDelta() {
-  if (document.hidden || flowMode() != 'delta') return;
-  const toks = [slotToken[1], slotToken[2]].filter(t => t > 0);
-  if (!toks.length) return;
+
+/*
+NET DELTA UNDER EACH CANDLE (27/12/2026, "yes, add net delta under each
+candle"). One bar under the low of every candle, growing down: green = more
+bought at the ask, red = more sold at the bid. The number is in lots, biggest
+candles first, left out where it would sit on another number. The count comes
+from the server in small time slots and each slot goes to the candle it falls
+in, so it works on every timeframe. A candle from before the counting started
+has no bar. Display only.
+*/
+const CD_KEY = 'chartCandleDelta';
+const cdBars = {};              // token -> { sec, map: slot start (IST) -> net, fullAt, okAt }
+const cdOn = () => document.getElementById('iCd').checked;
+function cdLot(slot) {
+  const o = cfg && !cfg.error ? (slot == 1 ? cfg.ce : slot == 2 ? cfg.pe : null) : null;
+  return (o && o.lot_size) || 1;
+}
+const cdText = (slot, q) => (q > 0 ? '+' : q < 0 ? '−' : '') + vpShort(Math.abs(q) / cdLot(slot));
+const cdSec = slot => TF_SEC[slot] < 60 ? 5 : 60;
+
+// candle time -> net delta
+function cdFor(slot) {
+  const out = new Map(), b = cdBars[slotToken[slot]], arr = candleData[slot] || [];
+  if (!cdOn() || !b || b.sec != cdSec(slot) || !arr.length) return out;
+  let i = 0;
+  for (const [t, q] of [...b.map].sort((x, y) => x[0] - y[0])) {
+    while (i + 1 < arr.length && arr[i + 1].time <= t) i++;
+    const c = arr[i];
+    if (t < c.time || t >= c.time + TF_SEC[slot]) continue;
+    out.set(c.time, (out.get(c.time) || 0) + q);
+  }
+  return out;
+}
+
+function drawCd(slot) {
+  const nc = cdCanvas[slot]; if (!nc) return;
+  const el = nc.parentElement;
+  const w = el.clientWidth, h = el.clientHeight;
+  if (nc.width != w || nc.height != h) { nc.width = w; nc.height = h; }
+  const ctx = nc.getContext('2d');
+  ctx.clearRect(0, 0, w, h);
+  const net = cdFor(slot);
+  if (!net.size) return;
+  const ts = charts[slot].timeScale();
+  let bs = 1, psw = 0, axisH = 0;
+  try { bs = ts.options().barSpacing || 1; psw = charts[slot].priceScale('right').width(); axisH = ts.height(); } catch (e) {}
+  const right = w - psw, floor = h - axisH;
+  const vis = [];
+  for (const c of candleData[slot]) {
+    const q = net.get(c.time);
+    if (!q) continue;
+    const x = ts.timeToCoordinate(c.time), y = series[slot].priceToCoordinate(c.low);
+    if (x == null || y == null || x < 0 || x > right || y > floor) continue;
+    vis.push({ q, x, y: y + 4 });
+  }
+  if (!vis.length) return;
+  const max = Math.max(...vis.map(v => Math.abs(v.q)));
+  const wide = Math.max(1, Math.min(10, Math.floor(bs * 0.6)));
+  for (const v of vis) {
+    v.len = Math.max(2, Math.abs(v.q) / max * 26);
+    ctx.fillStyle = v.q > 0 ? '#00e676' : '#ff4081';
+    ctx.fillRect(Math.round(v.x - wide / 2), v.y, wide, Math.min(v.len, floor - v.y));
+  }
+  ctx.font = '700 10px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const used = [];
+  vis.sort((a, b) => Math.abs(b.q) - Math.abs(a.q));
+  const most = bs < 6 ? 10 : Infinity;      // a full day on screen: only the 10 biggest
+  for (const v of vis) {
+    if (used.length >= most) break;
+    const t = cdText(slot, v.q), half = ctx.measureText(t).width / 2 + 2, y = v.y + v.len + 7;
+    if (y > floor - 6 || v.x + half > right) continue;
+    if (used.some(u => Math.abs(u.x - v.x) < u.half + half && Math.abs(u.y - y) < 13)) continue;
+    used.push({ x: v.x, y, half });
+    ctx.fillStyle = 'rgba(10,14,22,0.8)';
+    ctx.fillRect(v.x - half, y - 6, half * 2, 12);
+    ctx.fillStyle = v.q > 0 ? '#00e676' : '#ff80ab';
+    ctx.fillText(t, v.x, y);
+  }
+}
+
+async function fetchDeltaOne(slot) {
+  const tok = slotToken[slot], sec = cdSec(slot), now = Date.now();
+  if (!(tok > 0)) return;
+  let b = cdBars[tok];
+  // everything once a minute, or after a break; in between only the last 5 minutes
+  const full = !b || b.sec != sec || now - b.fullAt > 60000 || now - b.okAt > 60000;
+  const from = full ? 0 : Math.floor(now / 1000) - 300;
   try {
-    const r = await fetch(BASE + '/api/delta?tokens=' + toks.join(','));
+    const r = await fetch(`${BASE}/api/delta?tokens=${tok}&sec=${sec}&from=${from}`);
     if (!r.ok) return;
-    Object.assign(deltaByToken, await r.json());
-    drawDepth(1); drawDepth(2);
+    const d = (await r.json())[tok];
+    if (!d) return;
+    deltaByToken[tok] = d;
+    if (full) b = cdBars[tok] = { sec, map: new Map(), fullAt: now };
+    b.okAt = now;
+    for (const [t, q] of d.bars || []) b.map.set(t + IST_OFFSET, q);
+    if (slotToken[slot] == tok) { drawDepth(slot); drawCd(slot); }
   } catch (e) {}                       // the next turn tries again
 }
+function fetchDelta() {
+  if (document.hidden || (flowMode() != 'delta' && !cdOn())) return;
+  fetchDeltaOne(1); fetchDeltaOne(2);
+}
+document.addEventListener('DOMContentLoaded', () => {
+  const box = document.getElementById('iCd');
+  try { box.checked = localStorage.getItem(CD_KEY) != '0'; } catch (e) {}
+  box.addEventListener('change', () => {
+    try { localStorage.setItem(CD_KEY, box.checked ? '1' : '0'); } catch (e) {}
+    fetchDelta();
+    drawCd(1); drawCd(2);
+  });
+});
 document.addEventListener('DOMContentLoaded', () => {
   const sel = document.getElementById('iFlow');
   try {
@@ -3678,7 +3788,7 @@ async function loadSlot(slot) {
   applySignalMarkers(slot);      // B/S marks re-bucket to this chart's tf
   smcLoad(slot);                 // SMC zones and marks for this chart
   charts[slot].timeScale().fitContent();
-  drawOr(slot); drawVp(slot); drawPct(slot);
+  drawOr(slot); drawVp(slot); drawPct(slot); drawCd(slot);
   restoreMyLines(slot);           // the series is new, my lines are drawn again
   renderCommentary();
   applyChartFilter();
@@ -5384,7 +5494,7 @@ function onTick(token, ltp, ts, vol, oi) {
   renderDayLines(slot);
   renderMeanLine(slot);           // the mean moves with every tick
   if (slot == 0) rangeWatch(0);   // the index box: warn inside it, alarm outside it
-  drawOr(slot); drawVp(slot); drawPct(slot);   // the range is still forming while inside the interval
+  drawOr(slot); drawVp(slot); drawPct(slot); drawCd(slot);   // the range is still forming while inside the interval
   liveIndicatorTick(slot, c);
   checkLlReversal(slot, c);
 }
@@ -11543,6 +11653,11 @@ function cpVol(slot, c) {
   const t = vpText(slot, c.volume, (c.high + c.low + c.close) / 3, 'both');
   return t ? ` · vol <b style="color:#ffd600">${t}</b>` : '';
 }
+/* the candle's net delta, see drawCd */
+function cpDelta(slot, c) {
+  const q = c ? cdFor(slot).get(c.time) : null;
+  return q == null ? '' : ` · delta <b class="${q > 0 ? 'g' : q < 0 ? 'r' : 'd'}">${cdText(slot, q)} ${cdLot(slot) > 1 ? 'lots' : 'qty'}</b>`;
+}
 const cpHover = [null, null, null];   // the 3 second refresh keeps the pointed candle
 function cpShow(slot, param) {
   cpHover[slot] = param && param.time != null ? { time: param.time } : null;
@@ -11555,7 +11670,7 @@ function cpShow(slot, param) {
     c = arr.find(x => x.time === param.time) || null;
   }
   if (!c) c = arr.length ? arr[arr.length - 1] : null;
-  box.innerHTML = cpOne(c) + cpVol(slot, c);
+  box.innerHTML = cpOne(c) + cpVol(slot, c) + cpDelta(slot, c);
 }
 
 /* ---------------------------------------------------------------------
@@ -11988,7 +12103,7 @@ function nbScan() {
 }
 setInterval(nbScan, 1000);
 
-function cpRefresh() { for (let i = 0; i < 3; i++) { cpShow(i, cpHover[i]); drawVp(i); drawPct(i); } }
+function cpRefresh() { for (let i = 0; i < 3; i++) { cpShow(i, cpHover[i]); drawVp(i); drawPct(i); drawCd(i); } }
 document.getElementById('iPct').onchange = drawPctAll;
 setInterval(cpRefresh, 3000);
 
