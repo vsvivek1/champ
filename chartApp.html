@@ -376,10 +376,7 @@
   /* a 340px column, not a 1600px row: the control row stacks instead of
      running off the edge, and every live reading wraps inside it */
   #csDrawer header { flex-direction:column; align-items:stretch; gap:7px; }
-  #csDrawer header > *, #csDrawer .cfrow > * { max-width:100%; }
-  #csDrawer .cfrow { flex-direction:column; align-items:stretch; }
-  #csDrawer .cftest, #csDrawer .cfnote, #csDrawer #cfThinWrap { white-space:normal; }
-  #csDrawer .fv, #csDrawer .fv span { display:block; white-space:normal; overflow-wrap:anywhere; }
+  #csDrawer header > * { max-width:100%; }
   #csDrawer #panel { border-bottom:0; padding:8px; }
   #csDrawer #strikeStrip { border-bottom:0; }
   #csDrawer #topTabs { display:flex; flex-wrap:wrap; gap:4px; padding:6px; border-bottom:0;
@@ -794,13 +791,24 @@
   #setClose { float:right; }
   #setDrawer .sw { display:flex; align-items:center; justify-content:space-between; gap:10px; padding:7px 0; cursor:pointer; }
   #setDrawer .sw.sub { padding-left:14px; }
-  #setDrawer .sw input { appearance:none; -webkit-appearance:none; flex:0 0 auto; width:36px; height:20px; margin:0; padding:0;
+  #setDrawer input[type=checkbox] { appearance:none; -webkit-appearance:none; flex:0 0 auto; width:36px; height:20px; margin:0; padding:0;
     border:0; border-radius:10px; background:#6b7488; position:relative; cursor:pointer; transition:background .15s; }
-  #setDrawer .sw input::after { content:''; position:absolute; top:2px; left:2px; width:16px; height:16px;
+  #setDrawer input[type=checkbox]::after { content:''; position:absolute; top:2px; left:2px; width:16px; height:16px;
     border-radius:50%; background:#fff; transition:transform .15s; }
-  #setDrawer .sw input:checked { background:var(--green); }
-  #setDrawer .sw input:checked::after { transform:translateX(16px); }
-  #setDrawer .sw input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  #setDrawer input[type=checkbox]:checked { background:var(--green); }
+  #setDrawer input[type=checkbox]:checked::after { transform:translateX(16px); }
+  #setDrawer input[type=checkbox]:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  /* the hide filter: name and switch on one line, the live reading under it */
+  #setDrawer .cfrow { flex-direction:column; align-items:stretch; flex-wrap:nowrap; gap:2px; border:0; padding:0; margin:0; background:none; font-size:13px; color:var(--text); }
+  #setDrawer .cfmaster, #setDrawer label.cftest, #setDrawer .cftest label { display:grid; grid-template-columns:1fr 36px;
+    align-items:center; gap:2px 10px; padding:7px 0; cursor:pointer; background:none; }
+  #setDrawer span.cftest { display:block; padding:0; background:none; }
+  #setDrawer .cfrow input[type=checkbox] { grid-column:2; grid-row:1; }
+  #setDrawer .cfrow .cfmaster { color:var(--text); }
+  #setDrawer .cfrow b { font-weight:400; }
+  #setDrawer .fv { grid-column:1 / -1; white-space:normal; font-size:11px; }
+  #setDrawer .fv:empty { display:none; }
+  #setDrawer .cfrow select { font-size:12px; }
   #setDrawer .swTimes { padding:2px 0 6px; }
   #setDrawer .swTimes input { width:112px; }
   #helpDrawer h4 { margin:14px 0 4px; color:#f0b90b; }
@@ -1601,45 +1609,6 @@
   <!-- 10/12/2026, asked for: one press opens EVERY chart on screen in Kite,
        in its own tab. The per-chart "Kite ↗" links stay as they are. -->
   <button id="kiteAll" class="sec" title="Open all three charts on screen (spot, CE, PE) in Kite, each in its own tab">Kite all ↗</button>
-  <!-- the chart filter: curtain an option chart whose price is not where
-       the ticked tests want it. Display only — nothing here trades. -->
-  <div class="cfrow" id="cfBox">
-    <label class="cfmaster" title="Master switch, ON by default. ON = an option chart is covered by a curtain unless it passes the ticked tests. The spot chart is never filtered. A chart with an open position is never curtained. Display only — the guard and every order path ignore this."><input type="checkbox" id="cfOn" checked> <b>HIDE the CE / PE chart</b></label>
-    <span class="cfword">unless</span>
-    <select id="cfMode" title="all = every ticked test must pass · any = one passing test is enough">
-      <option value="all">ALL of these pass</option>
-      <option value="any">ANY one passes</option>
-    </select>
-    <label class="cftest" title="The option's last price is above its own price at the day's open."><input type="checkbox" id="cfOpen" checked> price above day open <span class="fv" id="fvOpen"></span></label>
-    <label class="cftest" title="The option's last price is above its own VWAP — the volume-weighted average price of the whole day on this chart. Above VWAP means the average buyer of the day is in profit; below it, the average buyer is under water. Needs volume, so it is an option-chart test only."><input type="checkbox" id="cfVwap"> price above VWAP <span class="fv" id="fvVwap"></span></label>
-    <label class="cftest" title="The option's last price is above the 20-bar average of its own chart."><input type="checkbox" id="cfMa20"> price above MA20 <span class="fv" id="fvMa20"></span></label>
-    <label class="cftest" title="The option's last price is above the 50-bar average of its own chart."><input type="checkbox" id="cfMa50"> price above MA50 <span class="fv" id="fvMa50"></span></label>
-    <label class="cftest" title="The last 2 bars traded, on average, at least 1.5 times the average of the 10 bars before them — the tape is waking up."><input type="checkbox" id="cfVol"> volume waking up (2 bars ≥1.5× avg) <span class="fv" id="fvVol"></span></label>
-    <!--
-    02/12/2026 ("when i cahnge the filter in the top it mst reflext in chart
-    view also"). This select USED to sit inside the <label>, and a label
-    with a checkbox in it forwards a click on any child to that checkbox --
-    so picking a multiple also unticked the test. The chart box then said
-    "(off)" and it looked like the top row was not reaching it. The select
-    is now a sibling of the label, inside the same pill.
-    -->
-    <span class="cftest" id="cfThinWrap" title="The LAST COMPLETED bar must have traded at least this many times the average volume of the 10 bars before it. Under it nobody is behind the move, the spread is wide, and the exit prints worse than the entry.">
-      <label><input type="checkbox" id="cfThin"> last bar volume ≥</label>
-      <select id="cfThinX" title="How many times the average volume the last completed bar must trade. 0.5× lets a half-average bar through, 1× is the average, 3× asks for a real burst.">
-        <option value="0.5">0.5× avg</option>
-        <option value="0.75">0.75× avg</option>
-        <option value="1" selected>1× avg</option>
-        <option value="1.25">1.25× avg</option>
-        <option value="1.5">1.5× avg</option>
-        <option value="2">2× avg</option>
-        <option value="2.5">2.5× avg</option>
-        <option value="3">3× avg</option>
-      </select>
-      <span class="fv" id="fvThin"></span>
-    </span>
-    <label class="cftest cfalways" title="A dead chart is hidden whatever the ALL/ANY picker says: candles 0.35× of this chart's normal size or smaller. Nothing is moving, so the spread and theta are the only things still working. If SPOT is dead all three charts go behind the curtain, because the CE and the PE die with it. A chart you hold a position in is never hidden."><input type="checkbox" id="cfDead" checked> always hide a dead chart <span class="fv" id="fvDead"></span></label>
-    <span class="cfnote" id="cfNow"></span>
-  </div>
   <!-- exit knobs, saved the moment they change (no Save button up here):
        how much comes off at the resistance, and whether the stop trails
        itself or waits for the TRAIL button -->
@@ -2229,6 +2198,46 @@ no order path reads any of these.
   <label class="sw" title="The faint dashed R (resistance) and S (support) lines on the option charts -- the clustered swing pivots the stop trails up through. They are a map, not orders: untick to clear the chart. The guard still uses them server-side either way; hiding them changes nothing about where the stop goes."><span>R/S lines</span><input type="checkbox" role="switch" id="iLvl" checked></label>
   <label class="sw" title="Shade the opening range: the high and low of every candle between these two IST times, drawn as a band on all three charts, with the ORH and ORL lines carried forward to the right edge. Change the times and the shade moves at once; the times are remembered on this browser. Display only -- it places no orders and no rule reads it."><span>Opening range shade</span><input type="checkbox" role="switch" id="iOr" checked></label>
   <div class="swTimes"><input id="orFrom" type="time" value="09:15" step="60"> – <input id="orTo" type="time" value="09:30" step="60"></div>
+  <h4>Hide a weak chart</h4>
+  <!-- the chart filter: curtain an option chart whose price is not where
+       the ticked tests want it. Display only — nothing here trades. -->
+  <div class="cfrow" id="cfBox">
+    <label class="cfmaster" title="Master switch, ON by default. ON = an option chart is covered by a curtain unless it passes the ticked tests. The spot chart is never filtered. A chart with an open position is never curtained. Display only — the guard and every order path ignore this."><input type="checkbox" id="cfOn" checked> <b>HIDE the CE / PE chart</b></label>
+    <span class="cfword">unless</span>
+    <select id="cfMode" title="all = every ticked test must pass · any = one passing test is enough">
+      <option value="all">ALL of these pass</option>
+      <option value="any">ANY one passes</option>
+    </select>
+    <label class="cftest" title="The option's last price is above its own price at the day's open."><input type="checkbox" id="cfOpen" checked> price above day open <span class="fv" id="fvOpen"></span></label>
+    <label class="cftest" title="The option's last price is above its own VWAP — the volume-weighted average price of the whole day on this chart. Above VWAP means the average buyer of the day is in profit; below it, the average buyer is under water. Needs volume, so it is an option-chart test only."><input type="checkbox" id="cfVwap"> price above VWAP <span class="fv" id="fvVwap"></span></label>
+    <label class="cftest" title="The option's last price is above the 20-bar average of its own chart."><input type="checkbox" id="cfMa20"> price above MA20 <span class="fv" id="fvMa20"></span></label>
+    <label class="cftest" title="The option's last price is above the 50-bar average of its own chart."><input type="checkbox" id="cfMa50"> price above MA50 <span class="fv" id="fvMa50"></span></label>
+    <label class="cftest" title="The last 2 bars traded, on average, at least 1.5 times the average of the 10 bars before them — the tape is waking up."><input type="checkbox" id="cfVol"> volume waking up (2 bars ≥1.5× avg) <span class="fv" id="fvVol"></span></label>
+    <!--
+    02/12/2026 ("when i cahnge the filter in the top it mst reflext in chart
+    view also"). This select USED to sit inside the <label>, and a label
+    with a checkbox in it forwards a click on any child to that checkbox --
+    so picking a multiple also unticked the test. The chart box then said
+    "(off)" and it looked like the top row was not reaching it. The select
+    is now a sibling of the label, inside the same pill.
+    -->
+    <span class="cftest" id="cfThinWrap" title="The LAST COMPLETED bar must have traded at least this many times the average volume of the 10 bars before it. Under it nobody is behind the move, the spread is wide, and the exit prints worse than the entry.">
+      <label><input type="checkbox" id="cfThin"> last bar volume ≥</label>
+      <select id="cfThinX" title="How many times the average volume the last completed bar must trade. 0.5× lets a half-average bar through, 1× is the average, 3× asks for a real burst.">
+        <option value="0.5">0.5× avg</option>
+        <option value="0.75">0.75× avg</option>
+        <option value="1" selected>1× avg</option>
+        <option value="1.25">1.25× avg</option>
+        <option value="1.5">1.5× avg</option>
+        <option value="2">2× avg</option>
+        <option value="2.5">2.5× avg</option>
+        <option value="3">3× avg</option>
+      </select>
+      <span class="fv" id="fvThin"></span>
+    </span>
+    <label class="cftest cfalways" title="A dead chart is hidden whatever the ALL/ANY picker says: candles 0.35× of this chart's normal size or smaller. Nothing is moving, so the spread and theta are the only things still working. If SPOT is dead all three charts go behind the curtain, because the CE and the PE die with it. A chart you hold a position in is never hidden."><input type="checkbox" id="cfDead" checked> always hide a dead chart <span class="fv" id="fvDead"></span></label>
+    <span class="cfnote" id="cfNow"></span>
+  </div>
   <h4>Warning</h4>
   <label class="sw" title="The popup that compares the buy side and the do not buy side. Off = it never opens. The other alerts and the real locks are not touched."><span>Buy / do not buy popup</span><input type="checkbox" role="switch" id="iNb" checked></label>
   <!-- the two lists hold the state; the switches above work them -->
