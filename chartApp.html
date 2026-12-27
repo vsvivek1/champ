@@ -352,6 +352,8 @@
       padding:6px; overflow:auto; }
   #csRail button { width:100%; text-align:left; font-size:10.5px; font-weight:600; padding:4px 6px; }
   #csRail button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  #csView { display:flex; flex-direction:column; gap:3px; margin-bottom:6px; }
+  #csRail #csView button { text-align:center; font-size:11px; font-weight:700; padding:7px 4px; background:var(--accent); border-color:var(--accent); color:#fff; }
   #csRail .rsep { flex:1 1 auto; min-height:6px; }
   /* a thin line between the groups: the desk, then the reading rooms */
   #csRail .rgap { height:1px; background:var(--border); margin:4px 0; flex:0 0 auto; }
@@ -392,7 +394,9 @@
   #csDrawer #topTabs .tsep, #csDrawer #topTabs > span[style] { display:none; }
   #csDrawer #topTabs #brand { width:100%; }
   /* the drawer's Full screen switch: charts only, no left tabs at all */
-  body.cscreen.csBare #csSide, body.cscreen.csBare .cm, body.cscreen.csBare .ktbot { display:none; }
+  body.cscreen.csBare #csSide, body.cscreen.csBare .ktbot { display:none; }
+  /* the alerts below the chart stay, in a shorter strip */
+  body.cscreen.csBare .cm { max-height:18vh; }
   body.cscreen .fx, body.cscreen .nt { display:none; }   /* the chart is already full */
   /* EVERY reading room -- auto run, signals, scanner, trade analysis, failed
      days, P&L history, last trade, SL wide log, exits, rules, theory -- is a
@@ -793,7 +797,7 @@
     padding:14px 18px 40px; font-size:12.5px; line-height:1.65; color:#c8cdd8; }
   #helpDrawer.open { transform:none; }
   #setBtn { position:fixed; right:0; top:calc(40% + 72px); z-index:60; writing-mode:vertical-rl;
-    padding:10px 4px; border-radius:6px 0 0 6px; background:var(--panel); border:1px solid var(--border); color:var(--text); }
+    padding:10px 4px; border-radius:6px 0 0 6px; background:var(--accent); border:1px solid var(--accent); color:#fff; font-weight:700; }
   #setDrawer { position:fixed; top:0; right:0; width:300px; max-width:92vw; height:100%; box-sizing:border-box;
     background:var(--panel); color:var(--text); border-left:1px solid var(--border); z-index:130;
     transform:translateX(100%); visibility:hidden; transition:transform .2s, visibility .2s; overflow-y:auto;
@@ -1776,6 +1780,12 @@
      chart screen is on, and moved back to their own places on exit. -->
 <div id="csSide">
   <div id="csRail">
+    <!-- 27/12/2026: in the one chart view the settings drawer was only a small
+         tab on the far edge, so it has a button here too -->
+    <div id="csView">
+      <button id="csSet" title="open the chart settings drawer: a switch for each thing">⚙ settings</button>
+      <button id="csOnlyBtn" title="hide everything except the chart and the alerts below it. Esc, or the switch in settings, brings the tabs back.">only chart</button>
+    </div>
     <!-- which chart gets the screen: all three, or one on its own -->
     <div id="csPick">
       <button class="on" data-only="all" title="all three charts">all</button>
@@ -2193,7 +2203,7 @@ no order path reads any of these.
 <div id="setDrawer" aria-label="chart settings">
   <button id="setClose" class="sec">✕ close</button>
   <h3>Chart settings</h3>
-  <label class="sw" style="clear:both" title="Only the charts on the whole screen: no top bar, no tables, no left tabs, no chart read strip. Buy, sell and EXIT ALL buttons stay on each chart. Switch off, or press Esc, to come back."><span>Full screen, charts only</span><input type="checkbox" role="switch" id="swFull"></label>
+  <label class="sw" style="clear:both" title="Only the charts on the whole screen: no top bar, no tables, no left tabs. The alerts below the chart stay. Buy, sell and EXIT ALL buttons stay on each chart. Switch off, or press Esc, to come back."><span>Only chart, hide all else</span><input type="checkbox" role="switch" id="swFull"></label>
   <h4>Candles</h4>
   <label class="sw"><span>Volume</span><input type="checkbox" role="switch" id="iVol" checked></label>
   <label class="sw"><span>OI</span><input type="checkbox" role="switch" id="iOi" checked></label>
@@ -2456,7 +2466,7 @@ no order path reads any of these.
 
   <h4>B1 / B100 / B50 / S50 / S100 (top of each option chart)</h4>
   <div>Emergency buttons. <b class="g">B1</b> = BUY exactly ONE LOT at a marketable limit (LTP+2%) — the test size, for checking the whole path (order, fill, guard, resting SELL) with the least money on the line. <b class="g">B100/B50</b> = BUY using 100%/50% of available margin, priced at <b>99% of the LTP</b> &mdash; a bid a rupee under the last trade, so the fill is better and <b>not certain</b>: it can rest unfilled and in a fast move it can miss the entry. The percent is settable (<b>quickBuyPct</b> in noTrade.json; 102 brings back the old always-filling marketable limit). <b class="r">S100</b> = dump the whole position now (resting order modified to LTP−3%, never a second order). <b class="r">S50</b> = sell half: the resting SELL's quantity is cut to half and made marketable; the guard re-covers the remaining half within 15s. First click arms (SURE?), second click within 3s fires — regardless of existing orders. <b class="r">EXIT ALL</b> (beside S100) = dump every open long in all symbols, not only this chart: first click arms (SURE? ALL), second click within 5s fires.</div>
-  <div><b>Full screen, charts only</b> (first switch in the <b>settings</b> drawer): hides the top bar, tables, left tabs and the chart read strip, so only the charts stay. The buy, sell and EXIT ALL buttons stay on each chart. Switch it off or press Esc to come back.</div>
+  <div><b>Only chart, hide all else</b> (first switch in the <b>settings</b> drawer): hides the top bar, tables and left tabs, so only the charts and the alerts below them stay. In the one chart view the <b>only chart</b> button on the left does the same, and the left tabs come back when you switch it off. The buy, sell and EXIT ALL buttons stay on each chart. Switch it off or press Esc to come back.</div>
   <div>B1 is sized by lot count, the others by percent of margin. B1 is also the one button the tape cannot argue with: chop, wrong-way, steep, red candle, slow mover, dead tape, lunch, late, impulse and the vol/OI caution all stand aside for it, and it never greys out. The money rules do NOT stand aside — day loss cap, loss streak, exit lockout, the open-position limit, already holding the symbol and the premium ceiling all still stop the press and ask you to confirm at 1/4 quantity (01/12/2026). The <b>trade cap (10 a day) and the clock lock refuse it outright</b> (02/12/2026; the cap re-hardened 11/12/2026 as the <b>10-trade hard lock</b> &mdash; it is checked above everything, it counts the WHOLE day, and the mid-day count reset no longer lifts it): no overlay, no 1/4, nothing takes a click past those two, and a wide stop or a 3-green run-up still asks its second click. An unguarded open position and the price floor refuse it outright, with no button at all. So B1 always lets you test the path; it does not let you skip the rules that stop one bad afternoon becoming a bad month — it only lets you take them small.</div>
 
   <h4>Warnings, not blocks (01/12/2026)</h4>
@@ -3520,6 +3530,9 @@ function setFull(box) {
     box.classList.add('full');
     box.appendChild(panel);
     document.body.style.overflow = 'hidden';
+  } else if (document.querySelector('#csDrawer #panel')) {
+    // the panel is in the left drawer: Esc must not pull it onto the charts
+    document.body.style.overflow = '';
   } else {
     /* Back to its own place: after the header, BEFORE the strike strip.
        Plain "before .charts" dropped it under the strip instead, so every
@@ -3742,8 +3755,35 @@ function csFit() {
 }
 
 // bare = charts only, left tabs hidden too (the drawer's Full screen switch)
+let csBareFrom = false, csBareFs = false, csFsSkip = false;
 function setChartScreen(on, bare) {
   const b = document.body;
+  const sw = document.getElementById('swFull');
+  /* Tabs already up (the one chart view, or chart screen): only hide the
+     tabs, and bring them back on the way out. The moved nodes stay put. */
+  if (on && bare && chartScreenOn()) {
+    if (!b.classList.contains('csBare')) {
+      csBareFrom = true;
+      csBareFs = !!document.fullscreenElement;
+      b.classList.add('csBare');
+      const el = document.documentElement;
+      if (!csBareFs && el.requestFullscreen) el.requestFullscreen().catch(() => {});
+    }
+    sw.checked = true;
+    csFit();
+    return;
+  }
+  if (!on && csBareFrom) {
+    csBareFrom = false;
+    b.classList.remove('csBare');
+    sw.checked = false;
+    if (document.fullscreenElement && !csBareFs) {
+      csFsSkip = true;          // our own exit, not the user leaving chart screen
+      document.exitFullscreen().catch(() => { csFsSkip = false; });
+    }
+    csFit();
+    return;
+  }
   if (on) {
     setFull(null);                 // a single-chart full view would sit on top
     hideViews(); setTopTab('floor');
@@ -3761,11 +3801,12 @@ function setChartScreen(on, bare) {
   }
   const btn = document.getElementById('screenBtn');
   if (btn) btn.classList.toggle('on', on);
-  document.getElementById('swFull').checked = !!(on && bare);
+  sw.checked = !!(on && bare);
   csFit();
 }
 
 document.getElementById('screenBtn').onclick = () => setChartScreen(!chartScreenOn());
+document.getElementById('csOnlyBtn').onclick = () => setChartScreen(true, true);
 document.getElementById('csExit').onclick = () => setChartScreen(false);
 document.getElementById('csShut').onclick = () => { document.body.classList.toggle('csShut'); csFit(); };
 document.querySelectorAll('#csPick button').forEach(b => {
@@ -3803,6 +3844,7 @@ document.getElementById('topTabs').addEventListener('click', ev => {
 // Esc, or the browser's own way out of full screen, comes back to the page
 document.addEventListener('keydown', e => { if (e.key == 'Escape' && chartScreenOn()) setChartScreen(false); });
 document.addEventListener('fullscreenchange', () => {
+  if (csFsSkip) { csFsSkip = false; return; }
   if (!document.fullscreenElement && chartScreenOn()) setChartScreen(false);
 });
 
@@ -4996,7 +5038,7 @@ function applyChartFilter() {
       html = `<div><b>${name0}</b> — ${spotDead && slot != 0 ? 'SPOT is dead' : 'dead chart'}`
         + `<br>candles ≤0.35× normal — nothing is moving`
         + `<br><span style="font-size:11px">a dead tape pays the spread and theta and gives nothing back.`
-        + ` Comes back when the candles do — or untick “dead” up top</span></div>`;
+        + ` Comes back when the candles do — or switch “dead” off in settings</span></div>`;
       setHide(slot, box, cur, true, html,
         spotDead && slot != 0 ? 'SPOT has gone dead' : 'dead chart, candles 0.35× normal or smaller');
       continue;
@@ -5025,7 +5067,7 @@ function applyChartFilter() {
           html = `<div><b>${name}</b> — hidden by the filter<br>`
             + tests.map(t => t[1] == null ? `· ${t[0]}: not enough bars yet`
                                           : `${t[1] ? '✓' : '✗'} ${t[0]}`).join('<br>')
-            + `<br><span style="font-size:11px">comes back the moment it passes — or untick “filter” up top</span></div>`;
+            + `<br><span style="font-size:11px">comes back the moment it passes — or switch it off in settings</span></div>`;
         }
       }
     }
@@ -8959,6 +9001,7 @@ so switching one on puts the other off. Rupees and lots can both be on.
   const dr = $('setDrawer');
   const open = on => dr.classList.toggle('open', on);
   $('setBtn').onclick = () => open(!dr.classList.contains('open'));
+  $('csSet').onclick = () => open(true);
   $('setClose').onclick = () => open(false);
   // Esc shuts only the drawer, not the chart screen behind it
   window.addEventListener('keydown', e => {
