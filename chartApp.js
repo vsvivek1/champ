@@ -480,16 +480,37 @@ function vwapOf(tok) {
     }
     return h && h !== 'busy' ? h.vw : 0;
 }
+/*
+Net delta of order flow, see orderDelta.js. Today's ticks from before this
+start are read back from disk by a child process, so a restart keeps the day.
+*/
+const { OrderDelta } = require('./orderDelta.js');
+const orderDelta = new OrderDelta();
+function seedOrderDelta() {
+    require('child_process').execFile(process.execPath,
+        [path.join(__dirname, 'orderDelta.js'), TICKS_DIR, String(Date.now())],
+        { maxBuffer: 64 * 1024 * 1024, timeout: 120000 }, (e, out) => {
+            try {
+                if (e) throw e;
+                const list = JSON.parse(out);
+                orderDelta.seed(list);
+                console.log(`⚖️ net delta read back from disk for ${list.length} tokens`);
+            } catch (err) { console.log('⚠️ net delta read back failed —', err.message || err); }
+        });
+}
 function logTick(tok, t) {
     if (t.average_traded_price > 0) atpByToken.set(Number(tok), t.average_traded_price);
     const d = t.depth || {};
     const bid = d.buy && d.buy[0] ? d.buy[0].price : null;
     const ask = d.sell && d.sell[0] ? d.sell[0].price : null;
     const ts = t.exchange_timestamp || t.last_trade_time;
+    const at = ts ? new Date(ts).getTime() : Date.now();
+    const dayVol = t.volume_traded != null ? t.volume_traded : (t.volume || 0);
+    orderDelta.push(Number(tok), { t: at, p: t.last_price, v: dayVol, b: bid, a: ask });
     tickLogBuf.push(JSON.stringify({
-        t: ts ? new Date(ts).getTime() : Date.now(), tok,
+        t: at, tok,
         p: t.last_price,
-        v: t.volume_traded != null ? t.volume_traded : (t.volume || 0),
+        v: dayVol,
         oi: t.oi || 0,
         ...(t.average_traded_price > 0 ? { ap: t.average_traded_price } : {}),
         ...(bid != null ? { b: bid } : {}), ...(ask != null ? { a: ask } : {}),
@@ -9650,6 +9671,7 @@ async function main() {
     setInterval(refreshAtmWatch, 60000);
     setInterval(() => { for (const t of new Set([...chartedTokens, ...atmWatchTokens, ...autoWatchTokens()].map(Number))) vwapOf(t); }, 30000);   // OI detector: NIFTY ATM +- N, no chart needed
 
+    seedOrderDelta();
     ticker.connect();
     feed.on("connect", () => {
         console.log("🟢 Ticker connected (chartApp)");
@@ -10029,6 +10051,15 @@ async function main() {
         const i = instByToken.get(token) || {};
         res.json({ token, tradingsymbol: sym, exchange: i.exchange,
                    strike: Number(i.strike) || null, type: i.instrument_type, lot_size: i.lot_size });
+    });
+
+    // net delta of order flow for the charts, see orderDelta.js
+    app.get('/api/delta', (req, res) => {
+        const out = {};
+        for (const tok of String(req.query.tokens || '').split(',').map(Number).filter(t => t > 0).slice(0, 5)) {
+            out[tok] = orderDelta.view(tok);
+        }
+        res.json(out);
     });
 
     /*

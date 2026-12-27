@@ -1582,6 +1582,11 @@
     <label><input type="checkbox" id="iVwap" checked> VWAP</label>
     <label title="Volume profile: yellow bars from the left edge showing how much volume traded at each price today. Longest bar (bright, marked POC) = the price with the most volume. CE and PE charts only -- the index has no volume. Worked out from the candles, so it is close, not exact. Display only."><input type="checkbox" id="iVp" checked> Vol profile</label>
     <!-- kept outside the label: a click on a child of the label would flip the tick box -->
+    <select id="iFlow" title="Thin green and red bars on the left of the CE and PE charts. Net delta = quantity bought at the ask minus quantity sold at the bid, at each price, for the day. Green = buyers were stronger at that price, red = sellers. The box at the bottom left gives the total for the day and for the last 1 minute. Kite sends snapshots and not every trade, so it is a close estimate. Bids / asks = the 5 best waiting orders on each side. Display only.">
+      <option value="delta" selected>net delta</option>
+      <option value="book">bids / asks</option>
+      <option value="off">flow off</option>
+    </select>
     <select id="iVpNum" title="Numbers on the volume profile. ₹ = money traded at that price (volume x price). Lots = volume divided by lot size. The bar length always follows volume. When rows are too close, the bigger rows get the number first; zoom in to see more. Display only.">
       <option value="off">numbers off</option>
       <option value="rs">₹</option>
@@ -3168,6 +3173,79 @@ quantity is printed at the bar's tip. Index spot has no book, so chart 0
 stays clean.
 */
 let depthByToken = {};
+/*
+NET DELTA OF ORDER FLOW (27/12/2026, "shall we do instead of that net delta of
+order flow"). It takes the place of the bids and asks bars; the "net delta"
+select in the header brings them back. The server does the counting
+(orderDelta.js), this only draws: the same price rows as the volume profile,
+one thin bar per row, green for net buying and red for net selling.
+*/
+const FLOW_KEY = 'chartFlowBars';
+let deltaByToken = {};
+const flowMode = () => document.getElementById('iFlow').value;
+function drawDelta(slot, ctx, w, h) {
+  const d = deltaByToken[slotToken[slot]];
+  if (!d || !d.rows.length) return;
+  let psw = 0, axisH = 0;
+  try { psw = charts[slot].priceScale('right').width(); axisH = charts[slot].timeScale().height(); } catch (e) {}
+  const floor = h - axisH;
+  let lo = Infinity, hi = -Infinity;
+  for (const [p] of d.rows) { if (p < lo) lo = p; if (p > hi) hi = p; }
+  const step = (hi - lo) / VP_ROWS || 1;
+  const net = new Array(VP_ROWS).fill(0);
+  for (const [p, q] of d.rows) net[Math.min(VP_ROWS - 1, Math.floor((p - lo) / step))] += q;
+  const max = Math.max(1, ...net.map(Math.abs));
+  const maxLen = Math.max(30, Math.min(100, (w - psw) * 0.25));
+  for (let k = 0; k < VP_ROWS; k++) {
+    if (!net[k]) continue;
+    const y = series[slot].priceToCoordinate(lo + (k + 0.5) * step);
+    if (y == null || y < 2 || y > floor - 2) continue;
+    ctx.fillStyle = net[k] > 0 ? 'rgba(45,189,133,0.95)' : 'rgba(246,70,93,0.95)';
+    ctx.fillRect(0, y - 2, Math.max(2, Math.abs(net[k]) / max * maxLen), 4);
+  }
+  // totals, on a dark plate at the bottom left
+  const o = cfg && !cfg.error ? (slot == 1 ? cfg.ce : slot == 2 ? cfg.pe : null) : null;
+  const lot = o && o.lot_size;
+  const txt = q => (q > 0 ? '+' : q < 0 ? '−' : '') + vpShort(Math.abs(q) / (lot || 1));
+  const from = new Date(d.since).toLocaleTimeString('en-GB', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' });
+  const parts = [[`net delta${lot ? ' lots' : ''} from ${from} `, 0], [txt(d.net), d.net], ['  1 min ', 0], [txt(d.m1), d.m1]];
+  ctx.font = '700 12px sans-serif';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  const wide = parts.reduce((n, [t]) => n + ctx.measureText(t).width, 0);
+  ctx.fillStyle = 'rgba(10,14,22,0.88)';
+  ctx.fillRect(4, floor - 22, wide + 10, 18);
+  let x = 9;
+  for (const [t, q] of parts) {
+    ctx.fillStyle = q > 0 ? '#2dbd85' : q < 0 ? '#f6465d' : '#c9ced8';
+    ctx.fillText(t, x, floor - 13);
+    x += ctx.measureText(t).width;
+  }
+}
+async function fetchDelta() {
+  if (document.hidden || flowMode() != 'delta') return;
+  const toks = [slotToken[1], slotToken[2]].filter(t => t > 0);
+  if (!toks.length) return;
+  try {
+    const r = await fetch(BASE + '/api/delta?tokens=' + toks.join(','));
+    if (!r.ok) return;
+    Object.assign(deltaByToken, await r.json());
+    drawDepth(1); drawDepth(2);
+  } catch (e) {}                       // the next turn tries again
+}
+document.addEventListener('DOMContentLoaded', () => {
+  const sel = document.getElementById('iFlow');
+  try {
+    const saved = localStorage.getItem(FLOW_KEY);
+    if ([...sel.options].some(x => x.value == saved)) sel.value = saved;
+  } catch (e) {}
+  sel.addEventListener('change', () => {
+    try { localStorage.setItem(FLOW_KEY, sel.value); } catch (e) {}
+    for (let i = 0; i < 3; i++) drawDepth(i);
+    fetchDelta();
+  });
+  setInterval(fetchDelta, 2000);
+});
 function drawDepth(slot) {
   const dc = depthCanvas[slot]; if (!dc) return;
   const el = dc.parentElement;
@@ -3175,6 +3253,8 @@ function drawDepth(slot) {
   if (dc.width != w || dc.height != h) { dc.width = w; dc.height = h; }
   const ctx = dc.getContext('2d');
   ctx.clearRect(0, 0, w, h);
+  if (flowMode() == 'delta') return drawDelta(slot, ctx, w, h);
+  if (flowMode() == 'off') return;
   const tok = slotToken[slot];
   const d = tok != null ? depthByToken[tok] : null;
   if (!d) return;
@@ -3185,6 +3265,7 @@ function drawDepth(slot) {
   const maxQ = Math.max(1, ...[...(d.buy || []), ...(d.sell || [])].map(l => l.q));
   ctx.font = '9px sans-serif';
   ctx.textAlign = 'left';
+  ctx.textBaseline = 'alphabetic';
   for (const side of ['buy', 'sell']) {
     const col = side == 'buy' ? '45,189,133' : '246,70,93';
     for (const l of (d[side] || [])) {
