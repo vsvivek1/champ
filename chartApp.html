@@ -496,6 +496,20 @@
       border:1px solid var(--border); border-radius:8px; padding:6px 8px;
       box-shadow:0 4px 16px rgba(0,0,0,.55); cursor:default; }
   #beepMic.open #beepLog { display:block; }
+  #beepMic #sndSet { display:none; position:absolute; right:0; bottom:100%; margin-bottom:6px; z-index:2;
+      width:min(92vw,400px); max-height:70vh; overflow:auto; background:var(--panel); color:var(--text);
+      border:1px solid var(--border); border-radius:8px; padding:8px 10px; white-space:normal;
+      box-shadow:0 4px 16px rgba(0,0,0,.55); cursor:default; font-weight:400; }
+  #beepMic.sndopen #sndSet { display:block; }
+  #sndSet .sndH { font-weight:800; margin:10px 0 2px; }
+  #sndSet .sndH:first-child { margin-top:0; }
+  #sndSet .sndN { color:var(--dim); font-size:11.5px; }
+  #sndSet .sndR { display:flex; align-items:center; gap:8px; padding:4px 0; border-bottom:1px dashed var(--border); }
+  #sndSet .sndR label { flex:1 1 auto; display:flex; align-items:center; gap:8px; cursor:pointer; }
+  #sndSet .sndR input { flex:0 0 auto; width:17px; height:17px; margin:0; }
+  #sndSet .sndR button { flex:0 0 auto; font:700 11px inherit; padding:2px 8px; border-radius:9px; cursor:pointer;
+      border:1px solid var(--border); background:#333; color:#ddd; }
+  #sndSet .sndErr { color:var(--red); font-weight:700; }
   #beepMic #beepLog .bmRow { display:flex; gap:8px; padding:3px 0; border-bottom:1px dashed var(--border); }
   #beepMic #beepLog .bmRow:last-child { border-bottom:0; }
   #beepMic #beepLog .bmT { color:var(--dim); flex:0 0 auto; font-variant-numeric:tabular-nums; }
@@ -1853,10 +1867,11 @@ the trading panel -- which is in the left drawer in chart screen, and can be
 folded away. This badge is fixed to the screen in BOTH modes, so the answer to
 "what was that sound?" is always in the same place. Click it for the last ten.
 -->
-<div id="beepMic" title="the last sound and why it came. Sound is kept for two things only: short covering, and OI rising on a strike you hold. Everything else is logged here without a sound — click for the last ten.">
+<div id="beepMic" title="the last sound and why it came. Click for the list of last sounds. The SOUNDS button has a switch for every sound.">
   <span class="bmIcon">&#127908;</span>
   <span class="bmWhy">no sound yet</span>
   <span class="bmAgo"></span>
+  <button id="sndBtn" class="smcBtn" type="button" title="switch every sound on or off, and the quiet after day lock">SOUNDS</button>
   <button id="toneSw" type="button" title="tone on/off. OFF = no tone. ON = tone only while this chart is on the screen">TONE OFF</button>
   <button id="smcSw" class="smcBtn" type="button" title="SMC alert sound: liquidity sweep, order block test, FVG test. Sounds even when the chart is not on screen. Phone alert comes either way">SMC ON</button>
   <button id="smcViewSw" class="smcBtn" type="button" title="show the order blocks and FVGs on the charts">VIEW ON</button>
@@ -1864,6 +1879,7 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
   <button id="ctSw" type="button" title="CANDLE TRAIL: the stop sits one tick under the low of the last completed 1m candle (any colour) and follows each new candle, up only. Needs the guard ON. Click to switch on/off">C-TRAIL ?</button>
   <button id="uiTheme2" class="smcBtn" type="button" title="light or dark for the whole page, charts too. Here so it is on every window">◐ light</button>
   <div id="beepLog"></div>
+  <div id="sndSet"></div>
 </div>
 
 <div id="ctxMenu"></div>
@@ -4140,7 +4156,7 @@ function renderOiAlert() {
   el.title = `Fires while a position is open and that strike's OI is at least ${POS_OI_ALERT_PCT}% above its OI at entry.`;
   const fresh = hits.filter(h => !oiFiredByToken[h.tok]);
   // one of the two sounds that are left: a position is open on this strike
-  // and its OI is climbing (see SOUND_TAGS)
+  // and its OI is climbing (see SOUND_TYPES)
   if (fresh.length) beep(990, 3, 'OI is rising on the strike you hold', 'posOi');   // mid triple
   for (const h of hits) oiFiredByToken[h.tok] = true;
 }
@@ -4635,14 +4651,14 @@ function checkBreakLevels(ltp) {
   const dn = parseFloat(document.getElementById('brkDn').value);
   if (up > 0) {
     if (ltp >= up && !brkFired.up) {
-      brkFired.up = true; msg(`🚀 BREAKOUT: spot ${fmt(ltp)} crossed ${fmt(up)}`); beep(1320, 3, 'spot broke out above the level');
+      brkFired.up = true; msg(`🚀 BREAKOUT: spot ${fmt(ltp)} crossed ${fmt(up)}`); beep(1320, 3, 'spot broke out above the level', 'brk');
       phone(`🚀 BREAKOUT ${slotName(0)}`, `spot ${fmt(ltp)} crossed ${fmt(up)}`, `brk:up:${up}`);
     }
     else if (brkFired.up && ltp < up * 0.9995) brkFired.up = false;
   }
   if (dn > 0) {
     if (ltp <= dn && !brkFired.dn) {
-      brkFired.dn = true; msg(`📉 BREAKDOWN: spot ${fmt(ltp)} crossed ${fmt(dn)}`); beep(440, 3, 'spot broke down below the level');
+      brkFired.dn = true; msg(`📉 BREAKDOWN: spot ${fmt(ltp)} crossed ${fmt(dn)}`); beep(440, 3, 'spot broke down below the level', 'brk');
       phone(`📉 BREAKDOWN ${slotName(0)}`, `spot ${fmt(ltp)} crossed ${fmt(dn)}`, `brk:dn:${dn}`);
     }
     else if (brkFired.dn && ltp > dn * 1.0005) brkFired.dn = false;
@@ -5539,7 +5555,7 @@ function renderCommentary() {
         `price ↑ OI ↓ (writers buying back)${ltpTxt}`, `sc:${slotName(s)}`);
     }
     if (fast && !fastBefore[s]) {                   // high double = moving fast
-      beep(1320, 2, `${slotName(s)} is moving fast — candles 2× normal`);
+      beep(1320, 2, `${slotName(s)} is moving fast — candles 2× normal`, 'fast');
       phone(`⚡ MOVING FAST: ${slotName(s)}`, `candles ≥2× normal size${ltpTxt}`, `fast:${slotName(s)}`);
     }
     if (dead && !deadBefore[s]) {                   // low single = gone dead
@@ -5551,7 +5567,7 @@ function renderCommentary() {
       here; SPOT is never curtained, so it still sounds.
       */
       const willHide = s != 0 && cfState().on && cfState().dead;
-      if (!willHide) beep(330, 1, `${slotName(s)} has gone dead — candles 0.35× normal`);
+      if (!willHide) beep(330, 1, `${slotName(s)} has gone dead — candles 0.35× normal`, 'dead');
       else msg(`💤 ${slotName(s)} has gone dead — candles 0.35× normal, going behind the curtain`);
       phone(`💤 Dead chart: ${slotName(s)}`, `candles ≤0.35× normal size${ltpTxt}`, `dead:${slotName(s)}`);
     }
@@ -5746,7 +5762,7 @@ function llRevFire(slot, c, p1, again) {
   markHot(slot, 'rejected from bottom');
   const tag = again ? ' (still holding)' : '';
   msg(`🟢 BUY ALERT ${slotName(slot)} @ ${fmt(c.close)}: lower-low run ended — green candle closed ${fmt(p1.close)}, its low ${fmt(p1.low)} is holding${tag}`);
-  beep(1480, 2, `buy alert on ${slotName(slot)} — lower-low run ended`);
+  beep(1480, 2, `buy alert on ${slotName(slot)} — lower-low run ended`, 'runEnd');
   phone(`🟢 BUY ALERT ${slotName(slot)}`, `lower-low run ended @ ${fmt(c.close)}, green candle low ${fmt(p1.low)} holding${tag}`, `llrev:${slot}:${Date.now()}`);
 }
 
@@ -5783,7 +5799,7 @@ function connectWs() {
       if (exitsLoaded && !(a && a.closest && a.closest('.exNums'))) loadExits();
     }
     if (m.type == 'guard_mode') { guardArmed = false; fetchGuard(); }
-    if (m.type == 'trigger_fired') { msg(`⚡ trigger #${m.id} FIRED: ${m.action == 'exitall' ? 'EXIT ALL' : (m.action || 'buy').toUpperCase()} ${m.tradingsymbol} (spot crossed ${m.level})` + (m.warn ? ` — ⚠ over a warning: ${m.warn}` : '')); if (m.warn) beep(660, 2, `trigger fired over a warning: ${m.warn}`); refreshTriggers(); refreshPosition(); }
+    if (m.type == 'trigger_fired') { msg(`⚡ trigger #${m.id} FIRED: ${m.action == 'exitall' ? 'EXIT ALL' : (m.action || 'buy').toUpperCase()} ${m.tradingsymbol} (spot crossed ${m.level})` + (m.warn ? ` — ⚠ over a warning: ${m.warn}` : '')); if (m.warn) beep(660, 2, `trigger fired over a warning: ${m.warn}`, 'trig'); refreshTriggers(); refreshPosition(); }
     if (m.type == 'trigger_failed') { msg(`❌ trigger #${m.id} order failed: ${m.error}`); refreshTriggers(); }
     if (m.type == 'entry_risk') {
       // the stop is live now, so this is the real risk, not an estimate
@@ -5816,7 +5832,7 @@ function connectWs() {
         msg(`🧭 COIL RELEASED ${String(m.side || '').toUpperCase()} ${m.score}/${of}`
           + ` → ${m.tradingsymbol || ''} @ ${m.ltp} — stop ${m.stop} — ${m.verdict}`
           + (m.blockers && m.blockers.length ? ': ' + m.blockers.join(' | ') : ''));
-        beep(1180, 3, 'the coil has released');
+        beep(1180, 3, 'the coil has released', 'coil');
       } else if (m.event == 'order') {
         msg(`🧭 coil order on ${m.tradingsymbol}: ${m.action || ''} ${m.why || m.error || ''}`);
         refreshPosition();
@@ -5842,7 +5858,7 @@ function connectWs() {
         if (m.why) msg(`💡 why: ${m.why}`);
         if (m.confWhy) msg(`📊 confidence ${m.confidence != null ? m.confidence + '%' : 'unknown'} — ${m.confWhy}`);
         if (m.exit) msg(`🚪 exit: ${m.exit}`);
-        beep(880, 3, `autopilot bought ${m.tradingsymbol}`);
+        beep(880, 3, `autopilot bought ${m.tradingsymbol}`, 'auto');
         refreshPosition();
       } else if (m.action == 'would') {
         /*
@@ -5855,10 +5871,10 @@ function connectWs() {
         msg(`💤 autopilot is OFF — would have bought ${m.qty} ${m.tradingsymbol} @ ${m.price}`
           + ` (${m.setup || ''}, stop ${m.stop}`
           + (m.riskRs != null ? `, risk ₹${m.riskRs}` : '') + ')');
-        if (autoPilotOn()) beep(620, 2, `a setup was takeable on ${m.tradingsymbol}`);
+        if (autoPilotOn()) beep(620, 2, `a setup was takeable on ${m.tradingsymbol}`, 'setup');
       } else if (m.action == 'blocked') {
         msg(`⛔ autopilot refused ${m.tradingsymbol} (${m.setup || ''} was takeable) — ${m.why}`);
-        if (autoPilotOn()) beep(420, 1, `autopilot refused ${m.tradingsymbol}`);
+        if (autoPilotOn()) beep(420, 1, `autopilot refused ${m.tradingsymbol}`, 'setup');
       } else if (m.action == 'error') {
         msg(`❌ autopilot error on ${m.tradingsymbol}: ${m.why}`);
       }
@@ -5889,7 +5905,7 @@ function connectWs() {
       // the server raised a new question -- show it and make a noise
       lockAsks[m.token] = m;
       renderLockAsk();
-      beep(760, 2, 'the guard is asking about locking profit');
+      beep(760, 2, 'the guard is asking about locking profit', 'lockProfit');
     }
     if (m.type == 'green_trail') {
       msg(`\u{1F7E2} GREEN TRAIL ${m.tradingsymbol}: stop raised to ${m.stop}`
@@ -6889,7 +6905,7 @@ function renderNakedAlert(naked) {
   el.textContent = `⚠ NO RESTING SELL on ${naked.join(', ')} — position is unprotected (set a Target/SL or check the guard)`;
   el.style.display = 'block';
   if (naked.some(s => !nakedBefore.has(s))) {
-    beep(880, 1, `no resting sell on ${naked.join(', ')} — unprotected`);
+    beep(880, 1, `no resting sell on ${naked.join(', ')} — unprotected`, 'naked');
     for (const sym of naked.filter(x => !nakedBefore.has(x))) {
       // same key as the server's own 30s watch, so the phone gets it once
       phone(`⚠️ No reverse order: ${sym}`, 'position open with no resting SELL (target/SL). Check simpleGuard.', `naked:${sym}`);
@@ -6928,7 +6944,7 @@ function renderManualBar(positions, stale) {
   if (stale) { manualBefore = new Set(off.map(p => p.tradingsymbol)); return; }
   const fresh = off.filter(p => p.manual && !manualBefore.has(p.tradingsymbol));
   if (fresh.length) {
-    beep(880, 2, `a manual position is open: ${fresh.map(p => p.tradingsymbol).join(', ')}`);
+    beep(880, 2, `a manual position is open: ${fresh.map(p => p.tradingsymbol).join(', ')}`, 'manual');
     for (const p of fresh) {
       msg(`🖐 manual position seen: ${p.tradingsymbol} ×${p.quantity} @ ${fmt(p.entry)} — not on a chart, click it in the amber bar`);
       phone(`🖐 Manual position: ${p.tradingsymbol}`,
@@ -6994,43 +7010,67 @@ function audioBlocked() {
   return false;
 }
 /*
-SOUND IS FOR TWO THINGS ONLY (07/12/2026: "sound i need only on two
-occasions 1. short covering 2. when having position and when oi is
-increasing").
+EVERY SOUND HAS ITS OWN SWITCH (28/12/2026, asked for: "no alarm after day
+lock out. also configurable in sound alert bar. all sound alerts may be
+configurable there").
 
-The page had eighteen different beeps -- breakouts, fast candles, dead
-charts, autopilot buys and refusals, coil arm and release, guard on/off,
-triggers, naked positions. On a busy morning they ran into each other and
-stopped meaning anything, so a sound no longer made you look up.
+Each beep names a type from this table. The type's switch is in the SOUNDS
+panel of the sound bar, saved on the server (soundSettings.json) and carried
+to every open window with /api/lock, so all windows agree. A sound that is
+off is only quiet: the message line, the phone alert and the log still come.
 
-Now a beep has to name its tag, and only the two tags below make a noise.
-Everything else is unchanged on screen: the message line, the phone alert,
-the chart commentary and the colours all still fire. Only the speaker is
-quiet, and the reason still goes into the mic badge log marked "no sound",
-so nothing is hidden -- it is just not shouted.
-
-To let a new event make a sound, give it a tag and add that tag here.
+  on     the default. The ones that sounded before 28/12/2026 stay on, the
+         rest stay off until switched on.
+  always sounds even with TONE OFF or the chart not on the screen
+  pos    about a position you are holding right now: the day lock keeps
+         these unless "keep my open position sounds" is switched off
+  f, n   pitch and count for the test button
 */
-const SOUND_TAGS = {
-  sc:    'short covering — price up, OI down',
-  posOi: 'OI rising on a strike you are holding',
-  // 10/12/2026, asked for: "when a hidden chart comes live . make sound".
-  // A curtained chart is one you stopped watching, so the moment it is
-  // live again the speaker says so.
-  cfBack: 'a hidden chart is live again',
-  // 10/12/2026: a green candle closing with under 1% overlap with the
-  // candle before it. The reason is said on the chart as well.
-  ovl: 'green candle closed with almost no overlap',
-  // 10/12/2026, asked for: a warning while the index is range bound and an
-  // alarm the moment it breaks out of that range.
-  rng: 'the index broke out of its range',
-  // 14/12/2026: liquidity sweep, order block test, FVG test. These sound
-  // even when the chart is not on screen, on their own SMC switch.
-  smc: 'liquidity sweep / order block test / FVG test',
-  // 15/12/2026: a candle hit 10% after a long run of quiet ones
-  hot10: 'a 10% candle after a long silence',
+const SOUND_TYPES = {
+  stay:       { g: 'pos', on: true,  always: true, pos: true, f: 520,  n: 5, t: 'STAY / EXIT popup' },
+  autoExit:   { g: 'pos', on: false, always: true, pos: true, f: 700,  n: 3, t: 'Auto exit (3+ warnings for 30 s)' },
+  sellWarn:   { g: 'pos', on: false, always: true, pos: true, f: 520,  n: 4, t: 'Three or more sell warnings' },
+  naked:      { g: 'pos', on: false, always: true, pos: true, f: 880,  n: 1, t: 'No stop order on my position' },
+  manual:     { g: 'pos', on: false, always: true, pos: true, f: 880,  n: 2, t: 'Manual position is open' },
+  lockProfit: { g: 'pos', on: false, always: true, pos: true, f: 760,  n: 2, t: 'Guard asks to lock profit' },
+  posOi:      { g: 'pos', on: true,  pos: true, f: 990,  n: 3, t: 'OI rising on the strike I hold' },
+  dip:        { g: 'buy', on: true,  always: true, f: 1480, n: 4, t: 'Buy alert: dip snapped back' },
+  hot10:      { g: 'buy', on: true,  always: true, f: 1568, n: 4, t: '10% candle after a long silence' },
+  smc:        { g: 'buy', on: true,  always: true, f: 760,  n: 2, t: 'SMC: sweep, order block, FVG (SMC button must also be ON)' },
+  setup:      { g: 'buy', on: false, always: true, f: 1180, n: 2, t: 'Setup takeable or refused' },
+  coil:       { g: 'buy', on: false, always: true, f: 1180, n: 3, t: 'Coil armed or released' },
+  runEnd:     { g: 'buy', on: false, always: true, f: 1480, n: 2, t: 'Buy alert: lower-low run ended' },
+  nobuy:      { g: 'buy', on: false, always: true, f: 440,  n: 3, t: 'DO NOT BUY NOW popup' },
+  buyWarn:    { g: 'buy', on: false, always: true, f: 660,  n: 2, t: 'Warning on my buy click (SOS for impulsive)' },
+  sc:         { g: 'mkt', on: true,  f: 880,  n: 1, t: 'Short covering' },
+  ovl:        { g: 'mkt', on: true,  f: 1500, n: 3, t: 'Green candle with almost no overlap' },
+  rng:        { g: 'mkt', on: true,  f: 1800, n: 4, t: 'Index broke out of its range' },
+  cfBack:     { g: 'mkt', on: true,  f: 1320, n: 1, t: 'Hidden chart is live again' },
+  brk:        { g: 'mkt', on: false, f: 1320, n: 3, t: 'Spot crossed my level' },
+  fast:       { g: 'mkt', on: false, f: 1320, n: 2, t: 'Chart is moving fast' },
+  dead:       { g: 'mkt', on: false, f: 330,  n: 1, t: 'Chart has gone dead' },
+  trig:       { g: 'app', on: false, always: true, f: 1320, n: 3, t: 'My trigger fired over a warning' },
+  auto:       { g: 'app', on: false, always: true, f: 880,  n: 3, t: 'Autopilot bought, armed or off' },
+  target:     { g: 'app', on: false, always: true, f: 1320, n: 2, t: 'Target set or moved' },
+  guard:      { g: 'app', on: false, always: true, f: 880,  n: 2, t: 'Guard on or off' },
 };
-function soundAllowed(tag) { return !!(tag && SOUND_TAGS[tag]); }
+// what the server holds: { types: { sc: true, ... }, lockQuiet, lockKeepPos }
+let soundCfg = { types: {}, lockQuiet: true, lockKeepPos: true };
+let dayLocked = false;      // trade cap, loss break or rule guard stop, off /api/lock
+function soundOn(tag) {
+  const d = SOUND_TYPES[tag];
+  if (!d) return false;
+  const v = soundCfg.types[tag];
+  return typeof v == 'boolean' ? v : d.on;
+}
+// null = play it, else the word that goes in the log for why it was quiet
+function soundBlock(tag) {
+  const d = SOUND_TYPES[tag];
+  if (!d) return 'untyped';
+  if (!soundOn(tag)) return 'rule';
+  if (dayLocked && soundCfg.lockQuiet && !(d.pos && soundCfg.lockKeepPos)) return 'daylock';
+  return toneBlock(tag);
+}
 
 /*
 TONE SWITCH (14/12/2026, asked for: "tone shall come only when chart is in
@@ -7046,7 +7086,7 @@ let smcView = localStorage.getItem('smcView') != '0';
 function toneBlock(tag) {
   // SMC alerts have their own switch and sound on screen or off it
   if (tag == 'smc') return smcOn ? null : 'smcoff';
-  if (tag == 'hot10') return null;       // always sounds, tone switch or not
+  if (SOUND_TYPES[tag] && SOUND_TYPES[tag].always) return null;   // tone switch or not
   if (!toneOn) return 'switch';
   if (document.visibilityState != 'visible') return 'hidden';
   return null;
@@ -7054,14 +7094,17 @@ function toneBlock(tag) {
 
 function beep(freq, count, why, tag) {
   freq = freq || 880; count = count || 1;
-  // not one of the two: the reason is logged, the speaker stays shut
-  if (!soundAllowed(tag)) { beepWhy(why, 'rule'); return; }
-  { const tb = toneBlock(tag); if (tb) { beepWhy(why, tb); return; } }
+  // switched off or held: the reason is logged, the speaker stays shut
+  { const sb = soundBlock(tag); if (sb) { beepWhy(why, sb); return; } }
   // ask for the context BEFORE recording the reason: audio() resumes a
   // suspended context, so the badge reads the state the sound will actually
   // play on instead of the state a moment before it
   try { audio(); } catch (e) { }
   beepWhy(why);
+  playTone(freq, count);
+}
+// the bare sound, no rule and no log: beep() and the test buttons use it
+function playTone(freq, count) {
   try {
     const ctx = audio();
     if (!ctx) return;
@@ -7086,10 +7129,8 @@ morse: three short, three long, three short. Nothing else here sounds like
 it, so you know what it is before you read the screen.
 */
 function sosBeep(why, tag) {
-  // the two-occasion rule covers this one too: the impulse warning still
-  // shows on screen and still blocks the click, it just does not sound
-  if (!soundAllowed(tag)) { beepWhy(why, 'rule'); return; }
-  { const tb = toneBlock(tag); if (tb) { beepWhy(why, tb); return; } }
+  // its switch covers the sound only: the warning still shows on screen
+  { const sb = soundBlock(tag); if (sb) { beepWhy(why, sb); return; } }
   try { audio(); } catch (e) { }
   beepWhy(why);
   try {
@@ -7116,7 +7157,7 @@ function hasImpulse(list) {
 function warnBeep(list) {
   const codes = (list || []).map(w => w && (w.plain || w.msg || w.code)).filter(Boolean);
   const why = codes.length ? codes.slice(0, 2).join(' · ') : 'a warning on this buy';
-  if (hasImpulse(list)) sosBeep('impulsive click — ' + why); else beep(660, 2, why);
+  if (hasImpulse(list)) sosBeep('impulsive click — ' + why, 'buyWarn'); else beep(660, 2, why, 'buyWarn');
 }
 
 /*
@@ -8177,7 +8218,7 @@ function handled423(r, d, what, retry) {
   // the server's reading at the instant of the refusal beats the last poll
   if (d.autoRun) paintAutoRun(d.autoRun);
   msg('⛔ ' + (d.error || `${what} blocked`) + ` — ${autoRunText()}`);
-  if (hasImpulse(d.blockers)) { try { sosBeep('impulsive click \u2014 ' + (d.error || `${what} blocked`)); } catch (e) { } }
+  if (hasImpulse(d.blockers)) { try { sosBeep('impulsive click \u2014 ' + (d.error || `${what} blocked`), 'buyWarn'); } catch (e) { } }
   showBlockModal(what, d.blockers || null, d.confirm || null, retry);
   if (d.lock) applyLock(d.lock);
   refreshGate();
@@ -8407,6 +8448,8 @@ function applyLock(l) {
     lossLock = l.lossLock || null;
     if (lossLock && lossLock.hit) capLocked = true;   // every buy button goes dead
   }
+  dayLocked = capLocked || !!l.dayStopped;
+  if (l.sounds) applySounds(l.sounds);
   // canClear/clearWhy arrive from lockInfo(): whether an early clear is
   // even possible, and the net % that decided it
   lockClearWhy = l.locked
@@ -9325,7 +9368,9 @@ function paintBeepMic() {
   el.classList.toggle('fresh', Date.now() - beepFreshAt < 20000);
   el.classList.toggle('muted', !!last.silent);
   icon.textContent = last.silent ? '\u{1F507}' : '\u{1F399}';
-  const note = b => b.off == 'rule' ? ' — no sound: only short covering and OI rising on your position sound'
+  const note = b => b.off == 'rule' ? ' — no sound: switched off in SOUNDS'
+                 : b.off == 'daylock' ? ' — no sound: the day is locked'
+                 : b.off == 'untyped' ? ' — no sound: this one has no switch (please report)'
                  : b.off == 'switch' ? ' — no sound: tone switch is OFF'
                  : b.off == 'hidden' ? ' — no sound: chart was not on the screen'
                  : b.off == 'smcoff' ? ' — no sound: SMC switch is OFF'
@@ -9337,7 +9382,8 @@ function paintBeepMic() {
 }
 /*
 off = why there was no sound:
-  'rule'  the two-occasion rule silenced it. Logged, not shouted.
+  'rule'  its switch in the SOUNDS panel is off. Logged, not shouted.
+  'daylock' the day is locked out and the sounds are held.
   null    it was meant to sound; `silent` then says whether the browser
           was still holding the audio.
 */
@@ -9362,11 +9408,69 @@ function beepWhy(why, off) {
   msg(line);
   const el = document.getElementById('msg'); if (el && keep) el.textContent = keep;
 }
+/* THE SOUNDS PANEL: one switch per sound, drawn from SOUND_TYPES. A change is
+   posted to the server, which hands it to every window with /api/lock. */
+const SND_GROUPS = [['pos', 'My open position'], ['buy', 'Buying'], ['mkt', 'Market and charts'], ['app', 'App']];
+let sndSaving = 0;
+function applySounds(c) {
+  if (sndSaving) return;            // an older poll must not undo a click on its way
+  soundCfg = { types: c.types || {}, lockQuiet: c.lockQuiet !== false, lockKeepPos: c.lockKeepPos !== false };
+  paintSounds();
+}
+function paintSounds() {
+  const box = document.getElementById('sndSet');
+  if (!box) return;
+  if (!box.firstChild) {
+    const row = (k, t, test) => `<div class="sndR"><label><input type="checkbox" role="switch" id="snd-${k}" data-k="${k}"><span>${esc(t)}</span></label>`
+      + (test ? `<button type="button" data-test="${k}" title="hear this sound">test</button>` : '') + '</div>';
+    box.innerHTML = '<div class="sndH">After day lock out</div>'
+      + row('lockQuiet', 'No sound after the day is locked')
+      + row('lockKeepPos', 'But keep sounds for my open position')
+      + '<div class="sndN" id="sndState"></div>'
+      + SND_GROUPS.map(([g, name]) => `<div class="sndH">${name}</div>`
+        + (g == 'mkt' ? '<div class="sndN">These need TONE ON and the chart on the screen</div>' : '')
+        + Object.keys(SOUND_TYPES).filter(k => SOUND_TYPES[k].g == g)
+          .map(k => row(k, SOUND_TYPES[k].t + (k == 'posOi' ? ' (needs TONE ON)' : ''), true)).join('')).join('')
+      + '<div class="sndErr" id="sndErr"></div>';
+    box.onchange = e => {
+      const k = e.target.dataset.k; if (!k) return;
+      const v = e.target.checked;
+      if (v) { try { audio(); } catch (er) { } }
+      saveSound(k == 'lockQuiet' || k == 'lockKeepPos' ? { [k]: v } : { types: { [k]: v } });
+    };
+    box.onclick = e => {
+      const b = e.target.closest('[data-test]'); if (!b) return;
+      const d = SOUND_TYPES[b.dataset.test]; playTone(d.f, d.n);
+    };
+  }
+  for (const i of box.querySelectorAll('input[data-k]')) {
+    const k = i.dataset.k;
+    i.checked = k == 'lockQuiet' || k == 'lockKeepPos' ? soundCfg[k] : soundOn(k);
+  }
+  document.getElementById('snd-lockKeepPos').disabled = !soundCfg.lockQuiet;
+  document.getElementById('sndState').textContent = dayLocked
+    ? (soundCfg.lockQuiet ? 'Day is locked now: sounds are held' : 'Day is locked now: sounds still play') : 'Day is not locked now';
+}
+async function saveSound(patch) {
+  const err = document.getElementById('sndErr');
+  sndSaving++;
+  let got = null;
+  try {
+    const r = await fetch('/api/sounds', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(patch) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || r.status);
+    got = d; err.textContent = '';
+  } catch (e) { err.textContent = 'Not saved: ' + (e.message || e); }
+  sndSaving--;
+  if (got) applySounds(got); else paintSounds();   // a failed save puts the switch back
+}
 (function wireBeepMic() {
   const el = document.getElementById('beepMic');
   if (!el) return;
   el.onclick = e => {
-    if (e.target.closest('#beepLog')) return;    // reading the list is not a click on the badge
+    if (e.target.closest('#beepLog') || e.target.closest('#sndSet')) return;    // reading the list is not a click on the badge
+    if (e.target.closest('#sndBtn')) { el.classList.remove('open'); el.classList.toggle('sndopen'); paintSounds(); return; }
+    el.classList.remove('sndopen');
     if (e.target.closest('#smcSw')) {
       smcOn = !smcOn; localStorage.setItem('smcOn', smcOn ? '1' : '0');
       if (smcOn) { try { audio(); } catch (er) { } }
@@ -10103,7 +10207,7 @@ function rejOpen(p, high, ltp, dropPct, red) {
     ? `${p.tradingsymbol}: still red ${Math.round(red.age)}s after entry (entry ${fmt(p.entry)}, now ${fmt(ltp)}, ${dropPct.toFixed(1)}% down) and not recovering. Press STAY or it exits in ${sec}s. It asks again every 10s while it stays red.`
     : `${p.tradingsymbol}: fell ${dropPct.toFixed(1)}% in ${rejNum('rejSec', 4)}s (${fmt(high)} to ${fmt(ltp)}). Press STAY or it exits in ${sec}s. It asks again every 10s until the price recovers.`;
   document.getElementById('rejBox').style.display = 'block';
-  beep(520, 5, red ? `red start: ${p.tradingsymbol} still under entry` : `rejection: ${p.tradingsymbol} fell ${dropPct.toFixed(1)}% in seconds`, 'hot10');
+  beep(520, 5, red ? `red start: ${p.tradingsymbol} still under entry` : `rejection: ${p.tradingsymbol} fell ${dropPct.toFixed(1)}% in seconds`, 'stay');
   phone(red ? `RED START ${p.tradingsymbol}` : `REJECTION ${p.tradingsymbol}`,
     red ? `still under entry after ${Math.round(red.age)}s - STAY or exit` : `fell ${dropPct.toFixed(1)}% in ${rejNum('rejSec', 4)}s - STAY or exit`, 'rej:' + tk);
   document.getElementById('rejStay').onclick = red
@@ -10208,7 +10312,7 @@ function rejScan() {
       }
       markHot(slot, 'rejected dip');
       document.getElementById('buyAlert').style.display = 'block';
-      beep(1480, 4, `buy alert: ${o.tradingsymbol} dip snapped back`, 'hot10');
+      beep(1480, 4, `buy alert: ${o.tradingsymbol} dip snapped back`, 'dip');
       phone(`BUY ALERT ${o.tradingsymbol}`, `fell ${fall.toFixed(1)}% and snapped back`, 'ba:' + slot);
       setTimeout(() => { document.getElementById('buyAlert').style.display = 'none'; }, 30000);
     }
@@ -10924,8 +11028,8 @@ function onSetupAlert(a) {
   while (list.children.length > 40) list.lastElementChild.remove();
   setupSeen.add(a.at + a.tradingsymbol + a.kind);
   // only a takeable setup earns a loud beep; a blocked one gets a low single
-  if (a.verdict == 'TAKE') beep(1180, 2, `${a.kind} setup on ${a.tradingsymbol} is takeable`);
-  else beep(420, 1, `${a.kind} setup on ${a.tradingsymbol} was blocked`);
+  if (a.verdict == 'TAKE') beep(1180, 2, `${a.kind} setup on ${a.tradingsymbol} is takeable`, 'setup');
+  else beep(420, 1, `${a.kind} setup on ${a.tradingsymbol} was blocked`, 'setup');
   msg(`🔔 ${a.verdict} · ${a.kind} ${a.tradingsymbol} @ ${a.ltp}`
     + (a.rr != null ? ` — stop ${a.stop}, partial ${a.target}, ${a.rr}R` : '')
     + (a.verdict == 'BLOCKED' ? ' — ' + a.blockers.join(' | ') : ''));
@@ -11135,12 +11239,12 @@ function paintCoil(d) {
   front of the screen, and it has to stay quiet or it gets ignored.
   */
   const armedSide = d.armed ? d.armed.side : null;
-  if (armedSide && armedSide != coilArmedSide) { beep(760, 2, `the coil is armed ${armedSide}`); }
+  if (armedSide && armedSide != coilArmedSide) { beep(760, 2, `the coil is armed ${armedSide}`, 'coil'); }
   coilArmedSide = armedSide;
 
   if (d.armed && r && r.ok) {
     const nowMin = Math.floor(Date.now() / 60000);
-    if (nowMin - coilRelBeeped >= 3) { coilRelBeeped = nowMin; beep(1180, 3, 'the coil is released and the entry is open'); }
+    if (nowMin - coilRelBeeped >= 3) { coilRelBeeped = nowMin; beep(1180, 3, 'the coil is released and the entry is open', 'coil'); }
   }
 }
 
@@ -11527,7 +11631,7 @@ async function setArmed(on) {
     msg(on
       ? '🤖 AUTOPILOT ARMED — it will send real orders on a TAKE setup'
       : '💤 autopilot switched off — it keeps deciding, it just will not buy');
-    beep(on ? 880 : 420, on ? 3 : 1, on ? 'autopilot is armed' : 'autopilot is off');
+    beep(on ? 880 : 420, on ? 3 : 1, on ? 'autopilot is armed' : 'autopilot is off', 'auto');
   } catch (e) {
     msg(`⚠️ autopilot switch failed: ${e.message || e}`);
   }
@@ -11656,7 +11760,7 @@ async function setGuard(on) {
       ? '✅ GUARD ON — breach exit, trail, partial, lock, time stop and book target are live again'
       : '🛑 GUARD OFF — nothing exits by itself now. The resting exchange SL on each fill is the only stop.');
     beep(guardOn ? 880 : 420, guardOn ? 2 : 3,
-      guardOn ? 'the guard is back on' : 'the guard has been switched off — only the resting SL is left');
+      guardOn ? 'the guard is back on' : 'the guard has been switched off — only the resting SL is left', 'guard');
   } catch (e) { msg('❌ guard switch failed: ' + e); }
   fetchGuard();
 }
@@ -11730,7 +11834,7 @@ async function saveExitPct(id) {
     msg(d.mode == 'target'
       ? `🎯 target set to +${d.pct}% over the break-even — charges covered. The app fires the sell on touch.`
       : `🎯 target saved as +${d.pct}% over the break-even. It starts working when you switch to TARGET mode.`);
-    beep(1320, 2, `target set to ${d.pct}% net of charges`);
+    beep(1320, 2, `target set to ${d.pct}% net of charges`, 'target');
   } catch (e) { msg('❌ target % not saved: ' + e); }
 }
 async function fetchExitMode() {
@@ -11751,7 +11855,7 @@ async function setExitMode(mode) {
       ? `🎯 TARGET MODE — stop rests at the exchange, the app fires the sell at +${d.pct}% over the break-even (charges covered). Guard on.`
       : '🛡 SL MODE — resting stop only. No target is fired; the stop, a trail or your click closes the trade.');
     beep(mode == 'target' ? 1180 : 660, 2,
-      mode == 'target' ? 'target mode is on' : 'sl mode is on');
+      mode == 'target' ? 'target mode is on' : 'sl mode is on', 'target');
   } catch (e) { msg('❌ mode switch failed: ' + e); }
   fetchGuard();
 }
@@ -12127,7 +12231,7 @@ function dfScan() {
       : 'AUTO EXIT sent.';
     if (left <= 0 && !(Date.now() - (dfExitSent[tk] || 0) < 60000)) {
       dfExitSent[tk] = Date.now();
-      beep(700, 3, 'auto exit: 3+ warnings for 30 s');
+      beep(700, 3, 'auto exit: 3+ warnings for 30 s', 'autoExit');
       phone(`\u{1F6A8} AUTO EXIT \u00b7 ${worst.p.tradingsymbol}`, worst.w.slice(0, 3).join(' \u00b7 '), 'dfx:' + tk);
       doExit(worst.p.tradingsymbol);
     }
@@ -12150,7 +12254,7 @@ function dfScan() {
   };
   box.classList.add('on');
   if (first) {
-    beep(520, 4, 'three or more sell warnings on one position');
+    beep(520, 4, 'three or more sell warnings on one position', 'sellWarn');
     phone(`⚠ ${worst.w.length} WARNINGS · ${worst.p.tradingsymbol}`, worst.w.slice(0, 3).join(' · '), 'df:' + tok);
   }
 }
@@ -12451,7 +12555,7 @@ function nbScan() {
   // aside or minimised it stays silent; the beep comes when it is big
   if (key != nbOnKey || popBig) {
     nbOnKey = key;
-    if (!nbDocked) beep(440, 3, 'do not buy now');
+    if (!nbDocked) beep(440, 3, 'do not buy now', 'nobuy');
   }
 }
 setInterval(nbScan, 1000);
@@ -12828,7 +12932,7 @@ window.addEventListener('mouseup', async () => {
           paintExitMode(dd);
           msg(`🎯 target → ${od.price.toFixed(2)} = +${dd.pct}% over the break-even (charges covered).`
             + ` The app fires the sell on touch.`);
-          beep(1320, 2, `target moved to ${dd.pct}% net of charges`);
+          beep(1320, 2, `target moved to ${dd.pct}% net of charges`, 'target');
         }
         refreshPosition();
       }
@@ -13188,7 +13292,7 @@ async function sendFreeTarget(od, frac, label) {
     clearTgtChips(od.slot);
     msg(`✅ target ${d.action} at ${d.price} for ${d.qty}/${d.held}`
       + (d.stopCancelled ? ' — ⚠ the resting stop was cancelled, the breach level is the only stop now' : ''));
-    if (d.stopCancelled) beep(420, 2, 'the resting stop was cancelled for this target');
+    if (d.stopCancelled) beep(420, 2, 'the resting stop was cancelled for this target', 'target');
     refreshPosition();
   } catch (e) {
     msg('❌ target: ' + (e.message || e));

@@ -42,6 +42,7 @@ oiSignals.json
 regimeIndex.json
 setupAlerts.json
 setupLog.json
+soundSettings.json
 
 # paper trading: the mock book and every journal a mock run writes
 # (dataFile() in chartApp prefixes them so a paper run cannot touch the real ones)

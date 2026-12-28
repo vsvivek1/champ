@@ -2652,6 +2652,27 @@ function lossBreak(nt, stats) {
              hit: on && limit > 0 && pnl <= -limit };
 }
 
+/*
+THE SOUND SWITCHES (28/12/2026). One file for every window: the page posts a
+change to /api/sounds and gets the whole set back on every /api/lock read.
+Only what was changed is stored; the defaults live in SOUND_TYPES on the page.
+*/
+const SOUND_FILE = dataFile('soundSettings.json');
+function readSounds() {
+    let s = {};
+    try { s = JSON.parse(fs.readFileSync(SOUND_FILE, 'utf8')) || {}; } catch (e) { }
+    return { types: s.types || {}, lockQuiet: s.lockQuiet !== false, lockKeepPos: s.lockKeepPos !== false };
+}
+function writeSounds(patch) {
+    const s = readSounds();
+    for (const k of ['lockQuiet', 'lockKeepPos']) if (typeof patch[k] == 'boolean') s[k] = patch[k];
+    for (const [k, v] of Object.entries(patch.types || {})) {
+        if (/^[a-zA-Z0-9]{1,20}$/.test(k) && typeof v == 'boolean') s.types[k] = v;
+    }
+    fs.writeFileSync(SOUND_FILE, JSON.stringify(s, null, 2));
+    return s;
+}
+
 function lockInfo() {
     const left = Math.max(0, lockUntil - Date.now());
     const info = {
@@ -2701,6 +2722,10 @@ function lockInfo() {
             && (info.count.allDay != null ? info.count.allDay : info.count.trades) >= info.count.cap;
     } catch (e) { info.capLocked = false; }
     try { info.lossLock = lossBreak(); } catch (e) { info.lossLock = null; }
+    // the rule guard has stopped the day (cap, losses, 10:00 rule): the page
+    // uses it to hold its sounds. Entries are refused elsewhere, not by this.
+    try { info.dayStopped = !!(ruleGuard && ruleGuard.status().stopped); } catch (e) { info.dayStopped = false; }
+    info.sounds = readSounds();
     if (info.breakOn) {
         info.canClear = false;
         info.clearWhy = `compulsory ${BREAK_MIN} min break — ${info.breakSecondsLeft}s left, nothing opens it`;
@@ -11610,6 +11635,12 @@ async function main() {
     });
 
     app.get('/api/lock', (req, res) => res.json(lockInfo()));
+
+    app.get('/api/sounds', (req, res) => res.json(readSounds()));
+    app.post('/api/sounds', (req, res) => {
+        try { res.json(writeSounds(req.body || {})); }
+        catch (e) { res.status(500).json({ error: String(e.message || e) }); }
+    });
 
     // OI short-covering signal: settings, the log, and whether it actually pays
     app.get('/api/oiSignals', (req, res) => res.json(readOiCfg()));

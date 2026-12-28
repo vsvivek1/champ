@@ -1,5 +1,14 @@
 # Every case chartApp makes a sound (04/12/2026)
 
+## Switches (28/12/2026)
+
+- Sound bar, SOUNDS button: one switch and one test button for every sound (`SOUND_TYPES` in chartApp.html).
+- "No sound after the day is locked" is on by default. Locked = trade cap, loss break or rule guard stop.
+- "But keep sounds for my open position" is on by default, so a held position is not silent after the lock.
+- Saved in `soundSettings.json` by `POST /api/sounds`; every window gets it with `/api/lock` within 10 seconds.
+- TONE and SMC buttons still work, and are per window. Market sounds need TONE ON and the chart on the screen.
+- A quiet sound is still written in the log with the reason. Phone alerts are not changed.
+
 All sounds are made in the page (chartApp.html), by `beep(freq, count, why)`
 or `sosBeep(why)`. One AudioContext for the whole page. The browser keeps
 sound off until you click the page once; then the message line says so.
