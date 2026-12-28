@@ -1026,7 +1026,7 @@
                  --green:#0b8f6c; --red:#c62828; --accent:#1559d6; background:#f7f8fb; }
   body.lightui #review, body.lightui #analysis, body.lightui #pnlView, body.lightui #slwView,
   body.lightui #rulesView, body.lightui #theoryView, body.lightui #autoView, body.lightui #signalsView,
-  body.lightui #scanView, body.lightui #exitsView { background:rgba(247,248,251,.98); color:var(--text); }
+  body.lightui #scanView, body.lightui #exitsView, body.lightui #slView { background:rgba(247,248,251,.98); color:var(--text); }
   body.lightui #beepMic { color:#1b2330; }
   body.lightui #breakPop .bpMoney { color:#a31414; }
   body.lightui #breakPop .bpCap { color:#8a5a00; }
@@ -1071,11 +1071,11 @@
 
   /* ---- post-trade review: deliberately full-page and in the way. After a
      close you should be reading the verdict, not hunting the next entry. ---- */
-  #review, #analysis, #pnlView, #slwView, #rulesView, #theoryView, #autoView, #signalsView, #scanView, #exitsView {
+  #review, #analysis, #pnlView, #slwView, #rulesView, #theoryView, #autoView, #signalsView, #scanView, #exitsView, #slView {
             position:fixed; inset:0; top:36px; z-index:90; background:rgba(10,12,18,.97);
             overflow:auto; padding:18px 20px 40px; display:none; }
-  #review.open, #analysis.open, #pnlView.open, #slwView.open, #rulesView.open, #theoryView.open, #autoView.open, #signalsView.open, #scanView.open, #exitsView.open { display:block; }
-  #pnlView .rvClose, #slwView .rvClose, #rulesView .rvClose, #theoryView .rvClose, #autoView .rvClose, #signalsView .rvClose, #scanView .rvClose, #exitsView .rvClose { position:absolute; top:14px; right:16px; }
+  #review.open, #analysis.open, #pnlView.open, #slwView.open, #rulesView.open, #theoryView.open, #autoView.open, #signalsView.open, #scanView.open, #exitsView.open, #slView.open { display:block; }
+  #pnlView .rvClose, #slwView .rvClose, #rulesView .rvClose, #theoryView .rvClose, #autoView .rvClose, #signalsView .rvClose, #scanView .rvClose, #exitsView .rvClose, #slView .rvClose { position:absolute; top:14px; right:16px; }
   #signalsView .pane { display:block; max-width:1100px; }
   #pnlView table { max-width:760px; }
   #slwView table { max-width:1050px; }
@@ -1090,10 +1090,10 @@
   #scanBody td.sym, #scanBody th.sym { text-align:left; }
   #scanBody td.sym { cursor:pointer; color:var(--accent); }
   #scanBody td.sym:hover { text-decoration:underline; }
-  #pnlView .rvTop, #slwView .rvTop, #rulesView .rvTop, #theoryView .rvTop, #autoView .rvTop, #signalsView .rvTop, #scanView .rvTop, #exitsView .rvTop {
+  #pnlView .rvTop, #slwView .rvTop, #rulesView .rvTop, #theoryView .rvTop, #autoView .rvTop, #signalsView .rvTop, #scanView .rvTop, #exitsView .rvTop, #slView .rvTop {
             display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; margin-bottom:12px; }
-  #pnlView h2, #slwView h2, #rulesView h2, #theoryView h2, #autoView h2, #signalsView h2, #scanView h2, #exitsView h2 { font-size:19px; }
-  #pnlView .sub, #slwView .sub, #rulesView .sub, #theoryView .sub, #autoView .sub, #signalsView .sub, #scanView .sub, #exitsView .sub { color:var(--dim); font-size:12px; }
+  #pnlView h2, #slwView h2, #rulesView h2, #theoryView h2, #autoView h2, #signalsView h2, #scanView h2, #exitsView h2, #slView h2 { font-size:19px; }
+  #pnlView .sub, #slwView .sub, #rulesView .sub, #theoryView .sub, #autoView .sub, #signalsView .sub, #scanView .sub, #exitsView .sub, #slView .sub { color:var(--dim); font-size:12px; }
   #review .rvTop, #analysis .rvTop { display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; margin-bottom:12px; }
   #review h2, #analysis h2 { font-size:19px; }
   #review .big, #analysis .big { font-size:46px; font-weight:700; line-height:1.1; }
@@ -1553,18 +1553,19 @@
   .cm:empty::before { content:none; } /* no label while the strip waits for candles */
 
   /* THE EXIT BOARD -- every way a position can close, with its switch */
-  #exBoard { width:100%; border-collapse:collapse; font-size:13px; }
-  #exBoard th { text-align:left; padding:7px 9px; color:var(--dim); font-weight:600;
+  table.exBoard { width:100%; border-collapse:collapse; font-size:13px; }
+  table.exBoard th { text-align:left; padding:7px 9px; color:var(--dim); font-weight:600;
                 font-size:11px; text-transform:uppercase; letter-spacing:.04em;
                 border-bottom:1px solid var(--border); white-space:nowrap; }
-  #exBoard td { padding:9px; border-bottom:1px solid var(--border); vertical-align:top; }
-  #exBoard tr.off td { opacity:.5; }
-  #exBoard tr.fixed .exSw { cursor:default; }
-  #exBoard .exNo { color:var(--dim); font-variant-numeric:tabular-nums; width:22px; }
-  #exBoard .exName { font-weight:600; }
-  #exBoard .exSells { color:var(--amber); white-space:nowrap; }
-  #exBoard .exNote { color:var(--dim); font-size:11.5px; margin-top:3px; max-width:430px; line-height:1.45; }
-  #exBoard .exWhen { color:var(--text); max-width:300px; line-height:1.45; }
+  table.exBoard td { padding:9px; border-bottom:1px solid var(--border); vertical-align:top; }
+  table.exBoard tr.off td { opacity:.5; }
+  table.exBoard tr.fixed .exSw { cursor:default; }
+  table.exBoard th, table.exBoard td { text-align:left; }
+  table.exBoard .exNo { color:var(--dim); font-variant-numeric:tabular-nums; width:22px; }
+  table.exBoard .exName { font-weight:600; }
+  table.exBoard .exSells { color:var(--amber); white-space:nowrap; }
+  table.exBoard .exNote { color:var(--dim); font-size:11.5px; margin-top:3px; max-width:430px; line-height:1.45; }
+  table.exBoard .exWhen { color:var(--text); max-width:300px; line-height:1.45; }
   /* the switch itself */
   .exSw { display:inline-flex; align-items:center; gap:7px; cursor:pointer;
           border:none; background:none; padding:0; color:var(--text); font:inherit; }
@@ -1591,9 +1592,11 @@
                      border-radius:6px; padding:7px 13px; cursor:pointer; font:inherit; font-size:12.5px; }
   #exPresets .pbtn:hover { border-color:var(--accent); }
   #exPresets .pbtn b { display:block; font-size:11px; color:var(--dim); font-weight:400; margin-top:2px; }
-  #exMsg { font-size:12px; }
-  #exMsg.ok { color:var(--green); }
-  #exMsg.bad { color:var(--red); }
+  .exMsg { font-size:12px; }
+  .exMsg.ok { color:var(--green); }
+  .exMsg.bad { color:var(--red); }
+  #slFill { max-width:1100px; margin-bottom:16px; }
+  #slFill h3 { font-size:13px; margin-bottom:8px; }
 </style>
 </head>
 <body>
@@ -1615,6 +1618,7 @@
   <button class="ttab" id="tabReview">last trade</button>
   <button class="ttab" id="tabSlw">SL wide log</button>
   <span class="tsep"></span>
+  <button class="ttab" id="tabSl" title="every stop loss setting in one place">SL</button>
   <button class="ttab" id="tabExits">exits</button>
   <button class="ttab" id="tabRules">rules</button>
   <button class="ttab" id="tabTheory">theory</button>
@@ -1653,12 +1657,6 @@
        how much comes off at the resistance, and whether the stop trails
        itself or waits for the TRAIL button -->
   <label title="Sell part of the lot at the next resistance on the option's own chart. Untick = no partial, the whole lot rides to the stop. The % is the share of the lot that comes off at the level. One-lot positions never split either way. Applies to the NEXT fill.">partial at R <input type="checkbox" id="gPartialOn"> <input id="gPartialPct" type="number" step="5" min="5" max="95" style="width:44px">%</label>
-  <label title="auto = the stop climbs by itself once price clears a resistance by the clearance %. manual = the stop stays put until you press TRAIL ↑ on the position row (or drag the line). The TRAIL ↑ button works in both modes. Applies to the NEXT fill.">trail
-    <select id="gTrail" style="width:80px">
-      <option value="auto">auto</option>
-      <option value="manual">manual</option>
-    </select>
-  </label>
   <label title="Book the WHOLE position the moment it is up this % over entry, or this many rupees on the position — whichever hits first. Watched on every tick by the guard, sold through the normal exit path; the resting stop stays the only resting order. 0 in a box switches that test off. Applies to open and future positions the moment it is saved.">book
     <input type="checkbox" id="gBookOn">
     <input id="gBookPct" type="number" step="0.5" min="0" style="width:44px">% / ₹<input id="gBookRs" type="number" step="100" min="0" style="width:60px">
@@ -1955,7 +1953,8 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
 </div>
 
 <!-- 15/12/2026: REJECTION while holding. A drop of 5%+ inside 4 seconds on a
-     held option. STAY within 4 seconds or the position is exited. -->
+     held option. STAY in time or the position is exited. On/off and the wait
+     are in the SL tab. -->
 <div id="rejBox" role="alert" style="display:none;position:fixed;top:90px;left:50%;transform:translateX(-50%);z-index:420;background:#2b0a0e;border:4px solid #ff2d44;border-radius:10px;padding:22px 28px;min-width:520px;box-shadow:0 8px 30px rgba(0,0,0,.6);color:#ffd7db">
   <div id="rejHead" style="font-size:30px;font-weight:900;color:#ff6b78">REJECTION - STAY OR EXIT?</div>
   <div id="rejTxt" style="margin:10px 0;font-size:18px"></div>
@@ -2039,11 +2038,50 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
 
 <!-- RULES and THEORY used to be panel panes; same ids inside, so the CSS
      and the loaders did not move an inch. Only the wrapper is new. -->
+<!-- THE SL TAB, 28/12/2026: every stop loss setting in one place. The on fill
+     box came from auto run, the rows from the exit board, trail from the header. -->
+<div id="slView">
+  <button class="sec rvClose" id="slClose">✕ close (Esc)</button>
+  <div class="rvTop"><h2>Stop loss</h2>
+    <span class="sub">every stop loss setting — the switches are live</span>
+    <span class="exMsg"></span>
+    <button id="slRe" class="sec">reload</button></div>
+  <div class="acard" id="slFill"><h3>Where the stop sits on a new buy</h3>
+      <div class="orderctl">
+        <label title="On every BUY fill the guard rests an SL this far under entry. This is the FLOOR — the stop is never tighter than this. There is no resting target any more — the app takes the partial and trails the stop.">on fill: SL at −<input id="gSlPct" type="number" step="0.1" min="0.1" max="50" style="width:48px">%</label>
+        <label title="The widest the stop may ever sit. If the 3-candle low is further than this under entry, the stop is capped here AND the line the app watches moves to the same place, so one number still decides the exit. 0 switches the cap off and the low decides, however far it is.">max width −<input id="gSlMaxPct" type="number" step="1" min="0" max="100" style="width:48px">%</label>
+        <label title="Where the resting exchange SL goes on a BUY fill.
+breach = one tick under the frozen 3-candle low — the same line the per-tick watcher exits on, so the position carries exactly ONE stop. This is the fix for 29/10, where a frozen level of 9.25 and an 8%-capped SL at 10.30 were both live and the capped one won.
+support = a tick under the immediate clustered support, floor slPct.
+A stop too far for your rupee risk means cut the SIZE, not the stop — the quantity is cut first. The max-width box is only for the rare bar whose low no sane size fits under.
+flat = slPct below entry, nothing else.">stop:
+          <select id="gSlMode" style="width:148px">
+            <option value="breach">candle low − 1 tick</option>
+            <option value="level">support (fenced)</option>
+            <option value="pct">flat −SL%</option>
+          </select>
+        </label>
+        <label title="WHICH candle the stop hides under, in 'candle low' mode. Only the source of the level changes: the stop is still one tick under it, the max-width cap still applies, and the line the app watches is the same number, so the position carries exactly ONE stop.
+3 × 1-minute = the lowest low of the last three completed 1-minute candles (the old behaviour).
+3-minute = the low of the last completed 3-minute candle.
+hourly = the low of the last completed hourly candle. Early in the session, before any hourly candle has completed today, the level falls back to the 1-minute one — yesterday's candle is not a stop for today's premium.">candle:
+          <select id="gSlBasis" style="width:132px">
+            <option value="1m3">3 × 1-minute</option>
+            <option value="3m">3-minute</option>
+            <option value="1h">hourly</option>
+          </select>
+        </label>
+        <button id="gSave" class="sec">Save</button>
+      </div>
+  </div>
+  <div id="slBody"><div class="empty">reading the stops…</div></div>
+</div>
+
 <div id="exitsView">
   <button class="sec rvClose" id="exitsClose">✕ close (Esc)</button>
   <div class="rvTop"><h2>Exits</h2>
-    <span class="sub">every way an open position can be closed, in the order it is checked — the switches are live</span>
-    <span id="exMsg"></span>
+    <span class="sub">profit booking and the other ways a position closes — stop loss settings are in the SL tab</span>
+    <span class="exMsg"></span>
     <button id="exitsRe" class="sec">reload</button></div>
   <div id="exPresets"></div>
   <div id="exitsBody"><div class="empty">reading the exits…</div></div>
@@ -2145,34 +2183,8 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
        they never compete with the live bands above. -->
   <section class="acard" id="acSet">
   <details class="pset">
-    <summary>settings — stop on fill · OI entry · setup alerts</summary>
+    <summary>settings — OI entry · setup alerts</summary>
     <div class="inner">
-      <div class="orderctl">
-        <label title="On every BUY fill the guard rests an SL this far under entry. This is the FLOOR — the stop is never tighter than this. There is no resting target any more — the app takes the partial and trails the stop.">on fill: SL at −<input id="gSlPct" type="number" step="0.1" min="0.1" max="50" style="width:48px">%</label>
-        <label title="The widest the stop may ever sit. If the 3-candle low is further than this under entry, the stop is capped here AND the line the app watches moves to the same place, so one number still decides the exit. 0 switches the cap off and the low decides, however far it is.">max width −<input id="gSlMaxPct" type="number" step="1" min="0" max="100" style="width:48px">%</label>
-        <label title="Where the resting exchange SL goes on a BUY fill.
-breach = one tick under the frozen 3-candle low — the same line the per-tick watcher exits on, so the position carries exactly ONE stop. This is the fix for 29/10, where a frozen level of 9.25 and an 8%-capped SL at 10.30 were both live and the capped one won.
-support = a tick under the immediate clustered support, floor slPct.
-A stop too far for your rupee risk means cut the SIZE, not the stop — the quantity is cut first. The max-width box is only for the rare bar whose low no sane size fits under.
-flat = slPct below entry, nothing else.">stop:
-          <select id="gSlMode" style="width:148px">
-            <option value="breach">candle low − 1 tick</option>
-            <option value="level">support (fenced)</option>
-            <option value="pct">flat −SL%</option>
-          </select>
-        </label>
-        <label title="WHICH candle the stop hides under, in 'candle low' mode. Only the source of the level changes: the stop is still one tick under it, the max-width cap still applies, and the line the app watches is the same number, so the position carries exactly ONE stop.
-3 × 1-minute = the lowest low of the last three completed 1-minute candles (the old behaviour).
-3-minute = the low of the last completed 3-minute candle.
-hourly = the low of the last completed hourly candle. Early in the session, before any hourly candle has completed today, the level falls back to the 1-minute one — yesterday's candle is not a stop for today's premium.">candle:
-          <select id="gSlBasis" style="width:132px">
-            <option value="1m3">3 × 1-minute</option>
-            <option value="3m">3-minute</option>
-            <option value="1h">hourly</option>
-          </select>
-        </label>
-        <button id="gSave" class="sec">Save</button>
-      </div>
       <div class="sechd">SETUP ALERTS</div>
       <div class="orderctl">
         <label title="watch the charted strikes for break setups"><input id="suEnabled" type="checkbox"> on</label>
@@ -3667,6 +3679,8 @@ const CS_PANES = [
   { key: 'slw',      sel: '#slwView',     label: 'SL wide',    view: true, tab: 'tabSlw',
     title: 'the SL wide log — every stop the cap had to pull in', load: () => openSlw() },
 
+  { key: 'sl',       sel: '#slView',      label: 'SL',         view: true, tab: 'tabSl',
+    title: 'every stop loss setting, and the STAY or EXIT popup', load: () => openSl() },
   { key: 'exits',    sel: '#exitsView',   label: 'exits',      view: true, tab: 'tabExits',
     title: 'the exit board — every way an open position can close', load: () => openExits() },
   { key: 'rules',    sel: '#rulesView',   label: 'rules',      view: true, tab: 'tabRules',
@@ -3678,7 +3692,7 @@ const CS_PANES = [
     title: 'the rest of the top bar: auto run chip, light/dark' },
 ];
 // a thin line on the rail before these tabs, to group the desk / the record / the book
-const CS_GAP_BEFORE = { alerts: 1, exits: 1, tabs: 1 };
+const CS_GAP_BEFORE = { alerts: 1, sl: 1, tabs: 1 };
 
 const csByKey = {};
 const csByTab = {};
@@ -5763,6 +5777,11 @@ function connectWs() {
     }
     if (m.type == 'order_update') refreshPosition();
     // another tab (or the server) switched the guard -- repaint the header switch at once
+    if (m.type == 'guard_settings') {
+      guardSync();
+      const a = document.activeElement;
+      if (exitsLoaded && !(a && a.closest && a.closest('.exNums'))) loadExits();
+    }
     if (m.type == 'guard_mode') { guardArmed = false; fetchGuard(); }
     if (m.type == 'trigger_fired') { msg(`⚡ trigger #${m.id} FIRED: ${m.action == 'exitall' ? 'EXIT ALL' : (m.action || 'buy').toUpperCase()} ${m.tradingsymbol} (spot crossed ${m.level})` + (m.warn ? ` — ⚠ over a warning: ${m.warn}` : '')); if (m.warn) beep(660, 2, `trigger fired over a warning: ${m.warn}`); refreshTriggers(); refreshPosition(); }
     if (m.type == 'trigger_failed') { msg(`❌ trigger #${m.id} order failed: ${m.error}`); refreshTriggers(); }
@@ -8647,7 +8666,7 @@ function anaHtml(a, failedOnly) {
 
 const TOP_TABS = { floor: 'tabFloor', auto: 'tabAuto', signals: 'tabSignals', scan: 'tabScan',
                    analysis: 'tabAna', failed: 'tabFail', pnl: 'tabPnl',
-                   review: 'tabReview', slw: 'tabSlw', exits: 'tabExits',
+                   review: 'tabReview', slw: 'tabSlw', sl: 'tabSl', exits: 'tabExits',
                    rules: 'tabRules', theory: 'tabTheory' };
 function setTopTab(which) {
     for (const [k, id] of Object.entries(TOP_TABS))
@@ -8656,7 +8675,7 @@ function setTopTab(which) {
 
 // one reading view at a time: whatever is open goes before the next opens
 function hideViews() {
-    for (const id of ['analysis', 'review', 'pnlView', 'slwView', 'exitsView', 'rulesView', 'theoryView', 'autoView', 'signalsView', 'scanView'])
+    for (const id of ['analysis', 'review', 'pnlView', 'slwView', 'slView', 'exitsView', 'rulesView', 'theoryView', 'autoView', 'signalsView', 'scanView'])
         document.getElementById(id).classList.remove('open');
 }
 
@@ -8674,10 +8693,11 @@ re-reads the whole board from the reply -- so a change that the server
 rejects or clamps shows the server's value, not the click.
 ------------------------------------------------------------------ */
 function exMsg(text, cls) {
-  const el = document.getElementById('exMsg');
-  el.textContent = text || '';
-  el.className = cls || '';
-  if (text && cls == 'ok') setTimeout(() => { if (el.textContent == text) { el.textContent = ''; el.className = ''; } }, 2500);
+  for (const el of document.querySelectorAll('.exMsg')) {     // the SL tab and the exits tab
+    el.textContent = text || '';
+    el.className = 'exMsg ' + (cls || '');
+    if (text && cls == 'ok') setTimeout(() => { if (el.textContent == text) { el.textContent = ''; el.className = 'exMsg'; } }, 2500);
+  }
 }
 
 // which POST owns each key, so one writer can serve both files
@@ -8692,6 +8712,7 @@ async function exSave(where, body) {
     if (!r.ok) { exMsg(j.error || 'refused', 'bad'); await loadExits(); return false; }
     exMsg('saved — applies to the next tick', 'ok');
     await loadExits();
+    if (where != 'noTrade') guardSync();   // the chips, the popup and the on fill box follow
     return true;
   } catch (e) {
     exMsg(String(e.message || e), 'bad');
@@ -8699,17 +8720,17 @@ async function exSave(where, body) {
   }
 }
 
-function exitRowHtml(x) {
+function exitRowHtml(x, i) {
   const cls = [x.on ? '' : 'off', x.fixed ? 'fixed' : ''].filter(Boolean).join(' ');
   // a fixed row still shows its state, but the switch cannot be clicked
   const sw = x.fixed
     ? `<span class="exSw locked ${x.on ? 'on' : ''}" title="no switch, by design"><i></i><b>${x.on ? 'ON' : 'OFF'}</b></span>`
     : `<button class="exSw ${x.on ? 'on' : ''}" data-ex="${x.id}" data-where="${x.where || ''}" data-on="${x.on ? 1 : 0}"><i></i><b>${x.on ? 'ON' : 'OFF'}</b></button>`;
   const nums = (x.num || []).map(n =>
-    `<label>${n.unit} <input type="number" step="any" min="0" max="${n.max}" value="${n.v}"
+    `<label>${n.unit} <input type="number" step="any" min="${n.min || 0}" max="${n.max}" value="${n.v}"
        data-numk="${n.k}" data-where="${x.where || 'guardSettings'}"></label>`).join('');
   return `<tr class="${cls}">
-    <td class="exNo">${x.order}</td>
+    <td class="exNo">${i + 1}</td>
     <td><div class="exName">${x.name}</div>
         <div class="exNote">${x.note || ''}</div>
         ${nums ? `<div class="exNums">${nums}</div>` : ''}</td>
@@ -8741,45 +8762,65 @@ function exPresetsHtml() {
 }
 
 let exitsLoaded = false;
+const exTable = rows => `<table class="exBoard"><thead><tr>
+    <th></th><th>exit</th><th>sells</th><th>fires when</th><th>switch</th>
+  </tr></thead><tbody>${rows.map(exitRowHtml).join('')}</tbody></table>`;
+// one read fills both tabs: rows marked tab 'sl' go to SL, the rest to exits
 async function loadExits() {
-  const body = document.getElementById('exitsBody');
+  const body = document.getElementById('exitsBody'), slBody = document.getElementById('slBody');
   try {
     const d = await (await fetch('/api/exits')).json();
-    if (d.error) { body.innerHTML = `<div class="empty">${d.error}</div>`; return; }
+    if (d.error) { body.innerHTML = slBody.innerHTML = `<div class="empty">${d.error}</div>`; return; }
     const s = d.settings;
     // the one-line warning that caught us on 30/11: nothing books the win
     const orphan = s.bookTarget !== true && s.trail !== true;
+    slBody.innerHTML = exTable(d.exits.filter(x => x.tab == 'sl'))
+      + `<div class="sub" style="margin-top:12px">The resting SL at the exchange is the only one
+         that works if this app is dead. All others need it alive.</div>`;
     body.innerHTML =
       (orphan ? `<div class="hd" style="color:var(--red); margin-bottom:12px">
           Book target is OFF and trail is OFF — no exit takes a profit. A winner can only
           leave through the stop, the time stop or your own hand.</div>` : '')
-      + `<table id="exBoard"><thead><tr>
-            <th></th><th>exit</th><th>sells</th><th>fires when</th><th>switch</th>
-         </tr></thead><tbody>`
-      + d.exits.map(exitRowHtml).join('')
-      + `</tbody></table>
-         <div class="sub" style="margin-top:12px">Rows 1–7 need this app alive. Row 8 is the
-         only one that survives the app dying. Rows 10–11 are yours, not the guard's.</div>`;
+      + exTable(d.exits.filter(x => x.tab != 'sl'))
+      + `<div class="sub" style="margin-top:12px">All of these need this app alive.
+         Stop loss settings are in the SL tab.</div>`;
 
-    for (const b of body.querySelectorAll('button.exSw')) {
-      b.onclick = () => exSave(b.dataset.where || 'guardSettings',
-                              { [b.dataset.ex]: b.dataset.on != '1' });
-    }
-    // commit a number on blur or Enter, never on every keystroke
-    for (const i of body.querySelectorAll('.exNums input')) {
-      const send = () => {
-        const v = Number(i.value);
-        if (!isFinite(v) || v < 0) { exMsg(`${i.dataset.numk} must be a number ≥ 0`, 'bad'); return; }
-        exSave(i.dataset.where, { [i.dataset.numk]: v });
-      };
-      i.onchange = send;
-      i.onkeydown = e => { if (e.key == 'Enter') { e.preventDefault(); i.blur(); } };
+    for (const box of [body, slBody]) {
+      for (const b of box.querySelectorAll('button.exSw')) {
+        b.onclick = () => exSave(b.dataset.where || 'guardSettings',
+                                { [b.dataset.ex]: b.dataset.on != '1' });
+      }
+      // commit a number on blur or Enter, never on every keystroke
+      for (const i of box.querySelectorAll('.exNums input')) {
+        i.onchange = () => {
+          const v = Number(i.value);
+          if (i.value.trim() == '' || !isFinite(v) || v < 0) { exMsg(`${i.dataset.numk} must be a number ≥ 0`, 'bad'); return; }
+          exSave(i.dataset.where, { [i.dataset.numk]: v });
+        };
+        i.onkeydown = e => { if (e.key == 'Enter') { e.preventDefault(); i.blur(); } };
+      }
     }
     exitsLoaded = true;
   } catch (e) {
-    body.innerHTML = `<div class="empty">could not read the exits: ${e.message || e}</div>`;
+    body.innerHTML = slBody.innerHTML = `<div class="empty">could not read the exits: ${e.message || e}</div>`;
   }
 }
+
+// settings changed, here or in another window: everything that shows them re-reads
+function guardSync() {
+  gtRead(); ctRead(); stayRead();
+  const a = document.activeElement;
+  if (!(a && a.closest && a.closest('#slFill'))) fetchGuardSettings();   // never over a number being typed
+}
+
+function openSl() {
+  hideViews();
+  document.getElementById('slView').classList.add('open');
+  setTopTab('sl');
+  fetchGuardSettings();
+  loadExits();
+}
+function closeSl() { document.getElementById('slView').classList.remove('open'); setTopTab('floor'); }
 
 function openExits() {
   hideViews();
@@ -8985,6 +9026,9 @@ document.getElementById('tabFail').onclick = () => openAna(true);
 document.getElementById('tabPnl').onclick = openPnl;
 document.getElementById('tabReview').onclick = () => openReview(null);
 document.getElementById('tabSlw').onclick = openSlw;
+document.getElementById('tabSl').onclick = openSl;
+document.getElementById('slClose').onclick = closeSl;
+document.getElementById('slRe').onclick = () => { fetchGuardSettings(); loadExits(); };
 document.getElementById('tabExits').onclick = openExits;
 document.getElementById('tabRules').onclick = openRules;
 document.getElementById('tabTheory').onclick = openTheory;
@@ -9002,6 +9046,7 @@ document.addEventListener('keydown', e => {
   if (document.getElementById('analysis').classList.contains('open')) closeAna();
   if (document.getElementById('pnlView').classList.contains('open')) closePnl();
   if (document.getElementById('slwView').classList.contains('open')) closeSlw();
+  if (document.getElementById('slView').classList.contains('open')) closeSl();
   if (document.getElementById('exitsView').classList.contains('open')) closeExits();
   if (document.getElementById('rulesView').classList.contains('open')) closeRules();
   if (document.getElementById('theoryView').classList.contains('open')) closeTheory();
@@ -10013,8 +10058,23 @@ has already come back up over half of that fall, the BUY ALERT opens with an
 alarm and the quick buy buttons. It ignores the DO NOT BUY vetoes, but it
 never buys by itself.
 
-Tune from the console: localStorage.rejPct / rejSec / rejStaySec.
+The held-position popup (this and RED START) is set in the SL tab, 28/12/2026:
+on/off, seconds to wait for STAY, % fall, seconds red. Saved on the server, so
+every window agrees. OFF does not touch the BUY ALERT, which keeps its own
+localStorage.rejPct / rejSec.
 */
+let stay = { on: true, sec: 4, pct: 5, red: 10 };
+async function stayRead() {
+  try {
+    const g = await (await fetch(BASE + '/api/guardSettings')).json();
+    if (g.error || g.stayAskSec == null) return;
+    stay = { on: g.stayAsk !== false, sec: g.stayAskSec, pct: g.stayAskPct, red: g.stayRedSec };
+  } catch (e) { return; }
+  if (!stay.on) {                       // switched off: an open box must not exit
+    if (rejOn) rejClose();
+    for (const k of Object.keys(rejHold)) delete rejHold[k];
+  }
+}
 const tkBuf = {};
 function tkBufPush(tok, ltp) {
   const a = tkBuf[tok] || (tkBuf[tok] = []);
@@ -10031,7 +10091,7 @@ function rejClose() {
   clearInterval(rejTimer); rejTimer = null; rejOn = null;
 }
 function rejOpen(p, high, ltp, dropPct, red) {
-  const sec = rejNum('rejStaySec', 4);
+  const sec = stay.sec;
   const tk = Number(p.token);
   rejOn = { tk, sym: p.tradingsymbol, until: Date.now() + sec * 1000 };
   document.getElementById('rejHead').textContent = red ? 'RED START - STAY OR EXIT?' : 'REJECTION - STAY OR EXIT?';
@@ -10060,13 +10120,13 @@ entry 10 seconds after the fill, and not rising, opens the same STAY / EXIT
 box. STAY: wait 10s, ask again if it is still red. No STAY in 4s: exit.
 The first time it goes green the watch ends for that position.
 Only positions filled in the last 60s are watched, so a page reload does not
-start it on an old trade. Tune: localStorage.redSec (10).
+start it on an old trade. The seconds are set in the SL tab.
 */
 const redSeen = {};     // token -> fill time (ms) of the position being watched
 const redNext = {};     // token -> when to check / ask next
 const redDone = {};     // token -> true once it went green (or was too old)
 function redScan(now) {
-  const wait = rejNum('redSec', 10);
+  const wait = stay.red;
   for (const p of (livePositions || [])) {
     if (!(p.quantity > 0) || !(p.entry > 0)) continue;
     const tk = Number(p.token);
@@ -10097,9 +10157,9 @@ function rejScan() {
   const now = Date.now();
   for (const k of Object.keys(rejHold)) if (!(livePositions || []).some(p => Number(p.token) == Number(k) && p.quantity > 0)) delete rejHold[k];
   for (const k of Object.keys(redSeen)) if (!(livePositions || []).some(p => Number(p.token) == Number(k) && p.quantity > 0)) { delete redSeen[k]; delete redNext[k]; delete redDone[k]; }
-  if (!rejOn) redScan(now);
+  if (stay.on && !rejOn) redScan(now);
   // 1. a held position that has been rejected
-  if (!rejOn) {
+  if (stay.on && !rejOn) {
     for (const p of (livePositions || [])) {
       if (!(p.quantity > 0)) continue;
       const tk = Number(p.token);
@@ -10109,14 +10169,14 @@ function rejScan() {
       if (rejHold[tk] != null) {
         const last = ltpByToken[tk];
         const dropHold = rejHold[tk] > 0 && last > 0 ? (rejHold[tk] - last) / rejHold[tk] * 100 : 0;
-        if (dropHold >= pct) { rejOpen(p, rejHold[tk], last, dropHold); break; }
+        if (dropHold >= stay.pct) { rejOpen(p, rejHold[tk], last, dropHold); break; }
         delete rejHold[tk];            // recovered: the rejection has cleared
       }
       const a = (tkBuf[tk] || []).filter(x => now - x[0] <= sec * 1000);
       if (a.length < 2) continue;
       const high = Math.max(...a.map(x => x[1])), ltp = a[a.length - 1][1];
       const drop = high > 0 ? (high - ltp) / high * 100 : 0;
-      if (drop >= pct) { rejCool[tk] = now + 30000; rejOpen(p, high, ltp, drop); break; }
+      if (drop >= stay.pct) { rejCool[tk] = now + 30000; rejOpen(p, high, ltp, drop); break; }
     }
   }
   // 2. a dip that snapped back, on the charted CE / PE
@@ -10151,6 +10211,8 @@ function rejScan() {
   }
 }
 setInterval(rejScan, 500);
+stayRead();
+setInterval(stayRead, 15000);
 
 /* THE CANDLE TRAIL SWITCH: same idea as G-TRAIL, setting candleTrail on the server. */
 let ctOn = null;
@@ -10405,7 +10467,6 @@ async function fetchGuardSettings() {
     document.getElementById('gPartialOn').checked = s.partialPct > 0;
     if (s.partialPct > 0) document.getElementById('gPartialPct').value = s.partialPct;
     else if (!document.getElementById('gPartialPct').value) document.getElementById('gPartialPct').value = 50;
-    document.getElementById('gTrail').value = s.trail === false ? 'manual' : 'auto';
     document.getElementById('gBookOn').checked = s.bookTarget === true;
     if (s.bookTargetPct != null) document.getElementById('gBookPct').value = s.bookTargetPct;
     if (s.bookTargetRs != null) document.getElementById('gBookRs').value = s.bookTargetRs;
@@ -10418,14 +10479,12 @@ document.getElementById('gSave').onclick = async () => {
     slPct: parseFloat(document.getElementById('gSlPct').value),
     slMaxPct: parseFloat(document.getElementById('gSlMaxPct').value),
     slMode: document.getElementById('gSlMode').value,
-    slBasis: document.getElementById('gSlBasis').value,
-    // unticked = 0 = no partial; the % box keeps its number for when it comes back on
-    partialPct: document.getElementById('gPartialOn').checked ? parseFloat(document.getElementById('gPartialPct').value) : 0,
-    trail: document.getElementById('gTrail').value == 'auto'
-  };
+    slBasis: document.getElementById('gSlBasis').value
+  };   // only its own keys: partial and trail have their own switches
   const r = await fetch(BASE+'/api/guardSettings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const d = await r.json();
   if (!d.error) { guardCfg = d; updateTgtHint(); }
+  exMsg(d.error || 'saved — applies to the next fill', d.error ? 'bad' : 'ok');
   msg(d.error ? ('❌ ' + d.error)
     : `✅ on fill: stop = ${d.slMode == 'breach' ? `the ${d.basisLabel || '3-candle low'} − 1 tick`
         : d.slMode == 'level' ? `a tick under the support, floor -${d.slPct}%`
@@ -10434,7 +10493,7 @@ document.getElementById('gSave').onclick = async () => {
       + `${d.partialPct > 0 ? `, ${d.partialPct}% off at the resistance` : ', no partial'}`
       + `, trail ${d.trail === false ? 'MANUAL (use the TRAIL button)' : 'auto'} — applies to the next fill`);
 };
-/* The partial and trail knobs live in the HEADER, above the charts, and
+/* The partial and book-target knobs live in the HEADER, above the charts, and
    save themselves the moment they change -- a knob up there with a Save
    button buried in a folded panel would be a lie waiting to happen. */
 async function patchGuard(body, say) {
@@ -10455,9 +10514,6 @@ document.getElementById('gPartialOn').onchange = () => patchGuard(partialBody(),
 document.getElementById('gPartialPct').onchange = () => {
   if (document.getElementById('gPartialOn').checked) patchGuard(partialBody(), sayPartial);
 };
-document.getElementById('gTrail').onchange = () => patchGuard(
-  { trail: document.getElementById('gTrail').value == 'auto' },
-  d => d.trail === false ? 'trail MANUAL — move the stop with the TRAIL ↑ button' : 'trail AUTO — the stop climbs cleared resistances itself');
 /* the book-target knob: whole lot off at +% over entry or +₹ on the
    position, whichever touches first. Saves itself like partial/trail. */
 const bookBody = () => ({

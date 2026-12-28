@@ -1,5 +1,23 @@
 # Every way a position gets closed, and the two setting profiles
 
+## Where to change them (28/12/2026)
+
+- **SL tab**: every stop loss setting. On-fill stop, trail, G-TRAIL, C-TRAIL,
+  profit lock, ask to lock, both time stops, breach and the resting SL.
+- **exits tab**: partial, book target, hard enforce, trigger lines, your hands.
+- `/api/exits` gives each row a `tab` (`sl` or `exits`); the page only sorts by it.
+- **STAY or EXIT popup** (rejection and red start) is the first row of the SL tab:
+
+| Key | Default | Means |
+|---|---|---|
+| `stayAsk` | true | false = no popup, and no exit by it |
+| `stayAskSec` | 4 | seconds it waits for STAY, then exits (1-60) |
+| `stayAskPct` | 5 | % fall in 4 seconds that opens it (1-50) |
+| `stayRedSec` | 10 | seconds after the fill before a red start is asked about (1-60) |
+
+The check runs in the open page. The numbers are on the server, and a save
+reaches every open window at once. BUY ALERT is separate and stays on.
+
 ## Part 1 — all exits, in the order they are checked
 
 Every price tick on an open position runs this list top to bottom

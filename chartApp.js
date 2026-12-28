@@ -1678,6 +1678,18 @@ const GUARD_DEFAULTS = {
     */
     candleTrail: false,
     /*
+    STAY OR EXIT POPUP (28/12/2026, asked for: "this also shall be togglable
+    along with time of waiting"). The page watches the held position; these
+    numbers live here so every open window runs on the same ones.
+    stayAsk false = no popup and no exit by it. stayAskSec = how long it waits
+    for STAY before it exits. stayAskPct = the fall inside 4 seconds that opens
+    it. stayRedSec = seconds after the fill before a red start is asked about.
+    */
+    stayAsk: true,
+    stayAskSec: 4,
+    stayAskPct: 5,
+    stayRedSec: 10,
+    /*
     PROFIT LOCK (21/12/2026, the user's words: "if its more than 30% profit
     trail sl to 20%"). Gain over profitLockAt %: the stop goes to entry +
     profitLockTo %. Then ("each 20 % then up , 10 % sl trail") every further
@@ -1854,6 +1866,8 @@ What to place on a BUY fill -- editable from the dashboard, stored in
 guardSettings.json. Read fresh at every placement so a change applies to
 the NEXT fill with no restart.
 */
+// the STAY / EXIT popup's numbers: lowest and highest allowed
+const STAY_LIMITS = { stayAskSec: [1, 60], stayAskPct: [1, 50], stayRedSec: [1, 60] };
 function readGuardSettings() {
     const def = { ...GUARD_DEFAULTS };
     try {
@@ -1881,6 +1895,8 @@ function readGuardSettings() {
             s.profitLockAt = def.profitLockAt; s.profitLockTo = def.profitLockTo;
         }
         if (!(s.profitLockStep >= 0 && s.profitLockStep <= 500)) s.profitLockStep = def.profitLockStep;
+        s.stayAsk = s.stayAsk !== false;
+        for (const [k, [lo, hi]] of Object.entries(STAY_LIMITS)) if (!(s[k] >= lo && s[k] <= hi)) s[k] = def[k];
         s.timeStop = s.timeStop !== false;
         s.timeStop1On = s.timeStop1On !== false;
         s.bookTarget = s.bookTarget === true;
@@ -10799,6 +10815,19 @@ async function main() {
         if (req.body && req.body.lockAsk != null) s.lockAsk = !!req.body.lockAsk;
         if (req.body && req.body.greenTrail != null) s.greenTrail = !!req.body.greenTrail;
         if (req.body && req.body.candleTrail != null) s.candleTrail = !!req.body.candleTrail;
+        for (const k of ['greenTrailPct', 'greenTrailRoomPct']) {
+            if (!(req.body && req.body[k] != null)) continue;
+            const v = Number(req.body[k]), lo = k == 'greenTrailPct' ? 0.5 : 0;
+            if (!(v >= lo && v <= 100)) return res.status(400).json({ error: `${k} must be ${lo} to 100` });
+            s[k] = v;
+        }
+        if (req.body && req.body.stayAsk != null) s.stayAsk = !!req.body.stayAsk;
+        for (const [k, [lo, hi]] of Object.entries(STAY_LIMITS)) {
+            if (!(req.body && req.body[k] != null)) continue;
+            const v = Number(req.body[k]);
+            if (!(v >= lo && v <= hi)) return res.status(400).json({ error: `${k} must be ${lo} to ${hi}` });
+            s[k] = v;
+        }
         if (req.body && req.body.profitLock != null) s.profitLock = !!req.body.profitLock;
         for (const k of ['profitLockAt', 'profitLockTo', 'profitLockStep']) if (req.body && req.body[k] != null) s[k] = Number(req.body[k]);
         if (!(s.profitLockTo > 0 && s.profitLockTo < s.profitLockAt && s.profitLockAt <= 500)) {
@@ -10850,12 +10879,14 @@ async function main() {
                 : '✅ GUARD ON — breach exit, trail, partial, lock, time stop and book target are live again.');
             broadcast({ type: 'guard_mode', on: s.guardOn !== false });
         }
+        broadcast({ type: 'guard_settings' });   // every open window re-reads them now
         console.log(`⚙️ guardSettings: guard ${s.guardOn === false ? 'OFF (resting SL only)' : 'on'}`
             + `, on fill → ${s.firstOrder}`
             + `, stop ${s.slMode == 'breach' ? `one tick under the ${breachLabel(s)}` : s.slMode == 'level' ? `a tick under the support (floor ${s.slPct}%)` : `${s.slPct}% flat`}`
             + `${s.slMaxPct > 0 ? ` — capped at ${s.slMaxPct}% wide` : ' — uncapped'}`
             + `, partial ${s.partialPct}% at the resistance (${s.partialMode == 'app' ? 'app-side, stop covers the full lot' : 'resting LIMIT, stop covers the remainder only'})`
             + `, trail ${s.trail ? 'on' : 'off'}`
+            + `, stay/exit popup ${s.stayAsk ? `on, waits ${s.stayAskSec}s` : 'off'}`
             + `, lock ${s.lockAsk ? `ask from +${s.lockFrom}% every ${s.lockStep}%, stop ${s.lockBehind}% behind` : 'off'}`
             + `, time stop ${s.timeStop ? `${s.timeStop1On !== false ? `half at ${s.timeStop1Sec}s under +${s.timeStop1Pct}%, ` : 'half off, '}all at ${s.timeStop2Sec}s if not green` : 'off'}`
             + `, book target ${s.bookTarget ? `at +${s.bookTargetPct}%${s.bookTargetRs > 0 ? ` or +₹${s.bookTargetRs}` : ''}` : 'off'}`);
@@ -10956,8 +10987,20 @@ async function main() {
            happen. Only the resting exchange SL, the trigger lines and your
            own hands are left. (04/12/2026) */
         const gOn = s.guardOn !== false;
-        const GUARD_DRIVEN = new Set(['partial', 'trail', 'profitLock', 'lockAsk', 'timeStop1On', 'timeStop', 'bookTarget', 'breach', 'hardEnforce']);
+        const GUARD_DRIVEN = new Set(['partial', 'trail', 'greenTrail', 'candleTrail', 'profitLock', 'lockAsk', 'timeStop1On', 'timeStop', 'bookTarget', 'breach', 'hardEnforce']);
+        // these rows are shown in the page's SL tab, the rest in its exits tab
+        const SL_TAB = new Set(['stayAsk', 'trail', 'greenTrail', 'candleTrail', 'profitLock', 'lockAsk', 'timeStop1On', 'timeStop', 'breach', 'restingSl']);
         const exits = [
+                row({
+                    id: 'stayAsk', order: 0, name: 'STAY or EXIT popup',
+                    on: s.stayAsk,
+                    num: [{ k: 'stayAskSec', v: s.stayAskSec, unit: 's waiting for STAY', min: 1, max: 60 },
+                          { k: 'stayAskPct', v: s.stayAskPct, unit: '% fall in 4s', min: 1, max: 50 },
+                          { k: 'stayRedSec', v: s.stayRedSec, unit: 's red after entry', min: 1, max: 60 }],
+                    sells: 'everything, if you do not press STAY',
+                    when: `price falls ${s.stayAskPct}% in 4s, or is still red ${s.stayRedSec}s after entry, and no STAY comes in ${s.stayAskSec}s`,
+                    note: 'OFF = no popup and no exit by it. Runs in the open page, so it works even with the guard off',
+                }),
                 row({
                     id: 'partial', order: 1, name: 'partial at the resistance',
                     on: s.partialPct > 0, num: [{ k: 'partialPct', v: s.partialPct, unit: '%', max: 99 }],
@@ -10971,7 +11014,23 @@ async function main() {
                     id: 'trail', order: 2, name: 'trail the stop up the ladder',
                     on: s.trail === true, sells: 'nothing — moves the stop',
                     when: 'price clears a resistance rung by the option\'s own 1-minute median range',
-                    note: 'the only exit that lets a winner run. Must be ON whenever book target is OFF, or nothing books the win',
+                    note: 'the only exit that lets a winner run. Must be ON whenever book target is OFF, or nothing books the win. OFF = the stop stays put until you press TRAIL ↑ on the position',
+                }),
+                row({
+                    id: 'greenTrail', order: 2.2, name: 'G-TRAIL — green candle trail',
+                    on: s.greenTrail !== false,
+                    num: [{ k: 'greenTrailPct', v: s.greenTrailPct, unit: '% locked', min: 0.5, max: 100 },
+                          { k: 'greenTrailRoomPct', v: s.greenTrailRoomPct, unit: '% room', max: 100 }],
+                    sells: 'nothing — moves the stop',
+                    when: `profit passes +${s.greenTrailPct + s.greenTrailRoomPct}%: stop goes to entry +${s.greenTrailPct}%, then under each green 1m candle`,
+                    note: 'only up. Same switch as the G-TRAIL chip at the bottom right',
+                }),
+                row({
+                    id: 'candleTrail', order: 2.3, name: 'C-TRAIL — candle trail',
+                    on: s.candleTrail === true,
+                    sells: 'nothing — moves the stop',
+                    when: 'each 1m candle closes: stop goes one tick under its low',
+                    note: 'any colour of candle, only up. Same switch as the C-TRAIL chip at the bottom right',
                 }),
                 row({
                     id: 'profitLock', order: 2.5, name: 'profit lock',
@@ -11022,11 +11081,9 @@ async function main() {
                 row({
                     id: 'breach', order: 7, name: `breach of the ${breachLabel(s)}`,
                     on: true, fixed: true,
-                    num: [{ k: 'slMaxPct', v: s.slMaxPct, unit: '% cap', max: 100 },
-                          { k: 'slPct', v: s.slPct, unit: '% floor', max: 50 }],
                     sells: 'everything',
                     when: `price touches the level (${s.slMode} mode)`,
-                    note: 'no switch, by design — this is the guard. Only how wide it sits is editable',
+                    note: 'no switch, by design — this is the guard. Where it sits is set in the on fill box above',
                 }),
                 row({
                     id: 'restingSl', order: 8, where: null, fixed: true, on: s.firstOrder == 'sl',
@@ -11034,7 +11091,7 @@ async function main() {
                     sells: 'everything',
                     when: 'the trigger is touched — works even if this app is dead',
                     note: s.firstOrder == 'sl'
-                        ? 'the only real safety net. Set by the on-fill choice, not here'
+                        ? 'the only real safety net. The on fill box above decides where it sits'
                         : `on-fill choice is "target", so the resting order is a +${s.targetPct}% LIMIT and there is NO exchange-side stop`,
                 }),
                 row({
@@ -11058,6 +11115,7 @@ async function main() {
                     note: 'always available and never blocked',
                 }),
         ];
+        for (const e of exits) e.tab = SL_TAB.has(e.id) ? 'sl' : 'exits';
         res.json({
             at: new Date().toISOString(),
             settings: s,
