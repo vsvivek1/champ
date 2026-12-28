@@ -1766,6 +1766,13 @@ const GUARD_DEFAULTS = {
     alone until the next step. Needs the guard ON.
     */
     profitLock: true,
+    /*
+    28/12/2026: "profit lock and book target give as warning". false = the
+    level only raises an alert box and a phone message; the stop is not moved
+    and nothing is sold. true = the old way, it acts by itself.
+    */
+    profitLockAuto: false,
+    bookTargetAuto: false,
     profitLockAt: 30,
     profitLockTo: 20,
     profitLockStep: 20,
@@ -1958,6 +1965,8 @@ function readGuardSettings() {
         if (!(s.lockStep > 0 && s.lockStep <= 100)) s.lockStep = def.lockStep;
         if (!(s.lockBehind > 0 && s.lockBehind < s.lockFrom)) s.lockBehind = def.lockBehind;
         s.profitLock = s.profitLock !== false;
+        s.profitLockAuto = s.profitLockAuto === true;
+        s.bookTargetAuto = s.bookTargetAuto === true;
         if (!(s.profitLockTo > 0 && s.profitLockTo < s.profitLockAt && s.profitLockAt <= 500)) {
             s.profitLockAt = def.profitLockAt; s.profitLockTo = def.profitLockTo;
         }
@@ -8188,6 +8197,43 @@ async function maybeCandleTrail(token, ltp) {
     } finally { trailInProgress.delete(t); }
 }
 
+/*
+PROFIT WARNINGS (28/12/2026: "profit lock and book target give as warning").
+One open warning per position, kept here so every window shows the same one
+and a reload still finds it. WAIT in any window clears it in all of them.
+*/
+const profitWarnByToken = new Map();    // token -> the warning on the screen
+const profitWarnState = new Map();      // token -> { entry, rung, lockTo, fell }
+function raiseProfitWarn(token, tradingsymbol, kind, text, ltp) {
+    const w = { token, tradingsymbol, kind, text, ltp, at: new Date().toISOString() };
+    profitWarnByToken.set(token, w);
+    console.log(`\u{1F514} PROFIT WARNING ${tradingsymbol}: ${text} \u2014 alert only, nothing sold`);
+    broadcast({ type: 'profit_warn', ...w });
+    Promise.resolve(alertPhone(`\u{1F514} ${tradingsymbol}`, text, { key: `pw:${token}:${w.at}` })).catch(() => { });
+}
+function profitLockWarn(t, entry, ltp, s) {
+    const gain = ((ltp - entry) / entry) * 100;
+    const inst = instByToken.get(t);
+    const sym = (inst && inst.tradingsymbol) || String(t);
+    let w = profitWarnState.get(t);
+    if (w && w.entry !== entry) w = null;
+    if (gain > s.profitLockAt) {
+        const step = s.profitLockStep;
+        const rung = s.profitLockAt + (step > 0 ? Math.floor((gain - s.profitLockAt) / step + 1e-9) * step : 0);
+        if (!w || rung > w.rung) {
+            const lockTo = +(rung - (s.profitLockAt - s.profitLockTo)).toFixed(2);
+            profitWarnState.set(t, { entry, rung, lockTo, fell: false });
+            raiseProfitWarn(t, sym, 'lock', `Profit crossed +${rung}%. The stop is NOT moved. +${lockTo}% is at ${roundDownToTick(entry * (1 + lockTo / 100))}`, ltp);
+            return;
+        }
+    }
+    // the price came back to where the old lock would have sold
+    if (w && !w.fell && gain <= w.lockTo) {
+        w.fell = true;
+        raiseProfitWarn(t, sym, 'fell', `Profit fell back to +${w.lockTo}% after crossing +${w.rung}%`, ltp);
+    }
+}
+
 /* THE PROFIT LOCK -- see profitLock in GUARD_DEFAULTS. */
 const profitLockDone = new Map();   // token -> { entry, rung } last step handled
 async function maybeProfitLock(token, ltp) {
@@ -8196,8 +8242,9 @@ async function maybeProfitLock(token, ltp) {
     const t = Number(token);
     const entry = actualBuyPriceByToken.get(t);
     if (!(entry > 0) || !(ltp > 0)) return;
-    if (!(ltp > entry * (1 + s.profitLockAt / 100))) return;
     if (exitInProgressByToken.has(t) || trailInProgress.has(t)) return;   // next tick tries again
+    if (!s.profitLockAuto) return profitLockWarn(t, entry, ltp, s);
+    if (!(ltp > entry * (1 + s.profitLockAt / 100))) return;
     const gain = ((ltp - entry) / entry) * 100;
     const step = s.profitLockStep;
     const rung = s.profitLockAt + (step > 0 ? Math.floor((gain - s.profitLockAt) / step + 1e-9) * step : 0);
@@ -8714,9 +8761,17 @@ async function maybeBookTarget(token, ltp) {
     const pctHit = gs.bookTargetPct > 0 && gainPct >= gs.bookTargetPct;
     const rsHit = gs.bookTargetRs > 0 && gainRs >= gs.bookTargetRs;
     if (!pctHit && !rsHit) return;
-    ctx.booked = true;                       // set before any await: one book, once
     const why = pctHit ? `+${gainPct.toFixed(1)}% net of charges ≥ book target ${gs.bookTargetPct}%`
                        : `+₹${Math.round(gainRs)} net of charges ≥ book target ₹${gs.bookTargetRs}`;
+    if (!gs.bookTargetAuto) {
+        // alert only, once for each target number
+        const key = `${gs.bookTargetPct}/${gs.bookTargetRs}`;
+        if (ctx.bookWarned === key) return;
+        ctx.bookWarned = key;
+        raiseProfitWarn(t, ctx.tradingsymbol, 'target', `Target reached: ${why}`, ltp);
+        return;
+    }
+    ctx.booked = true;                       // set before any await: one book, once
     console.log(`🎯 BOOK TARGET ${ctx.tradingsymbol}: LTP ${ltp} vs break-even ${be.toFixed(2)}`
         + ` (fill ${ctx.entry}) — ${why} — booking the lot`);
     try {
@@ -9682,6 +9737,8 @@ async function guardOnOrderUpdate(u) {
             lockAskByToken.delete(token);
             lockRungByToken.delete(token);
             profitLockDone.delete(Number(token));
+            profitWarnState.delete(Number(token));
+            if (profitWarnByToken.delete(Number(token))) broadcast({ type: 'profit_warn_clear', token: Number(token) });
             breachLevelByToken.delete(token); // the next trade freezes its own level
             breachSymbolByToken.delete(token);
             trailByToken.delete(token);       // the next trade reads its own levels
@@ -10980,7 +11037,7 @@ async function main() {
             if (!(v >= lo && v <= hi)) return res.status(400).json({ error: `${k} must be ${lo} to ${hi}` });
             s[k] = v;
         }
-        if (req.body && req.body.profitLock != null) s.profitLock = !!req.body.profitLock;
+        for (const k of ['profitLock', 'profitLockAuto', 'bookTargetAuto']) if (req.body && req.body[k] != null) s[k] = !!req.body[k];
         for (const k of ['profitLockAt', 'profitLockTo', 'profitLockStep']) if (req.body && req.body[k] != null) s[k] = Number(req.body[k]);
         if (!(s.profitLockTo > 0 && s.profitLockTo < s.profitLockAt && s.profitLockAt <= 500)) {
             return res.status(400).json({ error: `profitLockTo (${s.profitLockTo}) must be above 0 and under profitLockAt (${s.profitLockAt}, max 500)` });
@@ -11042,7 +11099,8 @@ async function main() {
             + `, auto exit on warnings ${s.autoExit ? `on, ${s.autoExitSec}s` : 'off'}`
             + `, lock ${s.lockAsk ? `ask from +${s.lockFrom}% every ${s.lockStep}%, stop ${s.lockBehind}% behind` : 'off'}`
             + `, time stop ${s.timeStop ? `${s.timeStop1On !== false ? `half at ${s.timeStop1Sec}s under +${s.timeStop1Pct}%, ` : 'half off, '}all at ${s.timeStop2Sec}s if not green` : 'off'}`
-            + `, book target ${s.bookTarget ? `at +${s.bookTargetPct}%${s.bookTargetRs > 0 ? ` or +₹${s.bookTargetRs}` : ''}` : 'off'}`);
+            + `, profit lock ${s.profitLock ? (s.profitLockAuto ? 'moves the stop' : 'alert only') : 'off'}`
+            + `, book target ${s.bookTarget ? `${s.bookTargetAuto ? 'sells' : 'alert only'} at +${s.bookTargetPct}%${s.bookTargetRs > 0 ? ` or +₹${s.bookTargetRs}` : ''}` : 'off'}`);
         res.json({ ...s, basisLabel: breachLabel(s) });
     });
 
@@ -11069,10 +11127,17 @@ async function main() {
     function exitModeOf(s) {
         return (s.bookTarget === true && (s.bookTargetPct > 0 || s.bookTargetRs > 0)) ? 'target' : 'sl';
     }
+    app.get('/api/profitWarn', (req, res) => res.json({ warns: [...profitWarnByToken.values()] }));
+    app.post('/api/profitWarn', (req, res) => {      // WAIT: off the screen in every window
+        const token = Number(req.body && req.body.token);
+        profitWarnByToken.delete(token);
+        broadcast({ type: 'profit_warn_clear', token });
+        res.json({ ok: true });
+    });
     app.get('/api/exitMode', (req, res) => {
         const s = readGuardSettings();
         res.json({
-            mode: exitModeOf(s), pct: s.bookTargetPct, rs: s.bookTargetRs,
+            mode: exitModeOf(s), auto: s.bookTargetAuto, pct: s.bookTargetPct, rs: s.bookTargetRs,
             firstOrder: s.firstOrder, guardOn: s.guardOn !== false, netOfCharges: true
         });
     });
@@ -11105,12 +11170,12 @@ async function main() {
         try { fs.writeFileSync(GUARD_SETTINGS_FILE, JSON.stringify(s, null, 2)); }
         catch (e) { return res.status(500).json({ error: String(e.message || e) }); }
         console.log(want == 'target'
-            ? `🎯 TARGET MODE: the stop rests at the exchange on every fill, and the app fires the sell at`
+            ? `🎯 TARGET MODE: the stop rests at the exchange on every fill, and the app ${s.bookTargetAuto ? 'fires the sell' : 'only ALERTS (no sell)'} at`
               + ` +${s.bookTargetPct}% over the BREAK-EVEN, so the charges are covered. Guard switched on.`
             : `🛡 SL MODE: resting stop only. No target is fired; the trade runs until the stop,`
               + ` a trail or your own click.`);
-        broadcast({ type: 'exit_mode', mode: want, pct: s.bookTargetPct, guardOn: s.guardOn !== false });
-        res.json({ mode: exitModeOf(s), pct: s.bookTargetPct, rs: s.bookTargetRs,
+        broadcast({ type: 'exit_mode', mode: want, auto: s.bookTargetAuto, pct: s.bookTargetPct, guardOn: s.guardOn !== false });
+        res.json({ mode: exitModeOf(s), auto: s.bookTargetAuto, pct: s.bookTargetPct, rs: s.bookTargetRs,
             firstOrder: s.firstOrder, guardOn: s.guardOn !== false });
     });
 
@@ -11140,9 +11205,9 @@ async function main() {
            happen. Only the resting exchange SL, the trigger lines and your
            own hands are left. (04/12/2026) */
         const gOn = s.guardOn !== false;
-        const GUARD_DRIVEN = new Set(['partial', 'trail', 'greenTrail', 'candleTrail', 'profitLock', 'lockAsk', 'timeStop1On', 'timeStop', 'bookTarget', 'breach', 'hardEnforce']);
+        const GUARD_DRIVEN = new Set(['partial', 'trail', 'greenTrail', 'candleTrail', 'profitLock', 'profitLockAuto', 'lockAsk', 'timeStop1On', 'timeStop', 'bookTarget', 'bookTargetAuto', 'breach', 'hardEnforce']);
         // these rows are shown in the page's SL tab, the rest in its exits tab
-        const SL_TAB = new Set(['stayAsk', 'autoExit', 'trail', 'greenTrail', 'candleTrail', 'profitLock', 'lockAsk', 'timeStop1On', 'timeStop', 'breach', 'restingSl']);
+        const SL_TAB = new Set(['stayAsk', 'autoExit', 'trail', 'greenTrail', 'candleTrail', 'profitLock', 'profitLockAuto', 'lockAsk', 'timeStop1On', 'timeStop', 'breach', 'restingSl']);
         const exits = [
                 row({
                     id: 'stayAsk', order: 0, name: 'STAY or EXIT popup',
@@ -11194,14 +11259,21 @@ async function main() {
                     note: 'any colour of candle, only up. Same switch as the C-TRAIL chip at the bottom right',
                 }),
                 row({
-                    id: 'profitLock', order: 2.5, name: 'profit lock',
+                    id: 'profitLock', order: 2.5, name: s.profitLockAuto ? 'profit lock' : 'profit lock — alert only',
                     on: s.profitLock === true,
                     num: [{ k: 'profitLockAt', v: s.profitLockAt, unit: '% reached', max: 500 },
                           { k: 'profitLockTo', v: s.profitLockTo, unit: '% locked', max: 499 },
                           { k: 'profitLockStep', v: s.profitLockStep, unit: '% step', max: 500 }],
+                    sells: s.profitLockAuto ? 'nothing — moves the stop' : 'nothing — only an alert',
+                    when: `profit passes +${s.profitLockAt}%: ${s.profitLockAuto ? 'stop goes to' : 'alert, and one more alert if it falls back to'} entry +${s.profitLockTo}%${s.profitLockStep > 0 ? `, then again every +${s.profitLockStep}%, ${s.profitLockAt - s.profitLockTo}% behind` : ''}`,
+                    note: s.profitLockAuto ? 'by itself, once per step, only up' : 'the stop is not moved. Box with SELL NOW and WAIT',
+                }),
+                row({
+                    id: 'profitLockAuto', order: 2.6, name: 'profit lock moves the stop by itself',
+                    on: s.profitLockAuto === true, num: [],
                     sells: 'nothing — moves the stop',
-                    when: `profit passes +${s.profitLockAt}%: stop goes to entry +${s.profitLockTo}%${s.profitLockStep > 0 ? `, then again every +${s.profitLockStep}%, ${s.profitLockAt - s.profitLockTo}% behind` : ''}`,
-                    note: 'by itself, once per step, only up',
+                    when: 'the profit lock level above is reached',
+                    note: 'OFF = the profit lock is only an alert',
                 }),
                 row({
                     id: 'lockAsk', order: 3, name: 'ask me to lock profit',
@@ -11231,13 +11303,20 @@ async function main() {
                     note: 'master switch for both time stops. It passed the correct 15:08 entry on 30/11 and killed the one-minute-late entry — keep it on',
                 }),
                 row({
-                    id: 'bookTarget', order: 6, name: 'book target',
+                    id: 'bookTarget', order: 6, name: s.bookTargetAuto ? 'book target' : 'book target — alert only',
                     on: s.bookTarget === true,
                     num: [{ k: 'bookTargetPct', v: s.bookTargetPct, unit: '%', max: 200 },
                           { k: 'bookTargetRs', v: s.bookTargetRs, unit: '₹', max: 1000000 }],
-                    sells: 'everything',
+                    sells: s.bookTargetAuto ? 'everything' : 'nothing — only an alert',
                     when: `price touches +${s.bookTargetPct}%${s.bookTargetRs > 0 ? ` or the position is +₹${s.bookTargetRs}` : ''}, whichever first`,
                     note: 'made +₹15,843 on 30/11 scalps — and capped the 26250CE breakout at +4% of an +86% move. On for scalping, off for breakouts',
+                }),
+                row({
+                    id: 'bookTargetAuto', order: 6.1, name: 'book target sells by itself',
+                    on: s.bookTargetAuto === true, num: [],
+                    sells: 'everything',
+                    when: 'the book target above is reached',
+                    note: 'OFF = the book target is only an alert',
                 }),
                 row({
                     id: 'breach', order: 7, name: `breach of the ${breachLabel(s)}`,

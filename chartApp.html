@@ -250,6 +250,21 @@
   #dangerFlash .dfFoot button { font-size:22px; font-weight:900; padding:14px 34px; }
   #dangerFlash .dfSell { background:#e51428; color:#fff; }
   #dangerFlash .dfSnooze { background:#2a2f3e; color:#dde3ef; }
+  #profitFlash { position:fixed; top:70px; left:50%; transform:translateX(-50%); z-index:401; display:none;
+    width:min(520px,94vw); box-sizing:border-box; background:#07150d; border:3px solid #2e9d57; border-radius:8px; padding:12px 18px; box-shadow:0 8px 30px rgba(0,0,0,.6); }
+  #profitFlash.on { display:block; }
+  /* on a phone the page is wider than the screen, so the middle of the page is off the screen */
+  @media (max-width:700px) { #profitFlash { left:3vw; transform:none; } #profitFlash button { padding:12px 22px; } }
+  #profitFlash.fell { background:#1a1206; border-color:#e8a020; }
+  #profitFlash .pfHead { font-size:20px; font-weight:900; color:#5fe08f; }
+  #profitFlash.fell .pfHead { color:#ffc04d; }
+  #profitFlash .pfText { margin-top:4px; font-size:14px; color:#e8ecf4; }
+  #profitFlash .pfSym { margin-top:4px; font-size:13px; font-weight:700; color:#e8ecf4; }
+  #profitFlash .pfFoot { margin-top:10px; display:flex; gap:8px; }
+  #profitFlash button { font-size:20px; font-weight:900; padding:12px 30px; border:none; border-radius:5px; cursor:pointer; }
+  #profitFlash .pfSell { background:#e51428; color:#fff; }
+  #profitFlash .pfWait { background:#2a2f3e; color:#dde3ef; }
+  #profitFlash .pfNote { font-size:11px; color:#9fb5a6; margin-top:8px; }
   #dangerFlash .dfNote { font-size:11px; color:#b9a0a4; margin-top:8px; }
   #noBuyFlash { position:fixed; inset:0; z-index:400; display:none; pointer-events:none; }
   #noBuyFlash.on { display:block; }
@@ -2001,6 +2016,16 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
     </div>
     <div class="dfNote"></div>
   </div>
+</div>
+
+<!-- 28/12/2026: profit lock and book target as an alert: SELL NOW or WAIT -->
+<div id="profitFlash" role="alert" aria-live="assertive">
+  <div class="pfHead" id="pfHead"></div>
+  <div class="pfText" id="pfText"></div>
+  <div class="pfSym" id="pfSym"></div>
+  <div class="pfFoot"><button class="pfSell" id="pfSell" title="one click sells the whole position">SELL NOW</button>
+    <button class="pfWait" id="pfWait" title="hide this in all windows">WAIT</button></div>
+  <div class="pfNote">Only an alert: nothing sells by itself. WAIT hides it till the next level.</div>
 </div>
 
 <!-- 15/12/2026: MARKET VIEW popup: PCR bias, max pain, expected range -->
@@ -5960,6 +5985,12 @@ function connectWs() {
       renderLockAsk();
       beep(760, 2, 'the guard is asking about locking profit', 'lockProfit');
     }
+    if (m.type == 'profit_warn') {
+      profitWarns[m.token] = m;
+      drawProfitWarn();
+      beep(m.kind == 'fell' ? 620 : 1040, 3, `${m.tradingsymbol}: ${m.text}`, 'profitWarn');
+    }
+    if (m.type == 'profit_warn_clear') { delete profitWarns[m.token]; drawProfitWarn(); }
     if (m.type == 'green_trail') {
       msg(`\u{1F7E2} GREEN TRAIL ${m.tradingsymbol}: stop raised to ${m.stop}`
         + (m.stage == 'profitLock' ? ' (profit lock)' : m.stage == 'lock' ? ' (entry +5%)' : ' (green candle low)'));
@@ -6877,6 +6908,47 @@ let nakedBefore = new Set();
    Keyed by token so two open positions can each have their own question. */
 let lockAsks = {};
 
+/* Profit lock and book target alerts (28/12/2026). The server decides when;
+   this shows the newest one, only while that position is open. */
+let profitWarns = {};
+function drawProfitWarn() {
+  const el = document.getElementById('profitFlash');
+  let w = null, p = null;
+  for (const x of Object.values(profitWarns).sort((a, b) => (b.at || '').localeCompare(a.at || ''))) {
+    p = (livePositions || []).find(q => Number(q.token) == Number(x.token) && q.quantity > 0);
+    if (p) { w = x; break; }
+  }
+  if (!w) { el.className = ''; return; }
+  const ltp = liveLtp(p), gain = p.entry > 0 ? (ltp - p.entry) / p.entry * 100 : null;
+  document.getElementById('pfHead').textContent = w.kind == 'target' ? '\u{1F3AF} TARGET REACHED. SELL OR WAIT?'
+    : w.kind == 'fell' ? '⚠ PROFIT IS FALLING. SELL OR WAIT?' : '\u{1F512} GOOD PROFIT. SELL OR WAIT?';
+  document.getElementById('pfText').textContent = w.text;
+  document.getElementById('pfSym').textContent = `${p.tradingsymbol} · ${p.quantity} qty · entry ${fmt(p.entry)} · LTP ${fmt(ltp)}`
+    + (gain == null ? '' : ` · now ${gain >= 0 ? '+' : ''}${gain.toFixed(1)}%`);
+  document.getElementById('pfSell').onclick = () => { closeProfitWarn(w.token); doExit(p.tradingsymbol, 'warn_exit'); };
+  document.getElementById('pfWait').onclick = () => closeProfitWarn(w.token);
+  el.className = 'on' + (w.kind == 'fell' ? ' fell' : '');
+}
+function closeProfitWarn(token) {
+  delete profitWarns[token];
+  drawProfitWarn();
+  fetch(BASE + '/api/profitWarn', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }) }).catch(() => { });
+}
+// a reload or a dropped connection loses the message, so read what is open
+async function readProfitWarn() {
+  try {
+    const d = await (await fetch(BASE + '/api/profitWarn')).json();
+    profitWarns = {};
+    (d.warns || []).forEach(w => profitWarns[w.token] = w);
+    drawProfitWarn();
+  } catch (e) { /* the next read tries again */ }
+}
+setInterval(() => { if (Object.keys(profitWarns).length) drawProfitWarn(); }, 1000);
+setInterval(readProfitWarn, 10000);
+setTimeout(readProfitWarn, 2000);
+const targetDoes = d => d.auto ? 'The app fires the sell on touch.' : 'On touch the app only alerts you. It does not sell.';
+
 function renderLockAsk() {
   const el = document.getElementById('lockAsk');
   const list = Object.values(lockAsks);
@@ -7085,6 +7157,7 @@ const SOUND_TYPES = {
   sellWarn:   { g: 'pos', on: false, always: true, pos: true, f: 520,  n: 4, t: 'Three or more sell warnings' },
   naked:      { g: 'pos', on: false, always: true, pos: true, f: 880,  n: 1, t: 'No stop order on my position' },
   manual:     { g: 'pos', on: false, always: true, pos: true, f: 880,  n: 2, t: 'Manual position is open' },
+  profitWarn: { g: 'pos', on: true,  always: true, pos: true, f: 1040, n: 3, t: 'Profit lock or target reached (alert)' },
   lockProfit: { g: 'pos', on: false, always: true, pos: true, f: 760,  n: 2, t: 'Guard asks to lock profit' },
   posOi:      { g: 'pos', on: true,  pos: true, f: 990,  n: 3, t: 'OI rising on the strike I hold' },
   dip:        { g: 'buy', on: true,  always: true, f: 1480, n: 4, t: 'Buy alert: dip snapped back' },
@@ -8847,7 +8920,7 @@ off without turning trail on would leave a winner with no exit at all.
 */
 const EXIT_PRESETS = {
   scalp: {
-    label: 'scalp', hint: 'book at +4%, cut fast',
+    label: 'scalp', hint: 'target +4%, cut fast',
     guardSettings: { bookTarget: true, bookTargetPct: 4, trail: false, timeStop: true, timeStop1On: true, timeStop2Sec: 120, slMaxPct: 8 },
   },
   breakout: {
@@ -8874,13 +8947,13 @@ async function loadExits() {
     if (d.error) { body.innerHTML = slBody.innerHTML = `<div class="empty">${d.error}</div>`; return; }
     const s = d.settings;
     // the one-line warning that caught us on 30/11: nothing books the win
-    const orphan = s.bookTarget !== true && s.trail !== true;
+    const orphan = !(s.bookTarget === true && s.bookTargetAuto === true) && s.trail !== true;
     slBody.innerHTML = exTable(d.exits.filter(x => x.tab == 'sl'))
       + `<div class="sub" style="margin-top:12px">The resting SL at the exchange is the only one
          that works if this app is dead. All others need it alive.</div>`;
     body.innerHTML =
       (orphan ? `<div class="hd" style="color:var(--red); margin-bottom:12px">
-          Book target is OFF and trail is OFF — no exit takes a profit. A winner can only
+          No exit takes a profit by itself: book target is off or alert only, and trail is OFF. A winner can only
           leave through the stop, the time stop or your own hand.</div>` : '')
       + exTable(d.exits.filter(x => x.tab != 'sl'))
       + `<div class="sub" style="margin-top:12px">All of these need this app alive.
@@ -10821,7 +10894,7 @@ const bookBody = () => ({
   bookTargetRs: parseFloat(document.getElementById('gBookRs').value) || 0
 });
 const sayBook = d => d.bookTarget
-  ? `book target ON: whole lot off at +${d.bookTargetPct}%${d.bookTargetRs > 0 ? ` or +₹${d.bookTargetRs}` : ''}, first touch wins`
+  ? `book target ON (${d.bookTargetAuto ? 'sells the whole lot' : 'alert only'}) at +${d.bookTargetPct}%${d.bookTargetRs > 0 ? ` or +₹${d.bookTargetRs}` : ''}, first touch wins`
   : 'book target OFF: winners ride the trail and the lock ladder';
 for (const id of ['gBookOn', 'gBookPct', 'gBookRs'])
   document.getElementById(id).onchange = () => patchGuard(bookBody(), sayBook);
@@ -11983,7 +12056,7 @@ function paintExitMode(d) {
     if (!d || d.error) { el.className = 'unk'; el.textContent = 'mode: ?'; continue; }
     if (d.mode == 'target') {
       el.className = 'tgt';
-      el.textContent = `TARGET +${d.pct}% net${d.guardOn ? '' : ' ⚠ guard off'}`;
+      el.textContent = `TARGET +${d.pct}% net${d.auto ? '' : ' (alert only)'}${d.guardOn ? '' : ' ⚠ guard off'}`;
     } else {
       el.className = 'slm';
       el.textContent = 'SL MODE — stop only';
@@ -12023,7 +12096,7 @@ async function saveExitPct(id) {
     paintExitMode(d);
     if (typeof refreshPosition == 'function') refreshPosition();   // redraw the green line
     msg(d.mode == 'target'
-      ? `🎯 target set to +${d.pct}% over the break-even — charges covered. The app fires the sell on touch.`
+      ? `🎯 target set to +${d.pct}% over the break-even — charges covered. ${targetDoes(d)}`
       : `🎯 target saved as +${d.pct}% over the break-even. It starts working when you switch to TARGET mode.`);
     beep(1320, 2, `target set to ${d.pct}% net of charges`, 'target');
   } catch (e) { msg('❌ target % not saved: ' + e); }
@@ -12043,7 +12116,7 @@ async function setExitMode(mode) {
     paintExitMode(d);
     if (typeof refreshPosition == 'function') refreshPosition();   // redraw the green line
     msg(mode == 'target'
-      ? `🎯 TARGET MODE — stop rests at the exchange, the app fires the sell at +${d.pct}% over the break-even (charges covered). Guard on.`
+      ? `🎯 TARGET MODE — stop rests at the exchange, target +${d.pct}% over the break-even (charges covered). ${targetDoes(d)} Guard on.`
       : '🛡 SL MODE — resting stop only. No target is fired; the stop, a trail or your click closes the trade.');
     beep(mode == 'target' ? 1180 : 660, 2,
       mode == 'target' ? 'target mode is on' : 'sl mode is on', 'target');
@@ -13153,7 +13226,7 @@ window.addEventListener('mouseup', async () => {
         else {
           paintExitMode(dd);
           msg(`🎯 target → ${od.price.toFixed(2)} = +${dd.pct}% over the break-even (charges covered).`
-            + ` The app fires the sell on touch.`);
+            + ` ${targetDoes(dd)}`);
           beep(1320, 2, `target moved to ${dd.pct}% net of charges`, 'target');
         }
         refreshPosition();
