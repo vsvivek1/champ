@@ -1750,6 +1750,13 @@ const GUARD_DEFAULTS = {
     stayAskPct: 5,
     stayRedSec: 10,
     /*
+    The page's auto exit (15/12/2026): 3 or more sell warnings held this many
+    seconds in a row sells the position. Switch and seconds since 28/12/2026.
+    false = the red box still shows, nothing sells by itself.
+    */
+    autoExit: true,
+    autoExitSec: 30,
+    /*
     PROFIT LOCK (21/12/2026, the user's words: "if its more than 30% profit
     trail sl to 20%"). Gain over profitLockAt %: the stop goes to entry +
     profitLockTo %. Then ("each 20 % then up , 10 % sl trail") every further
@@ -1927,7 +1934,7 @@ guardSettings.json. Read fresh at every placement so a change applies to
 the NEXT fill with no restart.
 */
 // the STAY / EXIT popup's numbers: lowest and highest allowed
-const STAY_LIMITS = { stayAskSec: [1, 60], stayAskPct: [1, 50], stayRedSec: [1, 60] };
+const STAY_LIMITS = { stayAskSec: [1, 60], stayAskPct: [1, 50], stayRedSec: [1, 60], autoExitSec: [5, 300] };
 function readGuardSettings() {
     const def = { ...GUARD_DEFAULTS };
     try {
@@ -1956,6 +1963,7 @@ function readGuardSettings() {
         }
         if (!(s.profitLockStep >= 0 && s.profitLockStep <= 500)) s.profitLockStep = def.profitLockStep;
         s.stayAsk = s.stayAsk !== false;
+        s.autoExit = s.autoExit !== false;
         for (const [k, [lo, hi]] of Object.entries(STAY_LIMITS)) if (!(s[k] >= lo && s[k] <= hi)) s[k] = def[k];
         s.timeStop = s.timeStop !== false;
         s.timeStop1On = s.timeStop1On !== false;
@@ -10965,6 +10973,7 @@ async function main() {
             s[k] = v;
         }
         if (req.body && req.body.stayAsk != null) s.stayAsk = !!req.body.stayAsk;
+        if (req.body && req.body.autoExit != null) s.autoExit = !!req.body.autoExit;
         for (const [k, [lo, hi]] of Object.entries(STAY_LIMITS)) {
             if (!(req.body && req.body[k] != null)) continue;
             const v = Number(req.body[k]);
@@ -11030,6 +11039,7 @@ async function main() {
             + `, partial ${s.partialPct}% at the resistance (${s.partialMode == 'app' ? 'app-side, stop covers the full lot' : 'resting LIMIT, stop covers the remainder only'})`
             + `, trail ${s.trail ? 'on' : 'off'}`
             + `, stay/exit popup ${s.stayAsk ? `on, waits ${s.stayAskSec}s` : 'off'}`
+            + `, auto exit on warnings ${s.autoExit ? `on, ${s.autoExitSec}s` : 'off'}`
             + `, lock ${s.lockAsk ? `ask from +${s.lockFrom}% every ${s.lockStep}%, stop ${s.lockBehind}% behind` : 'off'}`
             + `, time stop ${s.timeStop ? `${s.timeStop1On !== false ? `half at ${s.timeStop1Sec}s under +${s.timeStop1Pct}%, ` : 'half off, '}all at ${s.timeStop2Sec}s if not green` : 'off'}`
             + `, book target ${s.bookTarget ? `at +${s.bookTargetPct}%${s.bookTargetRs > 0 ? ` or +₹${s.bookTargetRs}` : ''}` : 'off'}`);
@@ -11132,7 +11142,7 @@ async function main() {
         const gOn = s.guardOn !== false;
         const GUARD_DRIVEN = new Set(['partial', 'trail', 'greenTrail', 'candleTrail', 'profitLock', 'lockAsk', 'timeStop1On', 'timeStop', 'bookTarget', 'breach', 'hardEnforce']);
         // these rows are shown in the page's SL tab, the rest in its exits tab
-        const SL_TAB = new Set(['stayAsk', 'trail', 'greenTrail', 'candleTrail', 'profitLock', 'lockAsk', 'timeStop1On', 'timeStop', 'breach', 'restingSl']);
+        const SL_TAB = new Set(['stayAsk', 'autoExit', 'trail', 'greenTrail', 'candleTrail', 'profitLock', 'lockAsk', 'timeStop1On', 'timeStop', 'breach', 'restingSl']);
         const exits = [
                 row({
                     id: 'stayAsk', order: 0, name: 'STAY or EXIT popup',
@@ -11143,6 +11153,14 @@ async function main() {
                     sells: 'everything, if you do not press STAY',
                     when: `price falls ${s.stayAskPct}% in 4s, or is still red ${s.stayRedSec}s after entry, and no STAY comes in ${s.stayAskSec}s`,
                     note: 'OFF = no popup and no exit by it. Runs in the open page, so it works even with the guard off',
+                }),
+                row({
+                    id: 'autoExit', order: 0.5, name: 'auto exit on sell warnings',
+                    on: s.autoExit,
+                    num: [{ k: 'autoExitSec', v: s.autoExitSec, unit: 's of warnings', min: 5, max: 300 }],
+                    sells: 'everything, if you do not press "keep it"',
+                    when: `3 or more sell warnings stay for ${s.autoExitSec}s in a row`,
+                    note: 'OFF = the red box still shows, but nothing sells by itself. Runs in the open page',
                 }),
                 row({
                     id: 'partial', order: 1, name: 'partial at the resistance',

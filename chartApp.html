@@ -1958,7 +1958,7 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
       <button class="dfSell" id="dfSell">EXIT THIS POSITION</button>
       <button class="dfSnooze" onclick="dfSnooze()">keep it — no auto exit for 2 min</button>
     </div>
-    <div class="dfNote">AUTO EXIT in 30s if the warnings stay.</div>
+    <div class="dfNote">AUTO EXIT soon if the warnings stay.</div>
   </div>
 </div>
 
@@ -7028,7 +7028,7 @@ off is only quiet: the message line, the phone alert and the log still come.
 */
 const SOUND_TYPES = {
   stay:       { g: 'pos', on: true,  always: true, pos: true, f: 520,  n: 5, t: 'STAY / EXIT popup' },
-  autoExit:   { g: 'pos', on: false, always: true, pos: true, f: 700,  n: 3, t: 'Auto exit (3+ warnings for 30 s)' },
+  autoExit:   { g: 'pos', on: false, always: true, pos: true, f: 700,  n: 3, t: 'Auto exit (3+ warnings)' },
   sellWarn:   { g: 'pos', on: false, always: true, pos: true, f: 520,  n: 4, t: 'Three or more sell warnings' },
   naked:      { g: 'pos', on: false, always: true, pos: true, f: 880,  n: 1, t: 'No stop order on my position' },
   manual:     { g: 'pos', on: false, always: true, pos: true, f: 880,  n: 2, t: 'Manual position is open' },
@@ -7172,11 +7172,12 @@ function armExit(btn, symbol) {
   armedExit = null;
   doExit(symbol);
 }
-async function doExit(symbol) {
+// `reason` goes into the trade log, so a page exit is not read as your own click
+async function doExit(symbol, reason) {
   msg(symbol ? `exiting ${symbol}…` : 'EXITING ALL…');
   try {
     const r = await fetch(BASE+'/api/exit', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(symbol ? { tradingsymbol: symbol } : {}) });
+      body: JSON.stringify({ ...(symbol ? { tradingsymbol: symbol } : {}), reason: reason || 'manual_exit' }) });
     const d = await r.json();
     if (d.error) { msg('❌ exit failed: ' + d.error); return; }
     if (!d.done || d.done.length == 0) { msg(d.message || 'nothing to exit'); return; }
@@ -10172,11 +10173,13 @@ every window agrees. OFF does not touch the BUY ALERT, which keeps its own
 localStorage.rejPct / rejSec.
 */
 let stay = { on: true, sec: 4, pct: 5, red: 10 };
+let autoEx = { on: true, sec: 30 };      // the auto exit of the red warnings box, same tab
 async function stayRead() {
   try {
     const g = await (await fetch(BASE + '/api/guardSettings')).json();
     if (g.error || g.stayAskSec == null) return;
     stay = { on: g.stayAsk !== false, sec: g.stayAskSec, pct: g.stayAskPct, red: g.stayRedSec };
+    if (g.autoExitSec > 0) autoEx = { on: g.autoExit !== false, sec: g.autoExitSec };
   } catch (e) { return; }
   if (!stay.on) {                       // switched off: an open box must not exit
     if (rejOn) rejClose();
@@ -10213,13 +10216,13 @@ function rejOpen(p, high, ltp, dropPct, red) {
   document.getElementById('rejStay').onclick = red
     ? () => { redNext[tk] = Date.now() + 10000; msg(`staying in ${p.tradingsymbol} - will ask again in 10s if it is still red`); rejClose(); }
     : () => { rejCool[tk] = Date.now() + 10000; rejHold[tk] = high; msg(`staying in ${p.tradingsymbol} - will ask again in 10s if it is still falling`); rejClose(); };
-  document.getElementById('rejExit').onclick = () => { const s = p.tradingsymbol; rejClose(); doExit(s); };
+  document.getElementById('rejExit').onclick = () => { const s = p.tradingsymbol; rejClose(); doExit(s, 'stay_exit'); };
   clearInterval(rejTimer);
   rejTimer = setInterval(() => {
     if (!rejOn) return;
     const left = Math.ceil((rejOn.until - Date.now()) / 1000);
     document.getElementById('rejLeft').textContent = left > 0 ? left + 's' : '';
-    if (left <= 0) { const s = rejOn.sym; msg(`no STAY in time: exiting ${s}`); rejClose(); doExit(s); }
+    if (left <= 0) { const s = rejOn.sym; msg(`no STAY in time: exiting ${s}`); rejClose(); doExit(s, 'stay_timeout'); }
   }, 250);
 }
 /*
@@ -10260,7 +10263,30 @@ function redScan(now) {
   }
   return false;
 }
+/*
+ONE TRADE'S MEMORY MUST NOT REACH THE NEXT (28/12/2026). All of these are kept
+by token, and the same option is often bought again. The old best price and
+"was over break-even" then gave a fresh buy 2 warnings at once, and the auto
+exit sold it. Cleared when the position is gone, or when its fill time moves.
+Adding to a held position keeps your "keep it" and the red start watch.
+*/
+const tradeSeen = {};   // token -> { at, qty }
+function tradeWatch() {
+  const held = (livePositions || []).filter(p => p.quantity > 0);
+  const wipe = (k, added) => {
+    for (const m of [dfPeak, dfSeenBe, dfSince, dfExitSent, rejCool, rejHold]) delete m[k];
+    if (!added) for (const m of [dfSnoozeUntil, redSeen, redNext, redDone]) delete m[k];
+  };
+  for (const k of Object.keys(tradeSeen))
+    if (!held.some(p => Number(p.token) == Number(k))) { wipe(k); delete tradeSeen[k]; }
+  for (const p of held) {
+    const tk = Number(p.token), at = p.entryAt || '', old = tradeSeen[tk];
+    if (old && at && old.at && old.at != at) wipe(tk, p.quantity > old.qty);
+    tradeSeen[tk] = { at: at || (old ? old.at : ''), qty: p.quantity };
+  }
+}
 function rejScan() {
+  tradeWatch();
   const pct = rejNum('rejPct', 5), sec = rejNum('rejSec', 4);
   const now = Date.now();
   for (const k of Object.keys(rejHold)) if (!(livePositions || []).some(p => Number(p.token) == Number(k) && p.quantity > 0)) delete rejHold[k];
@@ -10280,7 +10306,10 @@ function rejScan() {
         if (dropHold >= stay.pct) { rejOpen(p, rejHold[tk], last, dropHold); break; }
         delete rejHold[tk];            // recovered: the rejection has cleared
       }
-      const a = (tkBuf[tk] || []).filter(x => now - x[0] <= sec * 1000);
+      // only the fall since YOUR fill: a drop from before the buy is not a
+      // rejection of your trade. +1 s because Kite's fill time has no ms
+      const from = (Date.parse(p.entryAt || '') || 0) + 1000;
+      const a = (tkBuf[tk] || []).filter(x => now - x[0] <= sec * 1000 && x[0] >= from);
       if (a.length < 2) continue;
       const high = Math.max(...a.map(x => x[1])), ltp = a[a.length - 1][1];
       const drop = high > 0 ? (high - ltp) / high * 100 : 0;
@@ -12202,14 +12231,14 @@ function dfSnooze() {
 
 /*
 AUTO EXIT IN 30 SECONDS (15/12/2026: "during a position when exit warnings
-are there, do actual exit within 30 seconds"). 3+ warnings held for 30 s
-in a row and the position is sold through the normal exit. The count
+are there, do actual exit within 30 seconds"). 3+ warnings held for autoEx.sec
+(SL tab: on/off and seconds, 28/12/2026) in a row and the position is sold through the normal exit. The count
 starts again if the warnings drop under 3. Runs while a page is open.
 */
-const DF_AUTO_SEC = 30;
 const dfSince = {};      // token -> ms when 3+ warnings started
 const dfExitSent = {};   // token -> ms the auto exit went
 function dfScan() {
+  tradeWatch();
   const box = document.getElementById('dangerFlash');
   let worst = null;
   const seen = new Set();
@@ -12225,15 +12254,17 @@ function dfScan() {
   for (const k of Object.keys(dfSince)) if (!seen.has(Number(k))) delete dfSince[k];
   if (worst) {
     const tk = Number(worst.p.token);
-    const left = DF_AUTO_SEC - Math.floor((Date.now() - dfSince[tk]) / 1000);
-    document.querySelector('#dangerFlash .dfNote').textContent = left > 0
+    const left = autoEx.sec - Math.floor((Date.now() - dfSince[tk]) / 1000);
+    document.querySelector('#dangerFlash .dfNote').textContent = !autoEx.on
+      ? 'Auto exit is OFF (SL tab): nothing sells by itself.'
+      : left > 0
       ? `AUTO EXIT in ${left}s if the warnings stay. Press "keep it" to stop it.`
       : 'AUTO EXIT sent.';
-    if (left <= 0 && !(Date.now() - (dfExitSent[tk] || 0) < 60000)) {
+    if (autoEx.on && left <= 0 && !(Date.now() - (dfExitSent[tk] || 0) < 60000)) {
       dfExitSent[tk] = Date.now();
-      beep(700, 3, 'auto exit: 3+ warnings for 30 s', 'autoExit');
+      beep(700, 3, `auto exit: 3+ warnings for ${autoEx.sec} s`, 'autoExit');
       phone(`\u{1F6A8} AUTO EXIT \u00b7 ${worst.p.tradingsymbol}`, worst.w.slice(0, 3).join(' \u00b7 '), 'dfx:' + tk);
-      doExit(worst.p.tradingsymbol);
+      doExit(worst.p.tradingsymbol, 'auto_exit');
     }
   }
   if (!worst) {
@@ -12250,7 +12281,7 @@ function dfScan() {
   document.getElementById('dfSell').onclick = () => {
     box.classList.remove('on');
     dfSnoozeUntil[tok] = Date.now() + 120000;   // the exit path takes it from here
-    doExit(worst.p.tradingsymbol);
+    doExit(worst.p.tradingsymbol, 'warn_exit');
   };
   box.classList.add('on');
   if (first) {
