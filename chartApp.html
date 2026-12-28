@@ -6473,7 +6473,7 @@ function renderOrderLines(positions) {
   if (ordDrag) return; // never yank the line out from under an active drag
   for (const l of orderLines) { try { series[l.slot].removePriceLine(l.line); } catch (e) {} }
   orderLines = [];
-  if (!cfg) return;
+  if (!cfg || cfg.error || !cfg.ce || !cfg.pe) return;   // the strikes did not load
   for (const p of positions) {
     const slot = p.tradingsymbol == cfg.ce.tradingsymbol ? 1 : (p.tradingsymbol == cfg.pe.tradingsymbol ? 2 : null);
     if (slot == null) continue;
@@ -12324,7 +12324,7 @@ function dfWarnings(p) {
   const stop = slO ? slO.trigger_price : (b && b.level > 0 ? b.level : null);
 
   const slot = slotForSymbol(p.tradingsymbol);
-  const arr = slot ? nbBars(slot) : [];                // always 1m bars, any chart timeframe
+  const arr = slot ? nbBars(slot) : heldBars(tok);     // always 1m bars, any chart timeframe
   const done = arr.slice(0, -1);                       // completed candles only
   const last = done[done.length - 1] || null;
   const rngs = done.slice(-20).map(c => (c.high - c.low) / c.open * 100);
@@ -12367,7 +12367,7 @@ function dfWarnings(p) {
     const low3 = Math.min(...done.slice(-4, -1).map(c => c.low));
     if (last.close < low3) out.push(`the last candle closed under the 3-candle low ${fmt(low3)} — the structure is broken`);
   }
-  if (slot && last) {
+  if (last) {
     // VWAP of that leg, from the same candles the chart draws
     let pv = 0, vv = 0;
     for (const c of arr) { const tp = (c.high + c.low + c.close) / 3; pv += tp * (c.volume || 0); vv += (c.volume || 0); }
@@ -12487,6 +12487,34 @@ async function nbFetch1m() {
   }
 }
 setInterval(nbFetch1m, 30000);
+/*
+THE HELD STRIKE, EVEN WHEN IT IS NOT ON A CHART (28/12/2026). A new window
+opens on the auto strikes, so the strike you hold may not be on its charts.
+7 of the 10 sell warnings read candles, and all of them stayed silent there.
+This keeps a 1m copy for each such position. Older than 60 s is not used.
+*/
+const held1m = {};      // token -> { at, bars }
+let heldBusy = false;
+function heldBars(tok) {
+  const h = held1m[tok];
+  return h && Date.now() - h.at < 60000 ? h.bars : [];
+}
+async function heldFetch1m() {
+  if (heldBusy || !cfg) return;         // charts not picked yet
+  heldBusy = true;
+  try {
+    const need = (livePositions || []).filter(p => p.quantity > 0 && p.token && !slotForSymbol(p.tradingsymbol)).map(p => Number(p.token));
+    for (const k of Object.keys(held1m)) if (!need.includes(Number(k))) delete held1m[k];
+    for (const tok of need) {
+      if (held1m[tok] && Date.now() - held1m[tok].at < 12000) continue;
+      try {
+        const a = await (await fetch(`${BASE}/api/candles?token=${tok}&tf=1m`)).json();
+        if (Array.isArray(a) && a.length) held1m[tok] = { at: Date.now(), bars: a };
+      } catch (e) { }
+    }
+  } finally { heldBusy = false; }
+}
+setInterval(heldFetch1m, 3000);
 setTimeout(nbFetch1m, 3000);
 function nbBars(slot) {
   if (TF[slot] == '1m') return candleData[slot] || [];
