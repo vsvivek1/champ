@@ -1040,7 +1040,7 @@
                  --green:#0b8f6c; --red:#c62828; --accent:#1559d6; background:#f7f8fb; }
   body.lightui #review, body.lightui #analysis, body.lightui #pnlView, body.lightui #slwView,
   body.lightui #rulesView, body.lightui #theoryView, body.lightui #autoView, body.lightui #signalsView,
-  body.lightui #scanView, body.lightui #exitsView, body.lightui #slView { background:rgba(247,248,251,.98); color:var(--text); }
+  body.lightui #scanView, body.lightui #exitsView, body.lightui #slView, body.lightui #chatsView { background:rgba(247,248,251,.98); color:var(--text); }
   body.lightui #beepMic { color:#1b2330; }
   body.lightui #breakPop .bpMoney { color:#a31414; }
   body.lightui #breakPop .bpCap { color:#8a5a00; }
@@ -1085,11 +1085,11 @@
 
   /* ---- post-trade review: deliberately full-page and in the way. After a
      close you should be reading the verdict, not hunting the next entry. ---- */
-  #review, #analysis, #pnlView, #slwView, #rulesView, #theoryView, #autoView, #signalsView, #scanView, #exitsView, #slView {
+  #review, #analysis, #pnlView, #slwView, #rulesView, #theoryView, #autoView, #signalsView, #scanView, #exitsView, #slView, #chatsView {
             position:fixed; inset:0; top:36px; z-index:90; background:rgba(10,12,18,.97);
             overflow:auto; padding:18px 20px 40px; display:none; }
-  #review.open, #analysis.open, #pnlView.open, #slwView.open, #rulesView.open, #theoryView.open, #autoView.open, #signalsView.open, #scanView.open, #exitsView.open, #slView.open { display:block; }
-  #pnlView .rvClose, #slwView .rvClose, #rulesView .rvClose, #theoryView .rvClose, #autoView .rvClose, #signalsView .rvClose, #scanView .rvClose, #exitsView .rvClose, #slView .rvClose { position:absolute; top:14px; right:16px; }
+  #review.open, #analysis.open, #pnlView.open, #slwView.open, #rulesView.open, #theoryView.open, #autoView.open, #signalsView.open, #scanView.open, #exitsView.open, #slView.open, #chatsView.open { display:block; }
+  #pnlView .rvClose, #slwView .rvClose, #rulesView .rvClose, #theoryView .rvClose, #autoView .rvClose, #signalsView .rvClose, #scanView .rvClose, #exitsView .rvClose, #slView .rvClose, #chatsView .rvClose { position:absolute; top:14px; right:16px; }
   #signalsView .pane { display:block; max-width:1100px; }
   #pnlView table { max-width:760px; }
   #slwView table { max-width:1050px; }
@@ -1104,10 +1104,47 @@
   #scanBody td.sym, #scanBody th.sym { text-align:left; }
   #scanBody td.sym { cursor:pointer; color:var(--accent); }
   #scanBody td.sym:hover { text-decoration:underline; }
-  #pnlView .rvTop, #slwView .rvTop, #rulesView .rvTop, #theoryView .rvTop, #autoView .rvTop, #signalsView .rvTop, #scanView .rvTop, #exitsView .rvTop, #slView .rvTop {
+  #pnlView .rvTop, #slwView .rvTop, #rulesView .rvTop, #theoryView .rvTop, #autoView .rvTop, #signalsView .rvTop, #scanView .rvTop, #exitsView .rvTop, #slView .rvTop, #chatsView .rvTop {
             display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; margin-bottom:12px; }
-  #pnlView h2, #slwView h2, #rulesView h2, #theoryView h2, #autoView h2, #signalsView h2, #scanView h2, #exitsView h2, #slView h2 { font-size:19px; }
-  #pnlView .sub, #slwView .sub, #rulesView .sub, #theoryView .sub, #autoView .sub, #signalsView .sub, #scanView .sub, #exitsView .sub, #slView .sub { color:var(--dim); font-size:12px; }
+  #pnlView h2, #slwView h2, #rulesView h2, #theoryView h2, #autoView h2, #signalsView h2, #scanView h2, #exitsView h2, #slView h2, #chatsView h2 { font-size:19px; }
+  #pnlView .sub, #slwView .sub, #rulesView .sub, #theoryView .sub, #autoView .sub, #signalsView .sub, #scanView .sub, #exitsView .sub, #slView .sub, #chatsView .sub { color:var(--dim); font-size:12px; }
+  /* chats: the list on the left, the talk on the right; one at a time on a phone */
+  #chatsView .rvTop { padding-right:110px; }
+  #chatWrap { display:grid; grid-template-columns:300px minmax(0,1fr); gap:18px; max-width:1240px; }
+  #chatList { display:flex; flex-direction:column; gap:4px; align-self:start; position:sticky; top:0;
+              max-height:calc(100vh - 120px); overflow:auto; }
+  #chatItems { display:flex; flex-direction:column; gap:4px; }
+  #chatFind { width:100%; margin-bottom:6px; font-size:14px; padding:7px 9px; }
+  #chatList button { text-align:left; background:none; border:1px solid transparent; color:var(--text);
+              padding:8px 10px; border-radius:6px; font-size:13px; line-height:1.35; white-space:normal; }
+  #chatList button.on { background:var(--panel); border-color:var(--border); }
+  #chatList small { display:block; color:var(--dim); font-size:11.5px; margin-top:2px; }
+  #chatRead { font-size:15px; line-height:1.55; max-width:820px; overflow-wrap:anywhere; }
+  #chatRead h3 { font-size:17px; margin-bottom:8px; }
+  #chatRead .day { color:var(--dim); font-size:12px; margin:18px 0 6px; padding-top:8px; border-top:1px solid var(--border); }
+  #chatRead .ctm { margin:8px 0; padding:4px 0; }
+  #chatRead .ctm.you { background:rgba(79,140,255,.13); border-radius:8px; padding:8px 12px; }
+  #chatRead .ctm small { color:var(--dim); font-size:12px; font-weight:700; }
+  #chatRead .ctm p { margin:5px 0; }
+  #chatRead .ctm h4 { font-size:15px; margin:10px 0 4px; }
+  #chatRead .ctm .li { padding-left:14px; text-indent:-11px; }
+  #chatRead pre { white-space:pre-wrap; background:var(--panel); padding:8px 10px; border-radius:6px; font-size:12.5px; margin:6px 0; }
+  #chatRead code { font-size:.9em; background:rgba(127,140,170,.18); padding:0 4px; border-radius:3px; }
+  #chatRead pre code { background:none; padding:0; }
+  #chatRead .tw { overflow-x:auto; margin:8px 0; }
+  #chatRead td, #chatRead th { text-align:left; padding:4px 9px; border:1px solid var(--border); font-size:13px; overflow-wrap:normal; }
+  #chatBack { display:none; margin-bottom:10px; }
+  @media (max-width:760px) {
+    /* the desk behind is wider than a phone and stretches a fixed box with it */
+    #chatsView { right:auto; width:100vw; }
+    #chatWrap { grid-template-columns:minmax(0,1fr); }
+    #chatList { position:static; max-height:none; }
+    #chatList button { font-size:15px; padding:11px 10px; }
+    #chatRead { font-size:16px; }
+    #chatWrap #chatRead, #chatWrap.one #chatList { display:none; }
+    #chatWrap.one #chatRead { display:block; }
+    #chatBack { display:inline-block; position:sticky; top:0; z-index:1; background:var(--panel); }
+  }
   #review .rvTop, #analysis .rvTop { display:flex; align-items:baseline; gap:14px; flex-wrap:wrap; margin-bottom:12px; }
   #review h2, #analysis h2 { font-size:19px; }
   #review .big, #analysis .big { font-size:46px; font-weight:700; line-height:1.1; }
@@ -1636,6 +1673,7 @@
   <button class="ttab" id="tabExits">exits</button>
   <button class="ttab" id="tabRules">rules</button>
   <button class="ttab" id="tabTheory">theory</button>
+  <button class="ttab" id="tabChats" title="every Claude chat of this folder">chats</button>
   <span style="flex:1"></span>
   <!-- the two floor controls ride the tab bar, so they stay on screen
        whatever tab is open: is anything buying, and light or dark -->
@@ -2112,6 +2150,16 @@ hourly = the low of the last completed hourly candle. Early in the session, befo
   <div id="rulesBody"><div class="empty">reading the rules…</div></div>
 </div>
 
+<div id="chatsView">
+  <button class="sec rvClose" id="chatsClose">✕ close (Esc)</button>
+  <div class="rvTop"><h2>Chats</h2>
+    <span class="sub">every Claude chat of this folder, updated by itself; keys and passwords are hidden</span></div>
+  <div id="chatWrap">
+    <div id="chatList"><input id="chatFind" type="search" placeholder="find a chat by its name" aria-label="find a chat by its name">
+      <div id="chatItems"><div class="sub">loading…</div></div></div>
+    <div id="chatRead"><button class="sec" id="chatBack">← all chats</button><div id="chatBody"></div></div>
+  </div>
+</div>
 <div id="theoryView">
   <button class="sec rvClose" id="theoryClose">✕ close (Esc)</button>
   <div class="rvTop"><h2>Theory</h2>
@@ -3703,6 +3751,8 @@ const CS_PANES = [
     title: 'the rules the guard and the autopilot run on', load: () => openRules() },
   { key: 'theory',   sel: '#theoryView',  label: 'theory',     view: true, tab: 'tabTheory',
     title: 'why the rules are what they are', load: () => openTheory() },
+  { key: 'chats',    sel: '#chatsView',   label: 'chats',      view: true, tab: 'tabChats',
+    title: 'every Claude chat of this folder', load: () => openChats() },
 
   { key: 'tabs',     sel: '#topTabs',     label: 'more',
     title: 'the rest of the top bar: auto run chip, light/dark' },
@@ -8715,7 +8765,7 @@ function anaHtml(a, failedOnly) {
 const TOP_TABS = { floor: 'tabFloor', auto: 'tabAuto', signals: 'tabSignals', scan: 'tabScan',
                    analysis: 'tabAna', failed: 'tabFail', pnl: 'tabPnl',
                    review: 'tabReview', slw: 'tabSlw', sl: 'tabSl', exits: 'tabExits',
-                   rules: 'tabRules', theory: 'tabTheory' };
+                   rules: 'tabRules', theory: 'tabTheory', chats: 'tabChats' };
 function setTopTab(which) {
     for (const [k, id] of Object.entries(TOP_TABS))
         document.getElementById(id).classList.toggle('on', k == which);
@@ -8723,7 +8773,7 @@ function setTopTab(which) {
 
 // one reading view at a time: whatever is open goes before the next opens
 function hideViews() {
-    for (const id of ['analysis', 'review', 'pnlView', 'slwView', 'slView', 'exitsView', 'rulesView', 'theoryView', 'autoView', 'signalsView', 'scanView'])
+    for (const id of ['analysis', 'review', 'pnlView', 'slwView', 'slView', 'exitsView', 'rulesView', 'theoryView', 'autoView', 'signalsView', 'scanView', 'chatsView'])
         document.getElementById(id).classList.remove('open');
 }
 
@@ -8869,6 +8919,98 @@ function openSl() {
   loadExits();
 }
 function closeSl() { document.getElementById('slView').classList.remove('open'); setTopTab('floor'); }
+
+/* ------------------------------------------------------------------
+THE CHATS TAB: every Claude chat of this folder, saved by chatLog.js.
+The text is somebody's typing, so it is escaped first and only then given
+bold, code, lists and tables. New lines come in by themselves every 15 s.
+------------------------------------------------------------------ */
+const chatS = { list: [], id: null, have: -1, timer: null };
+const chatDay = t => new Date(t).toLocaleDateString('en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
+const chatClock = t => new Date(t).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+function chatMd(text) {
+  const inl = s => esc(s).split(/(`[^`]+`)/).map(p => /^`[^`]+`$/.test(p) ? `<code>${p.slice(1, -1)}</code>`
+    : p.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')).join('');
+  const L = text.split('\n'); let h = '';
+  for (let i = 0; i < L.length; i++) {
+    const l = L[i].trim();
+    if (l.startsWith('```')) {
+      const code = [];
+      while (++i < L.length && !L[i].trim().startsWith('```')) code.push(L[i]);
+      h += `<pre><code>${esc(code.join('\n'))}</code></pre>`;
+    } else if (l.startsWith('|')) {
+      const rows = [];
+      for (; i < L.length && L[i].trim().startsWith('|'); i++) rows.push(L[i].trim().replace(/^\||\|$/g, '').split('|').map(x => x.trim()));
+      i--;
+      h += '<div class="tw"><table>' + rows.filter(r => !r.every(x => /^:?-+:?$/.test(x)))
+        .map((r, n) => '<tr>' + r.map(x => n ? `<td>${inl(x)}</td>` : `<th>${inl(x)}</th>`).join('') + '</tr>').join('') + '</table></div>';
+    } else if (/^#+ /.test(l)) h += `<h4>${inl(l.replace(/^#+ /, ''))}</h4>`;
+    else if (/^[-*] /.test(l)) h += `<p class="li">• ${inl(l.slice(2))}</p>`;
+    else if (l && !/^-{3,}$/.test(l)) h += `<p>${inl(l)}</p>`;
+  }
+  return h;
+}
+
+function chatListDraw() {
+  const q = document.getElementById('chatFind').value.trim().toLowerCase();
+  const rows = chatS.list.filter(c => !q || (c.title + ' ' + chatDay(c.last)).toLowerCase().includes(q));
+  document.getElementById('chatItems').innerHTML = rows.map(c =>
+    `<button data-chat="${esc(c.id)}" class="${c.id == chatS.id ? 'on' : ''}">${esc(c.title)}<small>${chatDay(c.last)} ${chatClock(c.last)} · ${c.count} messages</small></button>`).join('')
+    || `<div class="sub">${q ? 'no chat with that name' : 'no chats saved yet'}</div>`;
+}
+
+async function chatGet(url) {
+  const r = await fetch(BASE + url), d = await r.json();
+  if (!r.ok) throw new Error(d.error || 'could not load');
+  return d;
+}
+
+async function chatLoad(id, fresh) {
+  if (fresh) { chatS.id = id; chatS.have = -1; chatListDraw(); }
+  const body = document.getElementById('chatBody'), view = document.getElementById('chatsView');
+  try {
+    const d = await chatGet(`/api/chats/${encodeURIComponent(id)}?have=${chatS.have}`);
+    if (chatS.id != id || !d.msgs) return;      // another chat was opened, or nothing new
+    const atEnd = view.scrollHeight - view.scrollTop - view.clientHeight < 80;
+    let day = '', h = `<h3>${esc(d.title || 'Chat')}</h3>`;
+    for (const m of d.msgs) {
+      if (chatDay(m.at) != day) { day = chatDay(m.at); h += `<div class="day">${day}</div>`; }
+      h += `<div class="ctm ${m.who == 'you' ? 'you' : ''}"><small>${m.who == 'you' ? 'You' : 'Claude'}, ${chatClock(m.at)}</small>${chatMd(m.text)}</div>`;
+    }
+    body.innerHTML = h;
+    chatS.have = d.count;
+    if (fresh || atEnd) view.scrollTop = view.scrollHeight;   // the newest words first
+  } catch (e) { if (fresh && chatS.id == id) body.innerHTML = `<div class="sub">${esc(e.message)}</div>`; }
+}
+
+async function chatsRefresh() {
+  try { chatS.list = await chatGet('/api/chats'); chatListDraw(); }
+  catch (e) { if (!chatS.list.length) document.getElementById('chatItems').innerHTML = `<div class="sub">${esc(e.message)}</div>`; return; }
+  if (chatS.id) chatLoad(chatS.id);
+  else if (chatS.list.length && innerWidth > 760) chatLoad(chatS.list[0].id, true);
+}
+
+function openChats() {
+  hideViews();
+  document.getElementById('chatsView').classList.add('open');
+  setTopTab('chats');
+  chatsRefresh();
+  clearInterval(chatS.timer);
+  chatS.timer = setInterval(() => {
+    if (!document.getElementById('chatsView').classList.contains('open')) return clearInterval(chatS.timer);
+    if (!document.hidden) chatsRefresh();
+  }, 15000);
+}
+function closeChats() { document.getElementById('chatsView').classList.remove('open'); setTopTab('floor'); }
+document.getElementById('chatFind').oninput = chatListDraw;
+document.getElementById('chatItems').onclick = e => {
+  const b = e.target.closest('button[data-chat]');
+  if (!b) return;
+  document.getElementById('chatWrap').classList.add('one');
+  chatLoad(b.dataset.chat, true);
+};
+document.getElementById('chatBack').onclick = () => document.getElementById('chatWrap').classList.remove('one');
 
 function openExits() {
   hideViews();
@@ -9080,6 +9222,8 @@ document.getElementById('slRe').onclick = () => { fetchGuardSettings(); loadExit
 document.getElementById('tabExits').onclick = openExits;
 document.getElementById('tabRules').onclick = openRules;
 document.getElementById('tabTheory').onclick = openTheory;
+document.getElementById('tabChats').onclick = openChats;
+document.getElementById('chatsClose').onclick = closeChats;
 document.getElementById('exitsClose').onclick = closeExits;
 document.getElementById('exitsRe').onclick = loadExits;
 document.getElementById('rulesClose').onclick = closeRules;
@@ -9098,6 +9242,7 @@ document.addEventListener('keydown', e => {
   if (document.getElementById('exitsView').classList.contains('open')) closeExits();
   if (document.getElementById('rulesView').classList.contains('open')) closeRules();
   if (document.getElementById('theoryView').classList.contains('open')) closeTheory();
+  if (document.getElementById('chatsView').classList.contains('open')) closeChats();
   if (document.getElementById('autoView').classList.contains('open')) closeAuto();
   if (document.getElementById('signalsView').classList.contains('open')) closeSignals();
   if (document.getElementById('scanView').classList.contains('open')) closeScan();

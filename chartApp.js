@@ -11699,6 +11699,48 @@ async function main() {
     });
 
     /*
+    THE CHATS TAB: the Claude chats of this folder, saved by chatLog.js in a
+    child process. Saved every 15 min so none is lost, and at most every 15 s
+    while someone is reading. The paper app only reads.
+    */
+    const chatLog = require('./chatLog.js');
+    let chatSaving = null, chatSavedAt = 0;
+    function saveChats() {
+        if (MOCK || chatSaving || Date.now() - chatSavedAt < 15000) return chatSaving || Promise.resolve();
+        chatSaving = new Promise(done => require('child_process').execFile(process.execPath,
+            [path.join(__dirname, 'chatLog.js')], { timeout: 60000 }, (e, out, err) => {
+                if (e || err) console.log('⚠️ chats not saved —', String((e && e.message) || err).slice(0, 200));
+                chatSavedAt = Date.now(); chatSaving = null; done();
+            }));
+        return chatSaving;
+    }
+    setTimeout(saveChats, 60000).unref();
+    setInterval(saveChats, 15 * 60000).unref();
+    const chatFile = async (req, res, name, empty) => {
+        res.set('Cache-Control', 'no-store');
+        if (!chatLog.mayRead(req)) return res.status(403).json({ error: 'chats open only on this computer, your home network or Tailscale' });
+        await saveChats();
+        try { return JSON.parse(await fs.promises.readFile(path.join(chatLog.OUT, name), 'utf8')); }
+        catch (e) {
+            if (e.code != 'ENOENT') return void res.status(500).json({ error: 'the saved chat could not be read' });
+            if (empty) return empty;
+            res.status(404).json({ error: 'no such chat' });
+        }
+    };
+    app.get('/api/chats', async (req, res) => {
+        const list = await chatFile(req, res, 'index.json', []);
+        if (list) res.json(list);
+    });
+    // ?have=N: the page already shows N messages, send nothing if there are no more
+    app.get('/api/chats/:id', async (req, res) => {
+        if (!chatLog.ID_RE.test(req.params.id)) return res.status(400).json({ error: 'bad chat id' });
+        const c = await chatFile(req, res, `${req.params.id}.json`);
+        if (!c) return;
+        res.json({ id: c.id, title: c.title, count: c.msgs.length,
+            msgs: Number(req.query.have) == c.msgs.length ? null : c.msgs });
+    });
+
+    /*
     THE WIDE-STOP LOG, AND WHETHER AUTO RUN WAS ON.
 
     `autoRun` here is the state right now; every row carries the state at

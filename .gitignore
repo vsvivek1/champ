@@ -77,3 +77,6 @@ mock-beepLog.jsonl
 
 # daily F&O segment check, one row per day
 segmentCheckState.json
+
+# saved Claude chats for the chats tab -- private, never commit
+chats/
