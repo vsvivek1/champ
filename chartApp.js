@@ -6036,6 +6036,21 @@ function analyseAll() {
 }
 
 /*
+The SELL orders of one symbol already booked today: in a logged trade, or as a
+partial of the open one. `legacy` = a row from before order ids were kept, so
+the ids alone cannot be trusted and the old subtraction is used that day.
+*/
+function bookedSells(token, tradingsymbol) {
+    let log = [];
+    try { log = JSON.parse(fs.readFileSync(TRADE_LOG_FILE, 'utf8')); } catch (e) { }
+    const today = dayjs().format('YYYY-MM-DD');
+    const rows = log.filter(t => t.date == today && t.tradingsymbol == tradingsymbol);
+    const ids = new Set(rows.flatMap(t => t.orderIds || []));
+    for (const x of partialFillsByToken.get(Number(token)) || []) if (x.id) ids.add(x.id);
+    return { ids, legacy: rows.some(t => !t.orderIds) };
+}
+
+/*
 One record per closed trade (read back by /api/pnl and thrown up as the
 full-page review). Entry comes from the BUY fill we tracked (never Kite's
 blended average_price); qty = the day's sold qty not yet logged, so chunked
@@ -6043,16 +6058,19 @@ exits and re-entries in the same symbol each log once, correctly. On top of
 the money it stores how the trade behaved while it was open -- MFE/MAE, hold
 time, the stop distance -- and the verdict built from them.
 */
-function logClosedTrade({ tradingsymbol, position, sellPrice, fallbackQty, token, reason, level, ctx }) {
+function logClosedTrade({ tradingsymbol, position, sellPrice, fallbackQty, token, reason, level, ctx, legs }) {
     try {
         let log = [];
         try { log = JSON.parse(fs.readFileSync(TRADE_LOG_FILE, 'utf8')); } catch (e) { }
         const today = dayjs().format('YYYY-MM-DD');
         const already = log.filter(t => t.date == today && t.tradingsymbol == tradingsymbol)
-            .reduce((s, t) => s + (t.quantity || 0), 0);
+            .reduce((s, t) => s + (t.quantity || 0) + (t.partials || []).reduce((a, x) => a + (Number(x.qty) || 0), 0), 0);
         const partials = partialFillsByToken.get(Number(token)) || [];
         const partialQty = partials.reduce((a, p) => a + (Number(p.qty) || 0), 0);
-        const qty = Math.max(0, (position ? position.day_sell_quantity : 0) - already - partialQty)
+        // by order id when the caller has the fills (always, for a live close);
+        // the old subtraction is only the fallback
+        const qty = (legs && legs.qty)
+            || Math.max(0, (position ? position.day_sell_quantity : 0) - already - partialQty)
             || Number(fallbackQty) || 0;
         const buy = (ctx && ctx.entry) || actualBuyPriceByToken.get(token);
         const pnl = (buy != null && sellPrice > 0 && qty > 0)
@@ -6086,6 +6104,7 @@ function logClosedTrade({ tradingsymbol, position, sellPrice, fallbackQty, token
 
         const rec = {
             date: today, time: dayjs().format('HH:mm:ss'), tradingsymbol,
+            orderIds: legs ? [...partials.map(x => x.id).filter(Boolean), ...legs.ids] : null,
             quantity: qty, buy: buy != null ? +Number(buy).toFixed(2) : null,
             sell: sellPrice ? +Number(sellPrice).toFixed(2) : null,
             pnl, symbolDayPnl: position ? position.pnl : null,
@@ -9530,7 +9549,26 @@ async function guardOnOrderUpdate(u) {
         // remainder)
         try {
 
-            const positions = await kiteRetry(() => kite.getPositions());
+            /*
+            Kite's position row can be a second behind the fill. Read as it
+            is, a closed trade looked like a partial: no log, no break. So
+            wait (2 s at most) until the positions and the order book agree.
+            */
+            let positions, book;
+            for (let i = 0; i < 5; i++) {
+                [positions, book] = await Promise.all([
+                    kiteRetry(() => kite.getPositions()), kiteRetry(() => kite.getOrders())]);
+                if (tradeLegs.agrees(positions.net, book, u, tradingsymbol)) break;
+                if (i == 4) console.log(`⚠️ ${tradingsymbol}: positions and orders still differ after this SELL, using the positions`);
+                else await new Promise(ok => setTimeout(ok, 500));
+            }
+            // from here to the clean-up nothing waits, so two fills of one
+            // exit cannot both book it
+            const booked = bookedSells(token, tradingsymbol);
+            if (booked.ids.has(String(u.order_id))) {
+                console.log(`🧾 ${tradingsymbol}: SELL ${u.order_id} is already in the trade log`);
+                return;
+            }
             const open = (positions.net || []).find(
                 p => p.tradingsymbol == tradingsymbol && p.quantity > 0
             );
@@ -9550,7 +9588,7 @@ async function guardOnOrderUpdate(u) {
 
                 // the closing record subtracts this qty -- see partialFillsByToken
                 const fills = partialFillsByToken.get(token) || [];
-                fills.push({ at: new Date().toISOString(), qty: quantity,
+                fills.push({ id: String(u.order_id), at: new Date().toISOString(), qty: quantity,
                     price: +Number(u.average_price).toFixed(2), gain });
                 partialFillsByToken.set(token, fills);
 
@@ -9567,10 +9605,12 @@ async function guardOnOrderUpdate(u) {
             const ctx = tradeCtxByToken.get(token);
             const level = breachLevelByToken.get(token);
             const reason = classifyExit(u, ctx);
+            const legs = booked.legacy ? null
+                : tradeLegs.closingLegs(tradeLegs.sellFills(book, u, tradingsymbol), booked.ids);
             const rec = logClosedTrade({
-                tradingsymbol,
+                tradingsymbol, legs,
                 position: (positions.net || []).find(x => x.tradingsymbol == tradingsymbol),
-                sellPrice: u.average_price,
+                sellPrice: (legs && legs.price) || u.average_price,
                 fallbackQty: quantity,
                 token, reason, level, ctx
             });
