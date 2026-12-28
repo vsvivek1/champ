@@ -49,3 +49,14 @@ Read from autoPilot.js, autoTrade.json, setupAlerts.json, noTrade.json.
 - Same buy rules, same hard locks, same one-open-position limit across both indexes.
 - Direction (CE/PE against index) is judged on the strike's own index.
 - The laptop must be on and awake. Check what is watched: `autoWatch` in `GET /api/autopilot`.
+
+## VWAP lock: who it stops (28/12/2026)
+
+| Order | `vwapHard` true, `vwapChart` false (default) | `vwapChart` true |
+|---|---|---|
+| autopilot, OI auto-buy | stopped | stopped |
+| quick buttons | stopped | stopped |
+| order at a point on the chart (level trigger, LIMIT) | warning only | stopped |
+
+Both switches: rules panel, "change these numbers", first group "VWAP lock".
+The 10 trade cap and the loss break still stop chart orders.

@@ -3602,6 +3602,13 @@ const NO_TRADE_DEFAULTS = {
     */
     lossBreakHard: true,
     vwapHard: true,           // 15/12/2026: no buy while the strike's LTP is under its day VWAP
+    /*
+    28/12/2026 ("ordering at a point in chart dont put vwap hard lock"): an
+    order placed at a price on the chart -- a level trigger, or a LIMIT from
+    /api/buy -- only gets the VWAP warning. true locks those too. Quick
+    buttons and automatic buys follow vwapHard alone.
+    */
+    vwapChart: false,
     lossBreakPct: 10,
     startCapital: 0,
     /*
@@ -4235,7 +4242,9 @@ function levelHardBlockers(g) {
     10th trade would otherwise fire as the 11th.
     */
     const cap = [...((g && g.settings && g.settings.capHard !== false)
-        ? blk.filter(b => b.code == 'cap') : []), ...blk.filter(b => b.code == 'lossbreak' || b.code == 'vwap')];
+        ? blk.filter(b => b.code == 'cap') : []), ...blk.filter(b => b.code == 'lossbreak'
+            // a level is a point picked on the chart: VWAP stops it only if vwapChart is on
+            || (b.code == 'vwap' && g.settings && g.settings.vwapChart === true))];
     if (g && g.settings && g.settings.noRefuse !== false) return cap;
     return [...cap, ...blk.filter(b => LEVEL_HARD.includes(b.code))];
 }
@@ -5342,7 +5351,8 @@ function entryBlocked(res, opts) {
     "loss break non negotiable is 10 % of starting capital").
     */
     const vwRow = (g.blockers || []).find(b => b.code == 'vwap');
-    if (vwRow) {
+    // chartPoint: a price picked on the chart (/api/buy). VWAP only warns there unless vwapChart is on
+    if (vwRow && !(o.chartPoint && s.vwapChart !== true)) {
         console.log(`\u{1F512} UNDER VWAP \u2014 entry refused: ${o.tradingsymbol || 'entry'} \u2014 ${vwRow.detail}`);
         res.status(423).json({
             error: `\u{1F512} UNDER VWAP \u2014 ${o.tradingsymbol || ''} ${vwRow.detail}. No buy under VWAP, `
@@ -10416,7 +10426,7 @@ async function main() {
             // quantity goes in too: a warning that cannot say the rupees is only a mood
             // hand: true -- a price picked on the chart and sent as a LIMIT
             // order. entryBlocked() prints every rule and blocks none of them.
-            const gateOpts = { premium: px, tradingsymbol, quantity: qty, confirmable: true, confirm: confirmSlwide, sizeFrac, hand: true };
+            const gateOpts = { premium: px, tradingsymbol, quantity: qty, confirmable: true, confirm: confirmSlwide, sizeFrac, hand: true, chartPoint: true };
             if (entryBlocked(res, gateOpts)) return;
             /*
             The clicked quantity is a request, not a licence. Cap it at the

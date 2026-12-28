@@ -7573,6 +7573,10 @@ the two buttons above, not settings.
 */
 const TUNE_SKIP = ['countFrom', 'countFromDate'];
 const TUNE_GROUPS = [
+  ['VWAP lock', [
+    ['vwapChart',        'lock orders placed at a point on the chart too (off = warning only)'],
+    ['vwapHard',         'no buy under VWAP: quick buttons, autopilot and OI auto-buy (off = VWAP is not checked at all)'],
+  ]],
   ['risk per trade', [
     ['riskPctOfCapital', '% of capital at risk in one trade (0 = off)'],
     ['maxStopPct',       'refuse the trade if the stop is further than this % under entry (0 = off)'],
