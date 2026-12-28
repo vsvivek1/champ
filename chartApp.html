@@ -247,6 +247,7 @@
   #dangerFlash li { font-size:13px; color:#ffd7db; margin:3px 0; }
   #dangerFlash .dfFoot { margin-top:14px; display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
   #dangerFlash button { font-size:13px; font-weight:800; padding:7px 14px; border:none; border-radius:5px; cursor:pointer; }
+  #dangerFlash .dfFoot button { font-size:22px; font-weight:900; padding:14px 34px; }
   #dangerFlash .dfSell { background:#e51428; color:#fff; }
   #dangerFlash .dfSnooze { background:#2a2f3e; color:#dde3ef; }
   #dangerFlash .dfNote { font-size:11px; color:#b9a0a4; margin-top:8px; }
@@ -1991,14 +1992,14 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
 <div id="dangerFlash" role="alert" aria-live="assertive">
   <div class="dfTint"></div>
   <div class="dfBox">
-    <div class="dfHead">⚠ GET OUT — <span id="dfCount">3</span> WARNINGS AT ONCE</div>
+    <div class="dfHead">⚠ SELL OR WAIT? <span id="dfCount">3</span> WARNINGS</div>
     <div class="dfSym" id="dfSym">—</div>
     <ul id="dfList"></ul>
     <div class="dfFoot">
-      <button class="dfSell" id="dfSell">EXIT THIS POSITION</button>
-      <button class="dfSnooze" onclick="dfSnooze()">keep it — no auto exit for 2 min</button>
+      <button class="dfSell" id="dfSell" title="one click sells the whole position">SELL NOW</button>
+      <button class="dfSnooze" onclick="dfSnooze()" title="hide this for 2 minutes in this window">WAIT</button>
     </div>
-    <div class="dfNote">AUTO EXIT soon if the warnings stay.</div>
+    <div class="dfNote"></div>
   </div>
 </div>
 
@@ -2440,8 +2441,8 @@ no order path reads any of these.
   candle away, half the best move given back, back under break-even, no new high in 3 candles, 3 lower highs,
   red bodies bigger than green, one big red candle, closed under VWAP, closed under the 3-candle low, and
   volume gone. <b>One of them is noise. Three at the same time on the same position makes the whole screen
-  flash red</b> with the list of what is wrong. <b>Nothing is sold</b> — the box has the ordinary EXIT button
-  and a "keep it" button that stays quiet for 2 minutes. The full menu of warnings is in
+  flash red</b> with the list of what is wrong. <b>It is only an alert, nothing is sold by itself.</b> SELL NOW sells the whole position
+  in one click, WAIT hides the box for 2 minutes. An auto exit after some seconds can be switched on in the SL tab. The full menu of warnings is in
   sell-warnings-possible.md.</div>
 
   <h4>% readout on each chart</h4>
@@ -10334,13 +10335,13 @@ every window agrees. OFF does not touch the BUY ALERT, which keeps its own
 localStorage.rejPct / rejSec.
 */
 let stay = { on: true, sec: 4, pct: 5, red: 10 };
-let autoEx = { on: true, sec: 30 };      // the auto exit of the red warnings box, same tab
+let autoEx = { on: false, sec: 30 };      // the auto exit of the red warnings box, same tab
 async function stayRead() {
   try {
     const g = await (await fetch(BASE + '/api/guardSettings')).json();
     if (g.error || g.stayAskSec == null) return;
     stay = { on: g.stayAsk !== false, sec: g.stayAskSec, pct: g.stayAskPct, red: g.stayRedSec };
-    if (g.autoExitSec > 0) autoEx = { on: g.autoExit !== false, sec: g.autoExitSec };
+    if (g.autoExitSec > 0) autoEx = { on: g.autoExit === true, sec: g.autoExitSec };
   } catch (e) { return; }
   if (!stay.on) {                       // switched off: an open box must not exit
     if (rejOn) rejClose();
@@ -12395,6 +12396,7 @@ AUTO EXIT IN 30 SECONDS (15/12/2026: "during a position when exit warnings
 are there, do actual exit within 30 seconds"). 3+ warnings held for autoEx.sec
 (SL tab: on/off and seconds, 28/12/2026) in a row and the position is sold through the normal exit. The count
 starts again if the warnings drop under 3. Runs while a page is open.
+OFF by default since 28/12/2026 ("make alert only with sell now").
 */
 const dfSince = {};      // token -> ms when 3+ warnings started
 const dfExitSent = {};   // token -> ms the auto exit went
@@ -12417,9 +12419,9 @@ function dfScan() {
     const tk = Number(worst.p.token);
     const left = autoEx.sec - Math.floor((Date.now() - dfSince[tk]) / 1000);
     document.querySelector('#dangerFlash .dfNote').textContent = !autoEx.on
-      ? 'Auto exit is OFF (SL tab): nothing sells by itself.'
+      ? 'Only an alert: nothing sells by itself. SELL NOW sells all in one click. WAIT hides this for 2 minutes.'
       : left > 0
-      ? `AUTO EXIT in ${left}s if the warnings stay. Press "keep it" to stop it.`
+      ? `AUTO EXIT in ${left}s if the warnings stay. Press WAIT to stop it.`
       : 'AUTO EXIT sent.';
     if (autoEx.on && left <= 0 && !(Date.now() - (dfExitSent[tk] || 0) < 60000)) {
       dfExitSent[tk] = Date.now();

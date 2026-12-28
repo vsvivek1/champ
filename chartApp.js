@@ -1754,7 +1754,7 @@ const GUARD_DEFAULTS = {
     seconds in a row sells the position. Switch and seconds since 28/12/2026.
     false = the red box still shows, nothing sells by itself.
     */
-    autoExit: true,
+    autoExit: false,       // 28/12/2026: "make alert only" -- the box asks SELL NOW or WAIT
     autoExitSec: 30,
     /*
     PROFIT LOCK (21/12/2026, the user's words: "if its more than 30% profit
@@ -1963,7 +1963,7 @@ function readGuardSettings() {
         }
         if (!(s.profitLockStep >= 0 && s.profitLockStep <= 500)) s.profitLockStep = def.profitLockStep;
         s.stayAsk = s.stayAsk !== false;
-        s.autoExit = s.autoExit !== false;
+        s.autoExit = s.autoExit === true;
         for (const [k, [lo, hi]] of Object.entries(STAY_LIMITS)) if (!(s[k] >= lo && s[k] <= hi)) s[k] = def[k];
         s.timeStop = s.timeStop !== false;
         s.timeStop1On = s.timeStop1On !== false;
@@ -11158,7 +11158,7 @@ async function main() {
                     id: 'autoExit', order: 0.5, name: 'auto exit on sell warnings',
                     on: s.autoExit,
                     num: [{ k: 'autoExitSec', v: s.autoExitSec, unit: 's of warnings', min: 5, max: 300 }],
-                    sells: 'everything, if you do not press "keep it"',
+                    sells: 'everything, if you do not press WAIT',
                     when: `3 or more sell warnings stay for ${s.autoExitSec}s in a row`,
                     note: 'OFF = the red box still shows, but nothing sells by itself. Runs in the open page',
                 }),
