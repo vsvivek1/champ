@@ -120,6 +120,7 @@ const { ensureTodaysAccessToken, loginStatus } = require('./ensureAccessToken.js
 const { createFeed, waitConnected } = require('./tickerSwap.js');
 const AccessTokens = require('./models/AccessTokens');
 const { getKiteConnectInstance, getTickerInstance } = require('./getKiteConnectInstance.js');
+const tradeLegs = require('./tradeLegs.js');
 const { placeOrderInFreezeChunks: placeChunksRaw } = require('./placeOrderInFreezeChunks.js');
 const { getFreezeLimit } = require('./getFreezeLimit.js');
 const { initAlerts, alertPhone, marketOpenIst, alertStatus, setAlertSink } = require('./chartAlerts.js');
@@ -429,6 +430,7 @@ stale trigger at open would be dangerous).
 let spotTriggers = [];
 let trigSeq = 1;
 const lastLtpByToken = new Map();
+const lastLtpAt = new Map();   // token -> ms of that tick
 
 /*
 Rolling 5s candles built from live ticks (Kite has no history below 1min).
@@ -987,19 +989,79 @@ Kite rejects plain MARKET). Resting SELLs are MODIFIED to that price
 chunks. only = one tradingsymbol, null = everything. Used by the EXIT
 buttons (/api/exit) and by 'exitall' spot triggers.
 */
+/*
+The price an exit is built on (28/12/2026). The position row's own last_price
+can be old: on 28/12 an exit went out at 16.95 with the market at 16.60 and
+simply rested. So: a tick from the last 5 s, else ask Kite, else the lowest
+number known.
+*/
+async function exitLtp(p) {
+    const t = Number(p.instrument_token);
+    const tick = lastLtpByToken.get(t);
+    if (tick > 0 && Date.now() - (lastLtpAt.get(t) || 0) <= 5000) return tick;
+    try {
+        const key = `${p.exchange}:${p.tradingsymbol}`;
+        const q = await Promise.race([kite.getLTP([key]), new Promise(ok => setTimeout(ok, 1500))]);
+        if (q && q[key] && q[key].last_price > 0) return q[key].last_price;
+    } catch (e) { console.log('⚠️ exit: live price not read —', e.message || e); }
+    const known = [tick, p.last_price].filter(x => x > 0);
+    return known.length ? Math.min(...known) : 0;
+}
+
+/*
+ONE EXIT AT A TIME PER POSITION (28/12/2026). Every open window runs its own
+popup and auto exit, so two of them can ask in the same second; both read
+"nothing resting" and both sent a SELL. A caller who comes while an exit is
+going out, or whose snapshot is older than that exit, gets the first one's
+answer. The 10 s limit is so that a hung call can never block a later exit.
+*/
+const exitRunByToken = new Map();   // token -> { at, doneAt, run }
 async function exitAllLongs(only, reason) {
+    const asked = Date.now();
     const [positions, orders] = await Promise.all([kite.getPositions(), kite.getOrders()]);
     const longs = (positions.net || []).filter(p =>
         (p.exchange == "NFO" || p.exchange == "BFO") && p.quantity > 0 &&
         (!only || p.tradingsymbol == only));
     const done = [];
     for (const p of longs) {
-        const ltp = p.last_price || lastLtpByToken.get(Number(p.instrument_token));
-        const price = roundToTick(ltp * 0.97);
+        const t = Number(p.instrument_token);
+        const cur = exitRunByToken.get(t);
+        if (cur && (cur.doneAt ? asked <= cur.doneAt : Date.now() - cur.at < 10000)) {
+            console.log(`🚨 EXIT ${p.tradingsymbol}: already going out, not sent twice (${reason || 'manual_exit'})`);
+            done.push(await cur.run);
+            continue;
+        }
+        const me = { at: Date.now(), doneAt: 0, run: null };
+        exitRunByToken.set(t, me);
+        me.run = exitOne(p, orders, reason || 'manual_exit');
+        try { done.push(await me.run); me.doneAt = Date.now(); }
+        catch (e) { if (exitRunByToken.get(t) === me) exitRunByToken.delete(t); throw e; }
+    }
+    return done;
+}
+
+async function exitOne(p, orders, reason) {
+    const t = Number(p.instrument_token);
+    /*
+    Said BEFORE the orders leave: the fill can land before Kite's reply does.
+    The hold keeps the guard from reading "no resting SELL" as a bare position
+    and placing a new SL behind the exit -- that is how a flat position used
+    to end up short. Both are taken back if nothing could be sent, so a failed
+    exit never leaves the position unguarded.
+    */
+    const heldBefore = exitInProgressByToken.has(t);
+    // two causes in the same 10 s: the first one is the reason
+    const was = exitReasonByToken.get(t);
+    const noted = !(was && Date.now() - was.at < 10000);
+    if (noted) noteExitReason(t, reason);
+    holdExit(t);
+    const ids = [];
+    try {
+        const price = roundToTick(await exitLtp(p) * 0.97);
+        if (!(price > 0)) throw new Error(`no live price for ${p.tradingsymbol}, exit not sent`);
         const resting = orders.filter(o =>
             o.tradingsymbol == p.tradingsymbol && o.transaction_type == "SELL" &&
             RESTING_ORDER_STATUSES.includes(o.status));
-        const ids = [];
         let covered = 0;
         for (const o of resting) {
             await kite.modifyOrder("regular", o.order_id, { order_type: "LIMIT", price, trigger_price: 0 });
@@ -1013,20 +1075,18 @@ async function exitAllLongs(only, reason) {
                 transaction_type: "SELL", quantity: remaining,
                 order_type: "LIMIT", price,
                 product: p.product || "NRML", validity: "DAY", tag: "EXIT"
-            }, lotSizeByToken.get(Number(p.instrument_token)) || remaining);
+            }, lotSizeByToken.get(t) || remaining);
             ids.push(...newIds);
         }
-        noteExitReason(p.instrument_token, reason || 'manual_exit');
-        /*
-        The exit is now in flight. Until it settles the guard must not treat
-        "no resting SELL" as a bare position and place a new SL behind it --
-        that is exactly how a flat position used to end up short.
-        */
-        holdExit(p.instrument_token);
-        console.log(`🚨 EXIT ${p.tradingsymbol}: ${p.quantity} qty @ ${price} → ${ids.join(',')}`);
-        done.push({ tradingsymbol: p.tradingsymbol, quantity: p.quantity, price, order_ids: ids });
+        console.log(`🚨 EXIT ${p.tradingsymbol}: ${p.quantity} qty @ ${price} → ${ids.join(',')} [${reason}]`);
+        return { tradingsymbol: p.tradingsymbol, quantity: p.quantity, price, order_ids: ids };
+    } catch (e) {
+        if (!ids.length) {
+            if (noted) exitReasonByToken.delete(t);
+            if (!heldBefore) exitInProgressByToken.delete(t);
+        }
+        throw e;
     }
-    return done;
 }
 
 /*
@@ -2289,6 +2349,10 @@ const EXIT_LABELS = {
     sl_hit: 'SL order triggered',
     guard_breach: 'guard breach (candle low broken)',
     manual_exit: 'manual EXIT button',
+    stay_timeout: 'STAY popup: no answer in time',
+    stay_exit: 'EXIT pressed in the STAY popup',
+    auto_exit: 'auto exit: 3 or more sell warnings',
+    warn_exit: 'EXIT pressed in the warning box',
     quick_sell: 'quick S50/S100',
     trigger_sell: 'price-trigger SELL',
     hard_enforce: 'squared off by the guard (entry past the walls)',
@@ -2307,6 +2371,9 @@ instruction: "need number of sl hit and number of tgt hit also have t be
 shown").
 */
 const TARGET_REASONS = ['target_hit', 'book_target'];
+
+// the reasons a page may give with /api/exit
+const PAGE_EXIT_REASONS = ['manual_exit', 'stay_timeout', 'stay_exit', 'auto_exit', 'warn_exit'];
 
 let lockUntil = 0, lockWhy = null;
 
@@ -9737,7 +9804,7 @@ async function main() {
     feed.on("ticks", ticks => {
         for (const t of ticks) {
             const tok = Number(t.instrument_token);
-            lastLtpByToken.set(tok, t.last_price);
+            lastLtpByToken.set(tok, t.last_price); lastLtpAt.set(tok, Date.now());
             logTick(tok, t);   // everything on disk first, judgement after
             // paper fills happen against this tick, BEFORE the guard looks at
             // it: a real fill would already have been on the wire by now
@@ -10376,7 +10443,8 @@ async function main() {
     */
     app.post('/api/exit', async (req, res) => {
         try {
-            const done = await exitAllLongs(req.body && req.body.tradingsymbol);
+            const done = await exitAllLongs(req.body && req.body.tradingsymbol,
+                PAGE_EXIT_REASONS.includes(req.body && req.body.reason) ? req.body.reason : 'manual_exit');
             if (done.length == 0) return res.json({ done: [], message: "no long positions to exit" });
             res.json({ done });
         } catch (e) {
