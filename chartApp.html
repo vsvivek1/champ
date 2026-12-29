@@ -763,6 +763,7 @@
   th:first-child, td:first-child { text-align:left; }
   .pos { color:var(--green); } .neg { color:var(--red); }
   .orderctl { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px; }
+  #gSlMaxPct:disabled { opacity: .4; }
   .orderctl input { width:90px; }
   #msg { margin-top:6px; color:var(--dim); min-height:17px; cursor:pointer; }
   /* THE MESSAGE LOG (10/12/2026: "log every chat so that it could be
@@ -2091,7 +2092,8 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
     <div class="inner">
       <div class="orderctl">
         <label title="On every BUY fill the guard rests an SL this far under entry. This is the FLOOR — the stop is never tighter than this. There is no resting target any more — the app takes the partial and trails the stop.">on fill: SL at −<input id="gSlPct" type="number" step="0.1" min="0.1" max="50" style="width:48px">%</label>
-        <label title="The widest the stop may ever sit. If the 3-candle low is further than this under entry, the stop is capped here AND the line the app watches moves to the same place, so one number still decides the exit. 0 switches the cap off and the low decides, however far it is.">max width −<input id="gSlMaxPct" type="number" step="1" min="0" max="100" style="width:48px">%</label>
+        <label title="Tick = the max width below is used. Untick = no max width, the candle low decides however far it is. The number is kept for when you tick it again. Press Save to apply."><input id="gSlMaxOn" type="checkbox" style="width:auto"> max width</label>
+        <label title="The widest the stop may ever sit. If the 3-candle low is further than this under entry, the stop is capped here AND the line the app watches moves to the same place, so one number still decides the exit. The checkbox on the left switches it off.">−<input id="gSlMaxPct" type="number" step="1" min="1" max="100" style="width:48px">%</label>
         <label title="Where the resting exchange SL goes on a BUY fill.
 breach = one tick under the frozen 3-candle low — the same line the per-tick watcher exits on, so the position carries exactly ONE stop. This is the fix for 29/10, where a frozen level of 9.25 and an 8%-capped SL at 10.30 were both live and the capped one won.
 support = a tick under the immediate clustered support, floor slPct.
@@ -8211,11 +8213,11 @@ off without turning trail on would leave a winner with no exit at all.
 const EXIT_PRESETS = {
   scalp: {
     label: 'scalp', hint: 'book at +4%, cut fast',
-    guardSettings: { bookTarget: true, bookTargetPct: 4, trail: false, timeStop: true, timeStop1On: true, timeStop2Sec: 120, slMaxPct: 8 },
+    guardSettings: { bookTarget: true, bookTargetPct: 4, trail: false, timeStop: true, timeStop1On: true, timeStop2Sec: 120, slMaxPct: 8, slMaxOn: true },
   },
   breakout: {
     label: 'breakout', hint: 'let it run, trail the stop',
-    guardSettings: { bookTarget: false, trail: true, timeStop: true, timeStop1On: false, timeStop2Sec: 180, slMaxPct: 12 },
+    guardSettings: { bookTarget: false, trail: true, timeStop: true, timeStop1On: false, timeStop2Sec: 180, slMaxPct: 12, slMaxOn: true },
   },
 };
 
@@ -9757,12 +9759,20 @@ setInterval(renderMargin, 5000);
    exactly what used to hard-cap every win, so there is no knob to re-add one.
    The upside is handled by the in-app partial and the trailing stop. */
 
+const capIsOn = s => s.slMaxOn !== false && s.slMaxPct > 0;
+function showCap(s) {
+  document.getElementById('gSlMaxOn').checked = capIsOn(s);
+  document.getElementById('gSlMaxPct').value = s.slMaxPct > 0 ? s.slMaxPct : 25;
+  document.getElementById('gSlMaxPct').disabled = !capIsOn(s);
+}
+document.getElementById('gSlMaxOn').onchange = e => { document.getElementById('gSlMaxPct').disabled = !e.target.checked; };
 async function fetchGuardSettings() {
   try {
     const s = await (await fetch(BASE+'/api/guardSettings')).json();
     guardCfg = s;   // autoTarget() falls back to the guard's own target %
     document.getElementById('gSlPct').value = s.slPct;
-    document.getElementById('gSlMaxPct').value = s.slMaxPct != null ? s.slMaxPct : 0;
+    // a saved 0 is the old way of saying "off": show it as unticked
+    showCap(s);
     if (s.slMode) document.getElementById('gSlMode').value = s.slMode;
     if (s.slBasis) document.getElementById('gSlBasis').value = s.slBasis;
     document.getElementById('gPartialOn').checked = s.partialPct > 0;
@@ -9779,7 +9789,10 @@ document.getElementById('gSave').onclick = async () => {
     firstOrder: 'sl',
     targetPct: guardCfg && guardCfg.targetPct != null ? Number(guardCfg.targetPct) : 50,
     slPct: parseFloat(document.getElementById('gSlPct').value),
-    slMaxPct: parseFloat(document.getElementById('gSlMaxPct').value),
+    // unticked = no cap; the number is left alone on the server for next time.
+    // If the settings never loaded the box means nothing, so it is not sent.
+    slMaxOn: guardCfg.slMaxOn == null ? undefined : document.getElementById('gSlMaxOn').checked,
+    ...(document.getElementById('gSlMaxOn').checked ? { slMaxPct: parseFloat(document.getElementById('gSlMaxPct').value) } : {}),
     slMode: document.getElementById('gSlMode').value,
     slBasis: document.getElementById('gSlBasis').value,
     // unticked = 0 = no partial; the % box keeps its number for when it comes back on
@@ -9788,12 +9801,12 @@ document.getElementById('gSave').onclick = async () => {
   };
   const r = await fetch(BASE+'/api/guardSettings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const d = await r.json();
-  if (!d.error) { guardCfg = d; updateTgtHint(); }
+  if (!d.error) { guardCfg = d; showCap(d); updateTgtHint(); }
   msg(d.error ? ('❌ ' + d.error)
     : `✅ on fill: stop = ${d.slMode == 'breach' ? `the ${d.basisLabel || '3-candle low'} − 1 tick`
         : d.slMode == 'level' ? `a tick under the support, floor -${d.slPct}%`
         : `flat -${d.slPct}%`}`
-      + `${d.slMaxPct > 0 ? `, capped at -${d.slMaxPct}%` : ', uncapped'}`
+      + `${capIsOn(d) ? `, capped at -${d.slMaxPct}%` : ', uncapped'}`
       + `${d.partialPct > 0 ? `, ${d.partialPct}% off at the resistance` : ', no partial'}`
       + `, trail ${d.trail === false ? 'MANUAL (use the TRAIL button)' : 'auto'} — applies to the next fill`);
 };
@@ -9950,8 +9963,8 @@ async function loadRules() {
           : st.mode == 'level' ? 'the stop sits a tick under the nearest support' : 'the stop sits a flat % under the buy price'),
       rCard('tightest stop allowed', st.slPct + '%',
         'a stop closer than this is inside normal shake, so it is never used'),
-      rCard('widest stop allowed', st.slMaxPct > 0 ? st.slMaxPct + '%' : 'no cap',
-        st.slMaxPct > 0 ? `if the ${bl} is further away than this, the stop is capped here and the watched line moves with the cap`
+      rCard('widest stop allowed', capIsOn(st) ? st.slMaxPct + '%' : 'no cap',
+        capIsOn(st) ? `if the ${bl} is further away than this, the stop is capped here and the watched line moves with the cap`
           : 'the low decides, however far it is'),
       rCard('risk per trade', st.riskPctOfCapital + '% of capital',
         'the stop is never moved to fit this — the QUANTITY is cut instead'),
@@ -12102,7 +12115,7 @@ function riskHtmlFrom(r, price, qty) {
   }
   if (r.breach && r.risk == null) {
     return `<div class="risk" id="mRisk">risk <b>…</b> `
-      + `<span class="pxdim">(stop = a tick under the level, capped at -${guardCfg.slMaxPct || 25}% — asking the server)</span><br>`
+      + `<span class="pxdim">(stop = a tick under the level${capIsOn(guardCfg) ? `, capped at -${guardCfg.slMaxPct}%` : ', no cap'} — asking the server)</span><br>`
       + `<span class="pxdim">premium ${inr(r.premium)}</span></div>`;
   }
   // rr under 1.5 means the partial pays less than 1.5x what the stop costs
