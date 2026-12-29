@@ -1704,6 +1704,9 @@ const GUARD_DEFAULTS = {
     be the tightest stop in the file.
     */
     slMaxPct: 25,
+    // the checkbox beside the cap (29/12/2026). false = no cap, and slMaxPct
+    // keeps its number so ticking the box brings the same cap back.
+    slMaxOn: true,
     /*
     Quick scalp on a rising 1m bar: rest the TARGET first instead of the SL.
     A scalp taken while the candle is green is a momentum trade -- the race is
@@ -1823,6 +1826,7 @@ function readGuardSettings() {
         if (!SL_BASIS[s.slBasis]) s.slBasis = def.slBasis;
         // 0 = cap off. Anything tighter than the slPct floor is not a cap, so drop it
         if (!(s.slMaxPct === 0 || (s.slMaxPct > s.slPct && s.slMaxPct <= 100))) s.slMaxPct = def.slMaxPct;
+        s.slMaxOn = s.slMaxOn !== false;
         if (!['app', 'exchange'].includes(s.partialMode)) s.partialMode = def.partialMode;
         s.trail = s.trail !== false;
         s.lockAsk = s.lockAsk !== false;
@@ -7804,14 +7808,18 @@ caller has to move the frozen breach line onto that same line. Otherwise the
 app would watch the real low while the exchange SL sits far above it, which
 is exactly how the 29/10/2026 trade exited 1.05 above its own level.
 */
+// the cap applies only while its checkbox is ticked AND it has a number
+function capIsOn(s) { return s.slMaxOn !== false && Number(s.slMaxPct) > 0; }
+
 /*
 The widest the stop may sit: the LINE at slMaxPct under entry, and the stop
 one tick under that line -- the same geometry as the breach rule, so the line
 can be handed straight to the per-tick watcher. null when the cap is off.
 */
 function stopCap(entry, s) {
+    if (!capIsOn(s)) return null;
     const pct = Number(s.slMaxPct);
-    if (!(pct > 0) || !(entry > 0)) return null;
+    if (!(entry > 0)) return null;
     const line = roundDownToTick(entry * (1 - pct / 100));
     const stop = roundDownToTick(line - TICK);
     if (!(stop > 0)) return null;
@@ -10665,6 +10673,7 @@ async function main() {
             }
             s.slMaxPct = v;
         }
+        if (req.body && req.body.slMaxOn != null) s.slMaxOn = !!req.body.slMaxOn;
         if (req.body && req.body.lockAsk != null) s.lockAsk = !!req.body.lockAsk;
         if (req.body && req.body.greenTrail != null) s.greenTrail = !!req.body.greenTrail;
         if (req.body && req.body.candleTrail != null) s.candleTrail = !!req.body.candleTrail;
@@ -10714,7 +10723,7 @@ async function main() {
         console.log(`⚙️ guardSettings: guard ${s.guardOn === false ? 'OFF (resting SL only)' : 'on'}`
             + `, on fill → ${s.firstOrder}`
             + `, stop ${s.slMode == 'breach' ? `one tick under the ${breachLabel(s)}` : s.slMode == 'level' ? `a tick under the support (floor ${s.slPct}%)` : `${s.slPct}% flat`}`
-            + `${s.slMaxPct > 0 ? ` — capped at ${s.slMaxPct}% wide` : ' — uncapped'}`
+            + `${capIsOn(s) ? ` — capped at ${s.slMaxPct}% wide` : ' — uncapped'}`
             + `, partial ${s.partialPct}% at the resistance (${s.partialMode == 'app' ? 'app-side, stop covers the full lot' : 'resting LIMIT, stop covers the remainder only'})`
             + `, trail ${s.trail ? 'on' : 'off'}`
             + `, lock ${s.lockAsk ? `ask from +${s.lockFrom}% every ${s.lockStep}%, stop ${s.lockBehind}% behind` : 'off'}`
@@ -10873,7 +10882,7 @@ async function main() {
                 row({
                     id: 'breach', order: 7, name: `breach of the ${breachLabel(s)}`,
                     on: true, fixed: true,
-                    num: [{ k: 'slMaxPct', v: s.slMaxPct, unit: '% cap', max: 100 },
+                    num: [{ k: 'slMaxPct', v: s.slMaxPct, unit: capIsOn(s) ? '% cap' : '% cap (off)', max: 100 },
                           { k: 'slPct', v: s.slPct, unit: '% floor', max: 50 }],
                     sells: 'everything',
                     when: `price touches the level (${s.slMode} mode)`,
@@ -11235,7 +11244,7 @@ async function main() {
                 basisLabel: breachLabel(g),
                 autoRun,
                 stop: {
-                    mode: g.slMode, slPct: g.slPct, slMaxPct: g.slMaxPct,
+                    mode: g.slMode, slPct: g.slPct, slMaxPct: g.slMaxPct, slMaxOn: g.slMaxOn,
                     partialPct: g.partialPct, partialMode: g.partialMode,
                     trail: g.trail, levelGapPct: g.levelGapPct, levelMaxPct: g.levelMaxPct,
                     firstOrder: g.firstOrder, targetPct: g.targetPct,
@@ -11860,7 +11869,7 @@ async function main() {
       console.log(`🛑 GUARD IS OFF (guardOn: false in guardSettings.json) — nothing exits by itself: no breach exit, no trail, no partial, no time stop, no book target, no hard enforce.`
         + ` The resting SELL is still placed on every fill and is the only stop. Click "GUARD OFF" in the page header to switch it back on.`);
     console.log(`🛡 built-in guard armed (refresh ${GUARD_REFRESH_MS / 1000}s, breach = ${breachLabel(gsb)}, on fill → ${gsb.firstOrder}`
-        + `, resting SL = ${gsb.slMode == 'breach' ? `the breach level − 1 tick (ONE stop)` : gsb.slMode == 'level' ? `a tick under the support (floor ${gsb.slPct}%)` : `flat ${gsb.slPct}%`}${gsb.slMaxPct > 0 ? `, max width ${gsb.slMaxPct}%` : ', NO max-width cap'})`);
+        + `, resting SL = ${gsb.slMode == 'breach' ? `the breach level − 1 tick (ONE stop)` : gsb.slMode == 'level' ? `a tick under the support (floor ${gsb.slPct}%)` : `flat ${gsb.slPct}%`}${capIsOn(gsb) ? `, max width ${gsb.slMaxPct}%` : ', NO max-width cap'})`);
 
     /*
     The autopilot and the mock book, for whoever is watching -- a terminal
