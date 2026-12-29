@@ -763,6 +763,7 @@
   th:first-child, td:first-child { text-align:left; }
   .pos { color:var(--green); } .neg { color:var(--red); }
   .orderctl { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:6px; }
+  #gSlMaxPct:disabled { opacity: .4; }
   .orderctl input { width:90px; }
   #msg { margin-top:6px; color:var(--dim); min-height:17px; cursor:pointer; }
   /* THE MESSAGE LOG (10/12/2026: "log every chat so that it could be
@@ -2091,7 +2092,7 @@ folded away. This badge is fixed to the screen in BOTH modes, so the answer to
     <div class="inner">
       <div class="orderctl">
         <label title="On every BUY fill the guard rests an SL this far under entry. This is the FLOOR — the stop is never tighter than this. There is no resting target any more — the app takes the partial and trails the stop.">on fill: SL at −<input id="gSlPct" type="number" step="0.1" min="0.1" max="50" style="width:48px">%</label>
-        <label title="Tick = the max width below is used. Untick = no max width, the candle low decides however far it is. The number is kept for when you tick it again. Press Save to apply."><input id="gSlMaxOn" type="checkbox"> max width</label>
+        <label title="Tick = the max width below is used. Untick = no max width, the candle low decides however far it is. The number is kept for when you tick it again. Press Save to apply."><input id="gSlMaxOn" type="checkbox" style="width:auto"> max width</label>
         <label title="The widest the stop may ever sit. If the 3-candle low is further than this under entry, the stop is capped here AND the line the app watches moves to the same place, so one number still decides the exit. The checkbox on the left switches it off.">−<input id="gSlMaxPct" type="number" step="1" min="1" max="100" style="width:48px">%</label>
         <label title="Where the resting exchange SL goes on a BUY fill.
 breach = one tick under the frozen 3-candle low — the same line the per-tick watcher exits on, so the position carries exactly ONE stop. This is the fix for 29/10, where a frozen level of 9.25 and an 8%-capped SL at 10.30 were both live and the capped one won.
