@@ -9500,64 +9500,12 @@ async function guardOnTick(token, ltp) {
     // book the lot the moment the +% or +₹ book target is touched
     await maybeBookTarget(token, ltp);
 
-    const level = breachLevelByToken.get(token);
-    if (level == null || ltp > level) return;
-
-    if (exitInProgressByToken.has(token)) return;
-    exitInProgressByToken.add(token);
-
     /*
-    No resting SELL is a reason to sell NOW, not a reason to do nothing.
-    28/10/2026, SENSEX26OCT71400PE: the +50% target was above the upper
-    circuit band, so every placement was rejected and this list stayed
-    empty -- the old code returned here on every single tick and the
-    position ran to -33% (-INR 7,947) with nothing watching it.
+    NO SECOND SELLER (29/12/2026). The app used to watch every tick and sell
+    by itself when the LTP went under the frozen candle low -- a second
+    seller on top of the resting SL. Never asked for. Removed: the resting
+    SL order at Zerodha is the ONE thing that stops a trade out.
     */
-    const restingOrders = guardRestingByToken.get(token) || [];
-
-    // the SELL fill will look like any other LIMIT fill, so say now what caused it
-    noteExitReason(token, 'guard_breach', `LTP ${ltp} broke the ${breachLabel()} ${level}`);
-
-    const exitPrice = roundDownToTick(ltp * 0.9);
-
-    try {
-
-        if (restingOrders.length) {
-            for (const order of restingOrders) {
-                await kite.modifyOrder("regular", order.order_id, {
-                    order_type: "LIMIT",
-                    price: exitPrice,
-                    trigger_price: 0, // the resting order may be an SL now
-                });
-                console.log(`🚨 Exit: modified order ${order.order_id} for ${position.tradingsymbol} into marketable LIMIT at ${exitPrice} (LTP ${ltp} broke the ${breachLabel()} ${level})`);
-            }
-        } else {
-            // nothing resting to modify -> place the exit outright
-            const ids = await placeOrderInFreezeChunks(kite, {
-                exchange: position.exchange || 'NFO',
-                tradingsymbol: position.tradingsymbol,
-                transaction_type: "SELL",
-                quantity: Math.abs(position.quantity),
-                order_type: "LIMIT",
-                price: exitPrice,
-                product: "NRML",
-                validity: "DAY",
-                tag: TARGET_ORDER_TAG
-            }, lotSizeByToken.get(Number(token)));
-            console.log(`🚨 Exit: ${position.tradingsymbol} had NO resting SELL — placed a fresh marketable LIMIT ${Math.abs(position.quantity)} @ ${exitPrice} (LTP ${ltp} broke the ${breachLabel()} ${level}) → ${ids.join(',')}`);
-        }
-
-        broadcast({ type: "guard_exit", tradingsymbol: position.tradingsymbol, ltp, level, price: exitPrice });
-
-        // don't re-fire off stale caches; the next refresh rebuilds reality
-        guardRestingByToken.delete(token);
-        guardPositionByToken.delete(token);
-
-    } catch (err) {
-        console.log(err, `❌ Exit modify failed for ${position.tradingsymbol}`);
-    } finally {
-        exitInProgressByToken.delete(token);
-    }
 }
 
 /*
