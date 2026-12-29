@@ -54,10 +54,10 @@ const DEFAULTS = {
     dayLossPctOfCapital: 10,
     givebackFromPeak: 10000,     // 16/12/2026: once the day peaked >= givebackArmAt, kill when P&L falls this far below the peak (0 = off)
     givebackArmAt: 5000,
-    maxTradesKill: 10,           // 16/12/2026: 10th closed round trip of the day -> square off + kill F&O (0 = off)
+    maxTradesKill: 6,            // 29/12/2026, user: kill after the 6th closed round trip of the day (was 10) -> square off + kill F&O (0 = off)
     // 25/12/2026, user: "from monday onwards activate kill switch at 10 am if i traded between 9 and 10"
     morningKillFrom: '09:00',    // an F&O entry from this time ...
-    morningKillAt: '10:00',      // ... and before this time -> kill F&O at this time ('' = off)
+    morningKillAt: '',           // ... and before this time -> kill F&O at this time. OFF 29/12/2026 by the user ('' = off, was '10:00')
     morningKillSince: '2026-12-28',   // first day the rule is active
     capitalOverride: 0,          // > 0 uses this instead of Kite's opening balance
     noBiggerAfterLoss: false,       // OFF 10/12/2026 -- the size is the user's
